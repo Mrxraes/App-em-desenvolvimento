@@ -1,216 +1,394 @@
-//organizar codigo
-import { StyleSheet, View, Text, Image, TextInput, Pressable } from 'react-native'
-import { Colors } from '@/constants/Colors'
-import { LinearGradient } from 'expo-linear-gradient'
-import { useFonts } from '@expo-google-fonts/poppins'
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+// ============================================================
+// IMPORTS
+// ============================================================
+
+import React, { useEffect, useMemo, useState } from 'react';
+
+import {
+    StyleSheet,
+    View,
+    Text,
+    Image,
+    Pressable,
+} from 'react-native';
+
+import { LinearGradient } from 'expo-linear-gradient';
+import { useFonts } from '@expo-google-fonts/poppins';
+import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import * as SecureStore from 'expo-secure-store'
 
-export default function verificacaoEmail() {
+import { useTheme } from '@/context/ThemeContext';
 
-    //console.log("Cheguei na verificação");
 
-    const [ tempoReenvioCod, setTempoReenvioCod ] = useState(0) 
-    const { email } = useLocalSearchParams<{ email: string}>();
-    const [ reenviar, setReenviar ] = useState(false)
-    const { loginSucedido,  } = useLocalSearchParams<{ 
-        loginSucedido?: string; 
+// ============================================================
+// COMPONENTE
+// ============================================================
+
+export default function VerificacaoEmail() {
+
+    // ========================================================
+    // TEMA
+    // ========================================================
+
+    const { Colors } = useTheme();
+
+    const estilos = useMemo(() => styles(Colors), [Colors]);
+
+
+    // ========================================================
+    // PARÂMETROS DA ROTA
+    // ========================================================
+
+    const { email, loginSucedido } = useLocalSearchParams<{
+        email?: string;
+        loginSucedido?: string;
     }>();
 
 
-    useEffect(() => { 
+    // ========================================================
+    // ESTADOS
+    // ========================================================
 
-        SendMail();
-        
-    }, [reenviar])
+    const [tempoReenvioCod, setTempoReenvioCod] = useState(0);
+    const [reenviar, setReenviar] = useState(false);
 
-     const SendMail = async () => {
-        //Resquisições devem ter "try" e "catch"
-        //Eu devo chamar o método no useEffect e o "[]" diz que ele sera chamado quandio carregar a tela, não a cada componente inserido
-            try {
 
-            console.log("Dentro ")
-                const response = await fetch('http://192.168.15.6:8080/api/confirmarCadastro', {
+    // ========================================================
+    // FONTES
+    // ========================================================
 
+    const [fontsLoaded] = useFonts({
+
+        PlusJakartaExtraLight:
+            require('../../assets/fonts/PlusJakartaSans-ExtraLight.ttf'),
+
+        PlusJakartaMedium:
+            require('../../assets/fonts/PlusJakartaSans-Medium.ttf'),
+
+        PlusJakartaBold:
+            require('../../assets/fonts/PlusJakartaSans-Bold.ttf'),
+
+        PlusJakartaSemiBold:
+            require('../../assets/fonts/PlusJakartaSans-SemiBold.ttf'),
+
+    });
+
+
+    // ========================================================
+    // ENVIAR E-MAIL DE CONFIRMAÇÃO
+    // ========================================================
+
+    const SendMail = async () => {
+
+        try {
+
+            console.log('Dentro');
+
+            const response = await fetch(
+                'http://192.168.15.6:8080/api/confirmarCadastro',
+                {
                     method: 'POST',
 
                     headers: {
-                        'Content-Type' : 'application/json'
+                        'Content-Type': 'application/json',
                     },
 
                     body: JSON.stringify({
                         email: email,
-                        loginSucedido: loginSucedido
+                        loginSucedido: loginSucedido,
                     }),
-
-                    }
-
-                );
-
-                //
-                if (!response.ok) {
-                    throw new Error("Ocorreu um erro no envio do e-mail.")
                 }
-                console.log("E-mail enviado.")
-                //   
+            );
 
-            } catch (erro) {
-                console.log(erro)
+            if (!response.ok) {
+                throw new Error('Ocorreu um erro no envio do e-mail.');
             }
-        };
 
-    const contarTempoReenvio = async () => {
-        setTempoReenvioCod(30)
-            const intervalo = setInterval(() => {
-            // pega o valor mais atual possível naquele momento
+            console.log('E-mail enviado.');
+
+        } catch (erro) {
+
+            console.log(erro);
+
+        }
+    };
+
+
+    // ========================================================
+    // EXECUTAR ENVIO DO E-MAIL
+    // ========================================================
+
+    useEffect(() => {
+
+        SendMail();
+
+    }, [reenviar]);
+
+
+    // ========================================================
+    // CONTADOR DE REENVIO
+    // ========================================================
+
+    useEffect(() => {
+
+        if (tempoReenvioCod <= 0) {
+            return;
+        }
+
+        const intervalo = setInterval(() => {
+
             setTempoReenvioCod((tempoAtual) => {
-                if (tempoAtual <= 0) {
-                    return 0
+
+                if (tempoAtual <= 1) {
+                    return 0;
                 }
 
-                return tempoAtual - 1
-            })
-        }, 1000) 
-    } 
+                return tempoAtual - 1;
 
-    const clickReenviar = async () => {
-        if (tempoReenvioCod != 0) {
-            return false
+            });
+
+        }, 1000);
+
+        return () => clearInterval(intervalo);
+
+    }, [tempoReenvioCod > 0]);
+
+
+    // ========================================================
+    // REENVIAR E-MAIL
+    // ========================================================
+
+    const clickReenviar = () => {
+
+        if (tempoReenvioCod > 0) {
+            return;
         }
-        setReenviar(!reenviar)
-        contarTempoReenvio()
+
+        setReenviar((estadoAtual) => !estadoAtual);
+
+        setTempoReenvioCod(30);
+
+    };
+
+
+    // ========================================================
+    // AGUARDAR FONTES
+    // ========================================================
+
+    if (!fontsLoaded) {
+        return null;
     }
 
-    const [fontsLoaded] = useFonts({
-                PlusJakartaExtraLight: require('../../assets/fonts/PlusJakartaSans-ExtraLight.ttf'),
-                PlusJakartaMedium: require('../../assets/fonts/PlusJakartaSans-Medium.ttf'),
-                PlusJakartaBold: require('../../assets/fonts/PlusJakartaSans-Bold.ttf'),
-                PlusJakartaSemiBold: require('../../assets/fonts/PlusJakartaSans-SemiBold.ttf')
-            });
-    
-            if (!fontsLoaded) {
-                return null;
-            }
+
+    // ========================================================
+    // TELA
+    // ========================================================
 
     return (
-    
 
-        <LinearGradient colors={[Colors.background, Colors.background]} style={styles.background}>
-      
-            <View style={styles.divPrincipal}>
+        <LinearGradient
+            colors={[Colors.background, Colors.background]}
+            style={estilos.background}
+        >
 
-                <View style={styles.containerLogo}>
-                    <Text style={styles.logo}>My<Text style={styles.logoAzul}>Finances</Text> </Text>
+            {/* ==================================================
+                CARD PRINCIPAL
+            ================================================== */}
+
+            <View style={estilos.divPrincipal}>
+
+
+                {/* ==================================================
+                    LOGO
+                ================================================== */}
+
+                <View style={estilos.containerLogo}>
+
+                    <Text style={estilos.logo}>
+                        My
+                        <Text style={estilos.logoAzul}>
+                            Finances
+                        </Text>
+                    </Text>
+
                 </View>
 
-                <View style={styles.containerImg}>
-                    <Image style={styles.emailImg} source={require('../../assets/images/confirmCadas.png')}></Image>
+
+                {/* ==================================================
+                    IMAGEM
+                ================================================== */}
+
+                <View style={estilos.containerImg}>
+
+                    <Image
+                        style={estilos.emailImg}
+                        source={require('../../assets/images/confirmCadas.png')}
+                    />
+
                 </View>
 
-                <Text style={styles.title}>Confirme seu Cadastro</Text>
-                    <View style={styles.divSubTitle}>
-                        <Text style={styles.subTitle}>Enviamos um link de confirmação para <Text style={styles.subTitleEmail}>{email}.</Text> Acesse o link para confirmar seu cadastro e ativar sua conta</Text>
-                    </View>
 
-                <View style={styles.ContainerObs}>
-                    <View style={styles.SubContainerObs}>
-                        <Ionicons name="information-circle-outline" style={styles.iconObs} size={25}></Ionicons>
-                        <View style={styles.alinharText}>
-                            <Text style={styles.titleObs}>Não recebeu o e-mail?</Text>
-                            <Text style={styles.subTitleObs}>Verifique sua caixa de spam ou solicite o reenvio do e-mail de confirmação</Text>
-                              
+                {/* ==================================================
+                    TÍTULO
+                ================================================== */}
+
+                <Text style={estilos.title}>
+                    Confirme seu Cadastro
+                </Text>
+
+
+                {/* ==================================================
+                    SUBTÍTULO
+                ================================================== */}
+
+                <View style={estilos.divSubTitle}>
+
+                    <Text style={estilos.subTitle}>
+
+                        Enviamos um link de confirmação para{' '}
+
+                        <Text style={estilos.subTitleEmail}>
+                            {email}.
+                        </Text>
+
+                        {' '}Acesse o link para confirmar seu cadastro e ativar sua conta.
+
+                    </Text>
+
+                </View>
+
+
+                {/* ==================================================
+                    OBSERVAÇÃO
+                ================================================== */}
+
+                <View style={estilos.ContainerObs}>
+
+                    <View style={estilos.SubContainerObs}>
+
+                        <Ionicons
+                            name="information-circle-outline"
+                            style={estilos.iconObs}
+                            size={25}
+                        />
+
+                        <View style={estilos.alinharText}>
+
+                            <Text style={estilos.titleObs}>
+                                Não recebeu o e-mail?
+                            </Text>
+
+                            <Text style={estilos.subTitleObs}>
+                                Verifique sua caixa de spam ou solicite o reenvio do e-mail de confirmação.
+                            </Text>
+
                         </View>
+
                     </View>
 
-                    <View style={styles.containerBtn}>
-                        <Pressable onPress={clickReenviar} style={({ pressed }) => [styles.subContainerBtn, pressed && styles.subContainerBtn] }>
+
+                    {/* ==================================================
+                        BOTÃO REENVIAR
+                    ================================================== */}
+
+                    <View style={estilos.containerBtn}>
+
+                        <Pressable
+                            onPress={clickReenviar}
+                            disabled={tempoReenvioCod > 0}
+                            style={({ pressed }) => [
+                                estilos.subContainerBtn,
+                                pressed && estilos.subContainerBtnPressed,
+                            ]}
+                        >
+
                             {({ pressed }) => (
-                                <Text style={[styles.reenviarMail, pressed && styles.reenviarMailPress]}>Reenviar e-mail</Text>
+
+                                <Text
+                                    style={[
+                                        estilos.reenviarMail,
+                                        pressed && estilos.reenviarMailPress,
+                                    ]}
+                                >
+                                    Reenviar e-mail
+                                </Text>
+
                             )}
+
                         </Pressable>
 
+
+                        {/* ==================================================
+                            CONTADOR DE REENVIO
+                        ================================================== */}
+
                         {tempoReenvioCod > 0 && (
-                            <View style={styles.divConometroReenvio}>
-                                <Text style={styles.textConometroReenvio}>
-                                    {"Aguarde 00:" + String(tempoReenvioCod).padStart(2, '0') + " para reenviar."}
+
+                            <View style={estilos.divConometroReenvio}>
+
+                                <Text style={estilos.textConometroReenvio}>
+
+                                    {
+                                        'Aguarde 00:' +
+                                        String(tempoReenvioCod).padStart(2, '0') +
+                                        ' para reenviar.'
+                                    }
+
                                 </Text>
+
                             </View>
+
                         )}
 
                     </View>
-                  
+
                 </View>
 
             </View>
 
-                    {/*mensagem && (
-                        <View style={sucesso? styles.divSucess : styles.divError}>
-                            <Text style={sucesso? styles.msgSucess : styles.msgError}>
-                                {mensagem}
-                            </Text>
-                        </View>
-                    )*/}
-
-                {/*
-                    <View style={styles.divTextTemp}>
-                        <Text style={styles.textCode}>O código expira em </Text>
-                        <Text style={numberTF ? styles.codVerificaTrue : styles.codVerificaFalse}>{String(minutos).padStart(2, '0')}:{String(segundos).padStart(2, '0')}</Text>
-                    </View>
-
-                    <Pressable style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]} onPress={HandleValidation}>                        
-                        <Text  style={styles.buttonText}>Verificar</Text>
-                    </Pressable>
-
-                <View style={styles.reenviarCodeDiv}>
-                    <Text style={styles.reenviarCodeText}>Não recebeu o código?</Text>
-                    <Pressable style={({pressed}) => [styles.reenviarCodeButton, pressed && styles.reenviarCodeButtonPressed]} onPress={reenviarCodigo}>
-                        {({ pressed }) => (
-                        <><Ionicons name="reload" style={[styles.reenviarCodeText1, pressed && styles.reenviarCodeText1Pressed,]}></Ionicons>
-                        <Text style={[styles.reenviarCodeText1, pressed && styles.reenviarCodeText1Pressed,]}>Reenviar código</Text></>
-                        )}  
-                    </Pressable>
-
-                    {tempoReenvioCod > 0 && (
-                        <View style={styles.divConometroReenvio}>
-                            <Text style={styles.textConometroReenvio}>
-                                {"Aguarde 00:" + String(tempoReenvioCod).padStart(2, '0') + " para reenviar."}
-                            </Text>
-                        </View>
-                    )}
-                </View>
-
-                <View style={styles.line}></View>
-
-                    <Pressable style={({pressed}) => [styles.voltarLoginButton, pressed && styles.voltarLoginButtonPressed]}>
-                        {({ pressed }) => (
-                        <><Ionicons name="chevron-back" size={14} style={[styles.voltarLoginText, pressed && styles.voltarLoginTextPressed,]}></Ionicons><Text style={[styles.voltarLoginText, pressed && styles.voltarLoginTextPressed,]} onPress={voltarLogin}>Voltar para o login</Text></>
-                        )}  
-                    </Pressable>
-            
-            */}
         </LinearGradient>
-     
-    )
 
-  
+    );
+
 }
 
-const styles = StyleSheet.create({
+
+// ============================================================
+// STYLES
+// ============================================================
+
+const styles = (Colors: any) => StyleSheet.create({
+
+    // ========================================================
+    // FUNDO
+    // ========================================================
+
     background: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
     },
 
+
+    // ========================================================
+    // CARD PRINCIPAL
+    // ========================================================
+
     divPrincipal: {
-        backgroundColor: Colors.background,
+        backgroundColor: Colors.surface,
+
         width: '85%',
         maxWidth: 400,
+
         borderRadius: 10,
+
         padding: '5%',
     },
+
+
+    // ========================================================
+    // LOGO
+    // ========================================================
 
     containerLogo: {
         alignItems: 'center',
@@ -228,6 +406,11 @@ const styles = StyleSheet.create({
         fontSize: 18,
     },
 
+
+    // ========================================================
+    // IMAGEM
+    // ========================================================
+
     containerImg: {
         alignItems: 'center',
         justifyContent: 'center',
@@ -236,46 +419,77 @@ const styles = StyleSheet.create({
     emailImg: {
         width: 200,
         height: 200,
+
         marginTop: 10,
         marginBottom: 10,
     },
 
+
+    // ========================================================
+    // TÍTULO
+    // ========================================================
+
     title: {
         textAlign: 'center',
+
         color: Colors.text,
+
         fontSize: 25,
+
         fontFamily: 'PlusJakartaBold',
     },
+
+
+    // ========================================================
+    // SUBTÍTULO
+    // ========================================================
 
     divSubTitle: {
         marginTop: 15,
         marginBottom: 15,
+
         alignItems: 'center',
-        paddingHorizontal: 5,
         justifyContent: 'center',
+
+        paddingHorizontal: 5,
     },
 
     subTitle: {
         textAlign: 'center',
+
         color: Colors.textSecondary,
+
         fontFamily: 'PlusJakartaMedium',
+
         fontSize: 16,
     },
 
     subTitleEmail: {
         fontFamily: 'PlusJakartaSemiBold',
+        color: Colors.text,
     },
 
+
+    // ========================================================
+    // OBSERVAÇÃO
+    // ========================================================
+
     ContainerObs: {
-        backgroundColor: '#d4e5fbb7',
+        backgroundColor: Colors.background,
+
         width: '100%',
+
         marginTop: 10,
+
         alignItems: 'center',
         justifyContent: 'center',
+
         borderRadius: 15,
+
         padding: 15,
 
-        
+        borderWidth: 1,
+        borderColor: Colors.border,
     },
 
     SubContainerObs: {
@@ -284,8 +498,7 @@ const styles = StyleSheet.create({
 
     iconObs: {
         color: Colors.primary,
-        marginLeft: 25
-
+        marginLeft: 25,
     },
 
     alinharText: {
@@ -295,16 +508,26 @@ const styles = StyleSheet.create({
 
     titleObs: {
         fontFamily: 'PlusJakartaBold',
+
         color: Colors.primary,
+
         marginBottom: 5,
+
         fontSize: 12,
     },
 
     subTitleObs: {
         fontFamily: 'PlusJakartaMedium',
+
         color: Colors.textSecondary,
+
         fontSize: 12,
     },
+
+
+    // ========================================================
+    // BOTÃO REENVIAR
+    // ========================================================
 
     containerBtn: {
     },
@@ -313,27 +536,45 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
 
+    subContainerBtnPressed: {
+        opacity: 0.8,
+    },
 
     reenviarMail: {
         marginTop: 10,
+
         color: Colors.primary,
+
         alignItems: 'center',
+
+        fontFamily: 'PlusJakartaSemiBold',
     },
 
     reenviarMailPress: {
         marginTop: 10,
+
         color: Colors.primaryDark,
+
         alignItems: 'center',
-        textDecorationLine: 'underline'
+
+        textDecorationLine: 'underline',
     },
 
+
+    // ========================================================
+    // CONTADOR DE REENVIO
+    // ========================================================
+
     divConometroReenvio: {
-        marginTop: 5
+        marginTop: 5,
     },
 
     textConometroReenvio: {
         color: Colors.textSecondary,
+
         fontSize: 12,
-        fontFamily: 'PlusJakartaExtraLight'
-    }
-})  
+
+        fontFamily: 'PlusJakartaExtraLight',
+    },
+
+});

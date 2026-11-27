@@ -1,7 +1,6 @@
-import { Colors } from "@/constants/Colors";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
     ActivityIndicator,
     KeyboardAvoidingView,
@@ -15,6 +14,7 @@ import {
     View,
 } from "react-native";
 import * as SecureStore from "expo-secure-store";
+import { useTheme } from "@/context/ThemeContext";
 
 const API_URL = "http://192.168.15.6:8080/api";
 
@@ -40,6 +40,9 @@ type CampoPessoal = {
 };
 
 export default function DadosPessoais() {
+
+    const { Colors } = useTheme();
+    const estilos = useMemo(() => styles(Colors), [Colors]);
 
     //////////////////
     // ESTADOS
@@ -91,10 +94,10 @@ export default function DadosPessoais() {
     // REQUISIÇÕES
     //////////////////
 
-        const requisicaoPost = useCallback(async <T,>(
-            endpoint: string,
-            corpo: object
-        ): Promise<T> => {
+    const requisicaoPost = useCallback(async <T,>(
+        endpoint: string,
+        corpo: object
+    ): Promise<T> => {
 
         if (!token) {
             throw new Error("Token de autenticação não encontrado.");
@@ -113,7 +116,7 @@ export default function DadosPessoais() {
 
         const resultado = await response.json();
 
-        console.log(JSON.stringify(resultado) + " Resultado")
+        console.log(JSON.stringify(resultado) + " Resultado");
 
         if (!response.ok) {
             throw new Error(resultado.mensagem || "Erro ao realizar requisição.");
@@ -123,7 +126,9 @@ export default function DadosPessoais() {
 
     }, [token]);
 
+    // =========================
     // SENHA
+    // =========================
 
     const solicitarAlteracaoSenha = async () => {
 
@@ -177,63 +182,64 @@ export default function DadosPessoais() {
         }
     };
 
-    // CONFIRMAR ALTERACAO
+    // =========================
+    // CONFIRMAR ALTERAÇÃO DE SENHA
+    // =========================
 
     const confirmarAlteracaoSenha = async () => {
 
-    setMensagem("");
+        setMensagem("");
 
-    if (codigoSenha.length !== 6) {
-        setMensagem("Informe o código de seis dígitos.");
-        return;
-    }
-
-    if (novaSenha !== confirmarSenha) {
-        setMensagem("As senhas não coincidem.");
-        return;
-    }
-
-    try {
-
-        setProcessando(true);
-
-        const resposta = await requisicaoPost<RespostaAPI>(
-            "/confirmarAlteracaoSenha",
-            {
-                token,
-                codigo: codigoSenha,
-                novaSenha,
-                confirmarSenha
-            }
-        );
-
-        if (!resposta.sucesso) {
-            throw new Error(resposta.mensagem);
+        if (codigoSenha.length !== 6) {
+            setMensagem("Informe o código de seis dígitos.");
+            return;
         }
 
-        setModalCodigoSenha(false);
+        if (novaSenha !== confirmarSenha) {
+            setMensagem("As senhas não coincidem.");
+            return;
+        }
 
-        setSenhaAtual("");
-        setNovaSenha("");
-        setConfirmarSenha("");
-        setCodigoSenha("");
+        try {
 
-        setMensagem(resposta.mensagem);
+            setProcessando(true);
 
-    } catch (error) {
+            const resposta = await requisicaoPost<RespostaAPI>(
+                "/confirmarAlteracaoSenha",
+                {
+                    codigo: codigoSenha,
+                    novaSenha,
+                    confirmarSenha
+                }
+            );
 
-        setMensagem(
-            error instanceof Error
-                ? error.message
-                : "Não foi possível alterar sua senha."
-        );
+            if (!resposta.sucesso) {
+                throw new Error(resposta.mensagem);
+            }
 
-    } finally {
+            setModalCodigoSenha(false);
 
-        setProcessando(false);
+            setSenhaAtual("");
+            setNovaSenha("");
+            setConfirmarSenha("");
+            setCodigoSenha("");
 
-    }
-};
+            setMensagem(resposta.mensagem);
+
+        } catch (error) {
+
+            setMensagem(
+                error instanceof Error
+                    ? error.message
+                    : "Não foi possível alterar sua senha."
+            );
+
+        } finally {
+
+            setProcessando(false);
+
+        }
+    };
 
     //////////////////
     // CARREGAR DADOS
@@ -611,26 +617,26 @@ export default function DadosPessoais() {
 
     const renderCampo = (campo: CampoPessoal) => (
 
-        <View key={campo.chave} style={styles.cardCampo}>
+        <View key={campo.chave} style={estilos.cardCampo}>
 
-            <View style={styles.campoInformacoes}>
+            <View style={estilos.campoInformacoes}>
 
-                <Text style={styles.campoTitulo}>
+                <Text style={estilos.campoTitulo}>
                     {campo.titulo}
                 </Text>
 
-                <Text style={styles.campoValor}>
+                <Text style={estilos.campoValor}>
                     {campo.valor || "Não informado"}
                 </Text>
 
                 {campo.protegido && (
-                    <View style={styles.protecaoContainer}>
+                    <View style={estilos.protecaoContainer}>
                         <Ionicons
                             name="shield-checkmark-outline"
                             size={13}
                             color={Colors.textSecondary}
                         />
-                        <Text style={styles.protecaoTexto}>
+                        <Text style={estilos.protecaoTexto}>
                             Verificação de segurança necessária
                         </Text>
                     </View>
@@ -639,7 +645,7 @@ export default function DadosPessoais() {
             </View>
 
             <TouchableOpacity
-                style={styles.botaoEditar}
+                style={estilos.botaoEditar}
                 onPress={() => abrirEdicao(campo)}
             >
                 <Ionicons
@@ -659,17 +665,17 @@ export default function DadosPessoais() {
 
     return (
 
-        <View style={styles.container}>
+        <View style={estilos.container}>
 
             <ScrollView
-                contentContainerStyle={styles.scrollContent}
+                contentContainerStyle={estilos.scrollContent}
                 showsVerticalScrollIndicator={false}
             >
 
-                <View style={styles.headerTop}>
+                <View style={estilos.headerTop}>
 
                     <TouchableOpacity
-                        style={styles.backButton}
+                        style={estilos.backButton}
                         onPress={() => router.back()}
                     >
                         <Ionicons
@@ -679,19 +685,19 @@ export default function DadosPessoais() {
                         />
                     </TouchableOpacity>
 
-                    <View style={styles.headerTitles}>
-                        <Text style={styles.headerTextTitle}>
+                    <View style={estilos.headerTitles}>
+                        <Text style={estilos.headerTextTitle}>
                             Dados pessoais
                         </Text>
 
-                        <Text style={styles.headerTextSubTitle}>
+                        <Text style={estilos.headerTextSubTitle}>
                             Gerencie as informações da sua conta.
                         </Text>
                     </View>
 
                 </View>
 
-                <View style={styles.infoContainer}>
+                <View style={estilos.infoContainer}>
 
                     <Ionicons
                         name="information-circle-outline"
@@ -699,7 +705,7 @@ export default function DadosPessoais() {
                         color={Colors.primary}
                     />
 
-                    <Text style={styles.infoTexto}>
+                    <Text style={estilos.infoTexto}>
                         Para proteger sua conta, alterações em informações
                         importantes exigem uma confirmação enviada ao seu
                         e-mail cadastrado.
@@ -707,7 +713,7 @@ export default function DadosPessoais() {
 
                 </View>
 
-                <Text style={styles.sectionTitle}>
+                <Text style={estilos.sectionTitle}>
                     Informações da conta
                 </Text>
 
@@ -726,17 +732,17 @@ export default function DadosPessoais() {
                 )}
 
                 {!!erro && (
-                    <Text style={styles.erroTexto}>
+                    <Text style={estilos.erroTexto}>
                         {erro}
                     </Text>
                 )}
 
-                <Text style={styles.sectionTitle}>
+                <Text style={estilos.sectionTitle}>
                     Segurança
                 </Text>
 
                 <TouchableOpacity
-                    style={styles.cardCampo}
+                    style={estilos.cardCampo}
                     onPress={() => {
                         setMensagem("");
                         setSenhaAtual("");
@@ -746,16 +752,16 @@ export default function DadosPessoais() {
                     }}
                 >
 
-                    <View style={styles.campoInformacoes}>
-                        <Text style={styles.campoTitulo}>
+                    <View style={estilos.campoInformacoes}>
+                        <Text style={estilos.campoTitulo}>
                             Senha
                         </Text>
 
-                        <Text style={styles.campoValor}>
+                        <Text style={estilos.campoValor}>
                             ••••••••••••
                         </Text>
 
-                        <Text style={styles.protecaoTexto}>
+                        <Text style={estilos.protecaoTexto}>
                             Altere sua senha de acesso.
                         </Text>
                     </View>
@@ -779,17 +785,17 @@ export default function DadosPessoais() {
                 onRequestClose={() => setModalEdicao(false)}
             >
 
-                <View style={styles.modalFundo}>
+                <View style={estilos.modalFundo}>
 
                     <KeyboardAvoidingView
                         behavior={Platform.OS === "ios" ? "padding" : undefined}
                     >
 
-                        <View style={styles.modalContainer}>
+                        <View style={estilos.modalContainer}>
 
-                            <View style={styles.modalHeader}>
+                            <View style={estilos.modalHeader}>
 
-                                <Text style={styles.modalTitulo}>
+                                <Text style={estilos.modalTitulo}>
                                     Editar {campoSelecionado?.titulo}
                                 </Text>
 
@@ -805,22 +811,22 @@ export default function DadosPessoais() {
 
                             </View>
 
-                            <Text style={styles.labelInput}>
+                            <Text style={estilos.labelInput}>
                                 Valor atual
                             </Text>
 
-                            <View style={styles.valorAtual}>
-                                <Text style={styles.valorAtualTexto}>
+                            <View style={estilos.valorAtual}>
+                                <Text style={estilos.valorAtualTexto}>
                                     {campoSelecionado?.valor || "Não informado"}
                                 </Text>
                             </View>
 
-                            <Text style={styles.labelInput}>
+                            <Text style={estilos.labelInput}>
                                 Novo valor
                             </Text>
 
                             <TextInput
-                                style={styles.input}
+                                style={estilos.input}
                                 value={novoValor}
                                 onChangeText={setNovoValor}
                                 placeholder="Digite o novo valor"
@@ -838,16 +844,16 @@ export default function DadosPessoais() {
                             />
 
                             {!!mensagem && (
-                                <Text style={styles.erroTexto}>
+                                <Text style={estilos.erroTexto}>
                                     {mensagem}
                                 </Text>
                             )}
 
                             <TouchableOpacity
-                                style={styles.botaoPrincipal}
+                                style={estilos.botaoPrincipal}
                                 onPress={solicitarConfirmacao}
                             >
-                                <Text style={styles.botaoPrincipalTexto}>
+                                <Text style={estilos.botaoPrincipalTexto}>
                                     Continuar
                                 </Text>
                             </TouchableOpacity>
@@ -869,11 +875,11 @@ export default function DadosPessoais() {
                 onRequestClose={() => setModalConfirmacao(false)}
             >
 
-                <View style={styles.modalFundo}>
+                <View style={estilos.modalFundo}>
 
-                    <View style={styles.modalContainer}>
+                    <View style={estilos.modalContainer}>
 
-                        <View style={styles.iconeModal}>
+                        <View style={estilos.iconeModal}>
                             <Ionicons
                                 name="help"
                                 size={27}
@@ -881,66 +887,66 @@ export default function DadosPessoais() {
                             />
                         </View>
 
-                        <Text style={styles.modalTitulo}>
+                        <Text style={estilos.modalTitulo}>
                             Confirmar alteração?
                         </Text>
 
-                        <Text style={styles.modalSubtitulo}>
+                        <Text style={estilos.modalSubtitulo}>
                             Você realmente deseja modificar esta informação?
                         </Text>
 
-                        <Text style={styles.labelInput}>
+                        <Text style={estilos.labelInput}>
                             Valor atual
                         </Text>
 
-                        <View style={styles.valorAtual}>
-                            <Text style={styles.valorAtualTexto}>
+                        <View style={estilos.valorAtual}>
+                            <Text style={estilos.valorAtualTexto}>
                                 {campoSelecionado?.valor}
                             </Text>
                         </View>
 
-                        <Text style={styles.labelInput}>
+                        <Text style={estilos.labelInput}>
                             Novo valor
                         </Text>
 
-                        <View style={styles.valorAtual}>
-                            <Text style={styles.valorNovoTexto}>
+                        <View style={estilos.valorAtual}>
+                            <Text style={estilos.valorNovoTexto}>
                                 {novoValor}
                             </Text>
                         </View>
 
                         {campoSelecionado?.protegido && (
-                            <Text style={styles.avisoSeguranca}>
+                            <Text style={estilos.avisoSeguranca}>
                                 Será enviado um código de confirmação ao seu
                                 e-mail atual.
                             </Text>
                         )}
 
                         {!!mensagem && (
-                            <Text style={styles.erroTexto}>
+                            <Text style={estilos.erroTexto}>
                                 {mensagem}
                             </Text>
                         )}
 
                         <TouchableOpacity
-                            style={styles.botaoPrincipal}
+                            style={estilos.botaoPrincipal}
                             onPress={confirmarAlteracao}
                             disabled={processando}
                         >
                             {processando ? (
                                 <ActivityIndicator color={Colors.surface} />
                             ) : (
-                                <Text style={styles.botaoPrincipalTexto}>
+                                <Text style={estilos.botaoPrincipalTexto}>
                                     Confirmar alteração
                                 </Text>
                             )}
                         </TouchableOpacity>
 
                         <TouchableOpacity
-                            style={styles.botaoCancelar}
+                            style={estilos.botaoCancelar}
                             onPress={() => setModalConfirmacao(false)}
                         >
-                            <Text style={styles.botaoCancelarTexto}>
+                            <Text style={estilos.botaoCancelarTexto}>
                                 Cancelar
                             </Text>
                         </TouchableOpacity>
@@ -960,11 +966,11 @@ export default function DadosPessoais() {
                 onRequestClose={() => setModalCodigo(false)}
             >
 
-                <View style={styles.modalFundo}>
+                <View style={estilos.modalFundo}>
 
-                    <View style={styles.modalContainer}>
+                    <View style={estilos.modalContainer}>
 
-                        <View style={styles.iconeModal}>
+                        <View style={estilos.iconeModal}>
                             <Ionicons
                                 name="mail-outline"
                                 size={27}
@@ -972,17 +978,17 @@ export default function DadosPessoais() {
                             />
                         </View>
 
-                        <Text style={styles.modalTitulo}>
+                        <Text style={estilos.modalTitulo}>
                             Verificação de identidade
                         </Text>
 
-                        <Text style={styles.modalSubtitulo}>
+                        <Text style={estilos.modalSubtitulo}>
                             Enviamos um código de seis dígitos ao e-mail
                             atualmente cadastrado na sua conta.
                         </Text>
 
                         <TextInput
-                            style={styles.inputCodigo}
+                            style={estilos.inputCodigo}
                             value={codigo}
                             onChangeText={(valor) =>
                                 setCodigo(valor.replace(/\D/g, "").slice(0, 6))
@@ -995,30 +1001,30 @@ export default function DadosPessoais() {
                         />
 
                         {!!mensagem && (
-                            <Text style={styles.erroTexto}>
+                            <Text style={estilos.erroTexto}>
                                 {mensagem}
                             </Text>
                         )}
 
                         <TouchableOpacity
-                            style={styles.botaoPrincipal}
+                            style={estilos.botaoPrincipal}
                             onPress={validarCodigoAlteracao}
                             disabled={processando}
                         >
                             {processando ? (
                                 <ActivityIndicator color={Colors.surface} />
                             ) : (
-                                <Text style={styles.botaoPrincipalTexto}>
+                                <Text style={estilos.botaoPrincipalTexto}>
                                     Validar código
                                 </Text>
                             )}
                         </TouchableOpacity>
 
                         <TouchableOpacity
-                            style={styles.botaoCancelar}
+                            style={estilos.botaoCancelar}
                             onPress={() => setModalCodigo(false)}
                         >
-                            <Text style={styles.botaoCancelarTexto}>
+                            <Text style={estilos.botaoCancelarTexto}>
                                 Cancelar
                             </Text>
                         </TouchableOpacity>
@@ -1037,7 +1043,7 @@ export default function DadosPessoais() {
                 animationType="fade"
                 onRequestClose={() => setModalSenha(false)}
             >
-                <View style={styles.modalFundo}>
+                <View style={estilos.modalFundo}>
 
                     <KeyboardAvoidingView
                         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -1048,11 +1054,11 @@ export default function DadosPessoais() {
                             showsVerticalScrollIndicator={false}
                         >
 
-                            <View style={styles.modalContainer}>
+                            <View style={estilos.modalContainer}>
 
-                                <View style={styles.modalHeader}>
+                                <View style={estilos.modalHeader}>
 
-                                    <Text style={styles.modalTitulo}>
+                                    <Text style={estilos.modalTitulo}>
                                         Alterar senha
                                     </Text>
 
@@ -1068,14 +1074,14 @@ export default function DadosPessoais() {
 
                                 </View>
 
-                                <Text style={styles.labelInput}>
+                                <Text style={estilos.labelInput}>
                                     Senha atual
                                 </Text>
 
-                                <View style={styles.senhaInputContainer}>
+                                <View style={estilos.senhaInputContainer}>
 
                                     <TextInput
-                                        style={styles.senhaInput}
+                                        style={estilos.senhaInput}
                                         value={senhaAtual}
                                         onChangeText={setSenhaAtual}
                                         placeholder="Digite sua senha atual"
@@ -1096,31 +1102,28 @@ export default function DadosPessoais() {
                                 </View>
 
                                 <TouchableOpacity
-                                    style={styles.esqueceuSenha}
+                                    style={estilos.esqueceuSenha}
                                     onPress={() => {
                                         setModalSenha(false);
 
-                                        // Substitua pela rota da recuperação
-                                        // de senha que você já utiliza no login.
                                         router.push({
-                                            pathname: '/(auth)/solicitarRedefinicao',
-                                          
+                                            pathname: "/(auth)/solicitarRedefinicao",
                                         });
                                     }}
                                 >
-                                    <Text style={styles.esqueceuSenhaTexto}>
+                                    <Text style={estilos.esqueceuSenhaTexto}>
                                         Esqueceu sua senha?
                                     </Text>
                                 </TouchableOpacity>
 
-                                <Text style={styles.labelInput}>
+                                <Text style={estilos.labelInput}>
                                     Nova senha
                                 </Text>
 
-                                <View style={styles.senhaInputContainer}>
+                                <View style={estilos.senhaInputContainer}>
 
                                     <TextInput
-                                        style={styles.senhaInput}
+                                        style={estilos.senhaInput}
                                         value={novaSenha}
                                         onChangeText={setNovaSenha}
                                         placeholder="Digite sua nova senha"
@@ -1140,14 +1143,14 @@ export default function DadosPessoais() {
 
                                 </View>
 
-                                <Text style={styles.labelInput}>
+                                <Text style={estilos.labelInput}>
                                     Confirmar nova senha
                                 </Text>
 
-                                <View style={styles.senhaInputContainer}>
+                                <View style={estilos.senhaInputContainer}>
 
                                     <TextInput
-                                        style={styles.senhaInput}
+                                        style={estilos.senhaInput}
                                         value={confirmarSenha}
                                         onChangeText={setConfirmarSenha}
                                         placeholder="Repita sua nova senha"
@@ -1168,13 +1171,13 @@ export default function DadosPessoais() {
                                 </View>
 
                                 {!!mensagem && (
-                                    <Text style={styles.erroTexto}>
+                                    <Text style={estilos.erroTexto}>
                                         {mensagem}
                                     </Text>
                                 )}
 
                                 <TouchableOpacity
-                                    style={styles.botaoPrincipal}
+                                    style={estilos.botaoPrincipal}
                                     onPress={solicitarAlteracaoSenha}
                                     disabled={processando}
                                 >
@@ -1182,7 +1185,7 @@ export default function DadosPessoais() {
                                     {processando ? (
                                         <ActivityIndicator color={Colors.surface} />
                                     ) : (
-                                        <Text style={styles.botaoPrincipalTexto}>
+                                        <Text style={estilos.botaoPrincipalTexto}>
                                             Continuar
                                         </Text>
                                     )}
@@ -1190,10 +1193,10 @@ export default function DadosPessoais() {
                                 </TouchableOpacity>
 
                                 <TouchableOpacity
-                                    style={styles.botaoCancelar}
+                                    style={estilos.botaoCancelar}
                                     onPress={() => setModalSenha(false)}
                                 >
-                                    <Text style={styles.botaoCancelarTexto}>
+                                    <Text style={estilos.botaoCancelarTexto}>
                                         Cancelar
                                     </Text>
                                 </TouchableOpacity>
@@ -1215,11 +1218,11 @@ export default function DadosPessoais() {
                 animationType="fade"
                 onRequestClose={() => setModalCodigoSenha(false)}
             >
-                <View style={styles.modalFundo}>
+                <View style={estilos.modalFundo}>
 
-                    <View style={styles.modalContainer}>
+                    <View style={estilos.modalContainer}>
 
-                        <View style={styles.iconeModal}>
+                        <View style={estilos.iconeModal}>
                             <Ionicons
                                 name="mail-outline"
                                 size={27}
@@ -1227,17 +1230,17 @@ export default function DadosPessoais() {
                             />
                         </View>
 
-                        <Text style={styles.modalTitulo}>
+                        <Text style={estilos.modalTitulo}>
                             Confirmar nova senha
                         </Text>
 
-                        <Text style={styles.modalSubtitulo}>
+                        <Text style={estilos.modalSubtitulo}>
                             Enviamos um código de confirmação ao e-mail cadastrado.
                             Digite os seis números para concluir a alteração.
                         </Text>
 
                         <TextInput
-                            style={styles.inputCodigo}
+                            style={estilos.inputCodigo}
                             value={codigoSenha}
                             onChangeText={(valor) =>
                                 setCodigoSenha(valor.replace(/\D/g, "").slice(0, 6))
@@ -1250,13 +1253,13 @@ export default function DadosPessoais() {
                         />
 
                         {!!mensagem && (
-                            <Text style={styles.erroTexto}>
+                            <Text style={estilos.erroTexto}>
                                 {mensagem}
                             </Text>
                         )}
 
                         <TouchableOpacity
-                            style={styles.botaoPrincipal}
+                            style={estilos.botaoPrincipal}
                             onPress={confirmarAlteracaoSenha}
                             disabled={processando}
                         >
@@ -1264,7 +1267,7 @@ export default function DadosPessoais() {
                             {processando ? (
                                 <ActivityIndicator color={Colors.surface} />
                             ) : (
-                                <Text style={styles.botaoPrincipalTexto}>
+                                <Text style={estilos.botaoPrincipalTexto}>
                                     Confirmar alteração
                                 </Text>
                             )}
@@ -1272,10 +1275,10 @@ export default function DadosPessoais() {
                         </TouchableOpacity>
 
                         <TouchableOpacity
-                            style={styles.botaoCancelar}
+                            style={estilos.botaoCancelar}
                             onPress={() => setModalCodigoSenha(false)}
                         >
-                            <Text style={styles.botaoCancelarTexto}>
+                            <Text style={estilos.botaoCancelarTexto}>
                                 Cancelar
                             </Text>
                         </TouchableOpacity>
@@ -1288,15 +1291,18 @@ export default function DadosPessoais() {
         </View>
 
     );
-
 }
 
-const styles = StyleSheet.create({
+// =====================================================
+// ESTILOS DINÂMICOS
+// =====================================================
+
+const styles = (Colors: any) => StyleSheet.create({
 
     container: {
         flex: 1,
         backgroundColor: Colors.background,
-        paddingTop: 25
+        paddingTop: 25,
     },
 
     scrollContent: {
@@ -1427,7 +1433,7 @@ const styles = StyleSheet.create({
 
     modalFundo: {
         flex: 1,
-        backgroundColor: "rgba(15, 23, 42, 0.45)",
+        backgroundColor: "rgba(15, 23, 42, 0.65)",
         justifyContent: "center",
         paddingHorizontal: 22,
     },
@@ -1574,33 +1580,33 @@ const styles = StyleSheet.create({
     },
 
     senhaInputContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 13,
-    paddingHorizontal: 14,
-},
+        flexDirection: "row",
+        alignItems: "center",
+        backgroundColor: Colors.surface,
+        borderWidth: 1,
+        borderColor: Colors.border,
+        borderRadius: 13,
+        paddingHorizontal: 14,
+    },
 
-senhaInput: {
-    flex: 1,
-    paddingVertical: 13,
-    color: Colors.text,
-    fontFamily: "PlusJakartaMedium",
-    fontSize: 14,
-},
+    senhaInput: {
+        flex: 1,
+        paddingVertical: 13,
+        color: Colors.text,
+        fontFamily: "PlusJakartaMedium",
+        fontSize: 14,
+    },
 
-esqueceuSenha: {
-    alignSelf: "flex-end",
-    marginTop: 9,
-    marginBottom: 5,
-},
+    esqueceuSenha: {
+        alignSelf: "flex-end",
+        marginTop: 9,
+        marginBottom: 5,
+    },
 
-esqueceuSenhaTexto: {
-    color: Colors.primary,
-    fontFamily: "PlusJakartaBold",
-    fontSize: 11,
-},
+    esqueceuSenhaTexto: {
+        color: Colors.primary,
+        fontFamily: "PlusJakartaBold",
+        fontSize: 11,
+    },
 
 });

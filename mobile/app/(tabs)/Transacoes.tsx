@@ -18,21 +18,9 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import * as SecureStore from "expo-secure-store";
 import { useLocalSearchParams } from "expo-router";
-import { Colors } from "@/constants/Colors";
+import { useTheme } from "@/context/ThemeContext";
 
 const API_URL = "http://192.168.15.6:8080/api";
-
-const CORES = {
-    primary: "#2563EB",
-    primaryDark: "#1E3A8A",
-    background: "#F8FAFC",
-    surface: "#FFFFFF",
-    text: "#0F172A",
-    textSecondary: "#64748B",
-    border: "#E2E8F0",
-    success: "#16A34A",
-    error: "#DC2626",
-};
 
 type Movimentacao = {
     id: number;
@@ -64,18 +52,52 @@ const TIPOS_SAIDA = [
 ];
 
 function converterData(data: string): Date {
-    /*
-     * Mantemos o horário local.
-     * Não acrescentamos Z ao final, pois isso poderia
-     * interpretar a data como UTC e alterar o horário.
-     */
-    const resultado = new Date(data);
-
-    if (Number.isNaN(resultado.getTime())) {
-        return new Date();
+    if (!data) {
+        return new Date(NaN);
     }
 
-    return resultado;
+    const dataNormalizada = data.includes("T")
+        ? data
+        : data.replace(" ", "T");
+
+    const correspondencia = dataNormalizada.match(
+        /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/
+    );
+
+    if (correspondencia) {
+        const [
+            ,
+            ano,
+            mes,
+            dia,
+            hora,
+            minuto,
+            segundo = "0",
+            milissegundos = "0",
+        ] = correspondencia;
+
+        const resultado = new Date(
+            Number(ano),
+            Number(mes) - 1,
+            Number(dia),
+            Number(hora),
+            Number(minuto),
+            Number(segundo),
+            Number(milissegundos.padEnd(3, "0").slice(0, 3))
+        );
+
+        if (
+            resultado.getFullYear() !== Number(ano) ||
+            resultado.getMonth() !== Number(mes) - 1 ||
+            resultado.getDate() !== Number(dia)
+        ) {
+            return new Date(NaN);
+        }
+
+        return resultado;
+    }
+
+    return new Date(dataNormalizada);
 }
 
 function formatarData(data: string): string {
@@ -87,7 +109,6 @@ function formatarData(data: string): string {
 
     const hoje = new Date();
 
-    // Compara somente ano, mês e dia, ignorando o horário.
     const inicioHoje = new Date(
         hoje.getFullYear(),
         hoje.getMonth(),
@@ -105,19 +126,18 @@ function formatarData(data: string): string {
             (24 * 60 * 60 * 1000)
     );
 
-    if (diferencaEmDias === 0) {
-        return "Hoje";
-    }
-
-    if (diferencaEmDias === 1) {
-        return "Ontem";
-    }
+    if (diferencaEmDias === 0) return "Hoje";
+    if (diferencaEmDias === 1) return "Ontem";
 
     return dataConvertida.toLocaleDateString("pt-BR");
 }
 
 function formatarHorario(data: string): string {
     const dataConvertida = converterData(data);
+
+    if (Number.isNaN(dataConvertida.getTime())) {
+        return "--:--";
+    }
 
     return dataConvertida.toLocaleTimeString("pt-BR", {
         hour: "2-digit",
@@ -188,42 +208,44 @@ function obterNomeTipo(tipo: string): string {
 }
 
 export default function Transacoes() {
-    const { token: tokenParametro, modoGerenciamento: modoGerenciamentoParametro} =
-        useLocalSearchParams<{ token?: string, modoGerenciamento?: string }>();
+    const {
+        token: tokenParametro,
+        modoGerenciamento: modoGerenciamentoParametro,
+    } = useLocalSearchParams<{
+        token?: string;
+        modoGerenciamento?: string;
+    }>();
+
+    const { Colors } = useTheme();
+
+    const estilos = useMemo(() => styles(Colors), [Colors]);
 
     const [token, setToken] = useState<string | null>(null);
 
-    const [movimentacoes, setMovimentacoes] =
-        useState<Movimentacao[]>([]);
+    const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
 
-    const [dataSelecionada, setDataSelecionada] =
-        useState(new Date());
+    const [dataSelecionada, setDataSelecionada] = useState(new Date());
 
-    const [filtro, setFiltro] =
-        useState<"TODAS" | "ENTRADAS" | "SAIDAS">("TODAS");
+    const [filtro, setFiltro] = useState<
+        "TODAS" | "ENTRADAS" | "SAIDAS"
+    >("TODAS");
 
-    
     const [modoGerenciamento, setModoGerenciamento] = useState(false);
 
-
     function setarModoGerenciamento() {
-    console.log(modoGerenciamentoParametro + " True ou false")
-
-           if (modoGerenciamentoParametro === "true") {
-                setModoGerenciamento(true)
-            }
+        if (modoGerenciamentoParametro === "true") {
+            setModoGerenciamento(true);
+        }
     }
-
 
     const [carregando, setCarregando] = useState(false);
     const [salvando, setSalvando] = useState(false);
 
-    // Controle de abertura e fechamento do pop-up.
     const [popupVisivel, setPopupVisivel] = useState(false);
     const [popupVisivelMsg, setPopupVisivelMsg] = useState(false);
     const [popupSucesso, setPopupSucesso] = useState(false);
-    const [popupTitulo, setPopupTitulo] = useState('');
-    const [popupSubtitulo, setPopupSubtitulo] = useState('');
+    const [popupTitulo, setPopupTitulo] = useState("");
+    const [popupSubtitulo, setPopupSubtitulo] = useState("");
 
     const exibirPopup = (
         sucesso: boolean,
@@ -236,15 +258,12 @@ export default function Transacoes() {
         setPopupVisivelMsg(true);
     };
 
-    // Define o conteúdo que será apresentado dentro do pop-up.
     const [tipoPopup, setTipoPopup] =
         useState<TipoPopup>("visualizar");
 
     const [movimentacaoSelecionada, setMovimentacaoSelecionada] =
         useState<Movimentacao | null>(null);
 
-    // Campos editáveis: os dados originais permanecem intactos
-    // em movimentacaoSelecionada.
     const [novoNome, setNovoNome] = useState("");
     const [novoValor, setNovoValor] = useState("");
     const [novoTipo, setNovoTipo] = useState("");
@@ -254,7 +273,6 @@ export default function Transacoes() {
     const [mostrarSeletorData, setMostrarSeletorData] = useState(false);
     const [mostrarSeletorHora, setMostrarSeletorHora] = useState(false);
 
-    // Recupera o token da rota ou do SecureStore.
     useEffect(() => {
         async function carregarToken() {
             if (tokenParametro) {
@@ -274,9 +292,8 @@ export default function Transacoes() {
         }
 
         carregarToken();
-
-        setarModoGerenciamento()
-    }, [tokenParametro]);
+        setarModoGerenciamento();
+    }, [tokenParametro, modoGerenciamentoParametro]);
 
     const buscarMovimentacoes = useCallback(async () => {
         if (!token) {
@@ -328,12 +345,11 @@ export default function Transacoes() {
         } catch (erro) {
             console.error("Erro ao carregar movimentações:", erro);
 
-        exibirPopup(
-            false,
-            'Ops! Algo deu errado',
-            'Não foi possível carregar as movimentações. Tente novamente.'
-        );
-
+            exibirPopup(
+                false,
+                "Ops! Algo deu errado",
+                "Não foi possível carregar as movimentações. Tente novamente."
+            );
         } finally {
             setCarregando(false);
         }
@@ -341,12 +357,9 @@ export default function Transacoes() {
 
     useEffect(() => {
         buscarMovimentacoes();
-
-        setarModoGerenciamento()
-
+        setarModoGerenciamento();
     }, [buscarMovimentacoes, modoGerenciamentoParametro]);
 
-    // Filtros.
     const movimentacoesFiltradas = useMemo(() => {
         if (filtro === "ENTRADAS") {
             return movimentacoes.filter(
@@ -443,7 +456,7 @@ export default function Transacoes() {
         if (!novoNome.trim()) {
             exibirPopup(
                 false,
-                'Campo obrigatório.',
+                "Campo obrigatório.",
                 "Informe o nome da movimentação."
             );
 
@@ -455,18 +468,20 @@ export default function Transacoes() {
         if (!Number.isFinite(valorNumerico) || valorNumerico <= 0) {
             exibirPopup(
                 false,
-                'Valor inválido',
+                "Valor inválido",
                 "Informe um valor numérico maior que zero."
             );
+
             return false;
         }
 
         if (!novoTipo.trim()) {
-             exibirPopup(
+            exibirPopup(
                 false,
-                'Campo obrigatório',
+                "Campo obrigatório",
                 "Selecione uma categoria para a movimentação."
             );
+
             return false;
         }
 
@@ -474,15 +489,13 @@ export default function Transacoes() {
     }
 
     async function salvarAlteracao() {
-
-       
-
         if (!token || !movimentacaoSelecionada) {
             exibirPopup(
                 false,
-                'Erro',
+                "Erro",
                 "Não foi possível identificar a movimentação."
             );
+
             return;
         }
 
@@ -491,7 +504,6 @@ export default function Transacoes() {
         }
 
         const original = movimentacaoSelecionada;
-
         const valorNumerico = converterValor(novoValor);
 
         const corpo = {
@@ -499,14 +511,12 @@ export default function Transacoes() {
             tabela: original.tabela,
             id: original.id,
 
-            // Dados originais usados na conferência do backend.
             nomeOriginal: original.nome,
             tipoOriginal: original.tipo,
             valorOriginal: Number(original.valor),
             dataRegistroOriginal: original.dataRegistro.replace(" ", "T"),
             obsOriginal: original.obs,
 
-            // Novos valores solicitados.
             novoNome: novoNome.trim(),
             novoValor: valorNumerico,
             novoTipo,
@@ -533,7 +543,7 @@ export default function Transacoes() {
             if (!response.ok || !resultado.sucesso) {
                 exibirPopup(
                     false,
-                    'Não foi possível alterar',
+                    "Não foi possível alterar",
                     resultado.mensagem ??
                         "Confira os dados e tente novamente."
                 );
@@ -544,16 +554,18 @@ export default function Transacoes() {
             setPopupVisivel(false);
 
             await buscarMovimentacoes();
+
             exibirPopup(
                 true,
-                'Sucesso',
+                "Sucesso",
                 resultado.mensagem || "Movimentação alterada com sucesso."
             );
         } catch (erro) {
             console.error("Erro ao alterar movimentação:", erro);
+
             exibirPopup(
                 false,
-                'Erro',
+                "Erro",
                 "Não foi possível salvar a alteração. Verifique sua conexão."
             );
         } finally {
@@ -565,9 +577,10 @@ export default function Transacoes() {
         if (!token || !movimentacaoSelecionada) {
             exibirPopup(
                 false,
-                'Erro',
+                "Erro",
                 "Não foi possível identificar a movimentação."
             );
+
             return;
         }
 
@@ -634,10 +647,7 @@ export default function Transacoes() {
         }
     }
 
-    function alterarDataSelecionada(
-        _evento: unknown,
-        data?: Date
-    ) {
+    function alterarDataSelecionada(_evento: unknown, data?: Date) {
         setMostrarSeletorData(false);
 
         if (data) {
@@ -655,10 +665,7 @@ export default function Transacoes() {
         }
     }
 
-    function alterarHoraSelecionada(
-        _evento: unknown,
-        data?: Date
-    ) {
+    function alterarHoraSelecionada(_evento: unknown, data?: Date) {
         setMostrarSeletorHora(false);
 
         if (data) {
@@ -692,22 +699,20 @@ export default function Transacoes() {
         } = {}
     ) {
         return (
-            <View style={styles.campoContainer}>
-                <Text style={styles.label}>{titulo}</Text>
+            <View style={estilos.campoContainer}>
+                <Text style={estilos.label}>{titulo}</Text>
 
                 <TextInput
                     value={valor}
                     onChangeText={alterar}
                     style={[
-                        styles.input,
-                        opcoes.multiline && styles.inputMultiline,
+                        estilos.input,
+                        opcoes.multiline && estilos.inputMultiline,
                     ]}
                     keyboardType={opcoes.teclado ?? "default"}
                     multiline={opcoes.multiline ?? false}
-                    textAlignVertical={
-                        opcoes.multiline ? "top" : "center"
-                    }
-                    placeholderTextColor={CORES.textSecondary}
+                    textAlignVertical={opcoes.multiline ? "top" : "center"}
+                    placeholderTextColor={Colors.textSecondary}
                 />
             </View>
         );
@@ -723,10 +728,10 @@ export default function Transacoes() {
 
         return (
             <View>
-                <View style={styles.detalheDestaque}>
+                <View style={estilos.detalheDestaque}>
                     <View
                         style={[
-                            styles.iconeGrande,
+                            estilos.iconeGrande,
                             {
                                 backgroundColor: ehEntrada
                                     ? "#DCFCE7"
@@ -737,21 +742,21 @@ export default function Transacoes() {
                         <Ionicons
                             name={ehEntrada ? "arrow-down" : "arrow-up"}
                             size={28}
-                            color={ehEntrada ? CORES.success : CORES.error}
+                            color={ehEntrada ? Colors.success : Colors.error}
                         />
                     </View>
 
-                    <Text style={styles.detalheNome}>
+                    <Text style={estilos.detalheNome}>
                         {movimento.nome}
                     </Text>
 
                     <Text
                         style={[
-                            styles.detalheValor,
+                            estilos.detalheValor,
                             {
                                 color: ehEntrada
-                                    ? CORES.success
-                                    : CORES.error,
+                                    ? Colors.success
+                                    : Colors.error,
                             },
                         ]}
                     >
@@ -759,12 +764,12 @@ export default function Transacoes() {
                         {formatarMoeda(movimento.valor)}
                     </Text>
 
-                    <Text style={styles.detalheSubtitulo}>
+                    <Text style={estilos.detalheSubtitulo}>
                         {ehEntrada ? "Entrada" : "Saída"}
                     </Text>
                 </View>
 
-                <View style={styles.detalhesLista}>
+                <View style={estilos.detalhesLista}>
                     <LinhaDetalhe
                         icone="pricetag-outline"
                         titulo="Categoria"
@@ -811,33 +816,33 @@ export default function Transacoes() {
                 </View>
 
                 {modoGerenciamento && (
-                    <View style={styles.acoesDetalhes}>
+                    <View style={estilos.acoesDetalhes}>
                         <Pressable
-                            style={styles.botaoSecundario}
+                            style={estilos.botaoSecundario}
                             onPress={() => abrirEdicao(movimento)}
                         >
                             <Ionicons
                                 name="create-outline"
                                 size={19}
-                                color={CORES.primary}
+                                color={Colors.primary}
                             />
 
-                            <Text style={styles.textoBotaoSecundario}>
+                            <Text style={estilos.textoBotaoSecundario}>
                                 Editar
                             </Text>
                         </Pressable>
 
                         <Pressable
-                            style={styles.botaoExcluir}
+                            style={estilos.botaoExcluir}
                             onPress={() => abrirExclusao(movimento)}
                         >
                             <Ionicons
                                 name="trash-outline"
                                 size={19}
-                                color={CORES.error}
+                                color={Colors.error}
                             />
 
-                            <Text style={styles.textoBotaoExcluir}>
+                            <Text style={estilos.textoBotaoExcluir}>
                                 Excluir
                             </Text>
                         </Pressable>
@@ -852,123 +857,16 @@ export default function Transacoes() {
             return null;
         }
 
-    function converterData(data: string): Date {
-    if (!data) {
-        return new Date(NaN);
-    }
-
-    // Aceita datas como:
-    // 2026-10-28T09:30:00
-    // 2026-10-28 09:30:00
-    const dataNormalizada = data.includes("T")
-        ? data
-        : data.replace(" ", "T");
-
-    const correspondencia = dataNormalizada.match(
-        /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/
-    );
-
-    if (correspondencia) {
-        const [
-            ,
-            ano,
-            mes,
-            dia,
-            hora,
-            minuto,
-            segundo = "0",
-            milissegundos = "0",
-        ] = correspondencia;
-
-        const dataConvertida = new Date(
-            Number(ano),
-            Number(mes) - 1,
-            Number(dia),
-            Number(hora),
-            Number(minuto),
-            Number(segundo),
-            Number(milissegundos.padEnd(3, "0").slice(0, 3))
-        );
-
-        // Impede aceitar datas inexistentes, como 31/02.
-        if (
-            dataConvertida.getFullYear() !== Number(ano) ||
-            dataConvertida.getMonth() !== Number(mes) - 1 ||
-            dataConvertida.getDate() !== Number(dia)
-        ) {
-            return new Date(NaN);
-        }
-
-        return dataConvertida;
-    }
-
-    // Trata outros formatos, inclusive os que possuem fuso horário.
-    const resultado = new Date(dataNormalizada);
-
-    return resultado;
-}
-
-function formatarData(data: string): string {
-    const dataConvertida = converterData(data);
-
-    if (Number.isNaN(dataConvertida.getTime())) {
-        return "Data não definida";
-    }
-
-    const hoje = new Date();
-
-    // Compara somente ano, mês e dia, ignorando o horário.
-    const inicioHoje = new Date(
-        hoje.getFullYear(),
-        hoje.getMonth(),
-        hoje.getDate()
-    );
-
-    const inicioDataMovimentacao = new Date(
-        dataConvertida.getFullYear(),
-        dataConvertida.getMonth(),
-        dataConvertida.getDate()
-    );
-
-    const diferencaEmDias = Math.round(
-        (inicioHoje.getTime() - inicioDataMovimentacao.getTime()) /
-            (24 * 60 * 60 * 1000)
-    );
-
-    if (diferencaEmDias === 0) {
-        return "Hoje";
-    }
-
-    if (diferencaEmDias === 1) {
-        return "Ontem";
-    }
-
-    return dataConvertida.toLocaleDateString("pt-BR");
-}
-
-function formatarHorario(data: string): string {
-    const dataConvertida = converterData(data);
-
-    if (Number.isNaN(dataConvertida.getTime())) {
-        return "--:--";
-    }
-
-    return dataConvertida.toLocaleTimeString("pt-BR", {
-        hour: "2-digit",
-        minute: "2-digit",
-    });
-}
-
         return (
             <View>
-                <View style={styles.avisoEdicao}>
+                <View style={estilos.avisoEdicao}>
                     <Ionicons
                         name="information-circle-outline"
                         size={21}
-                        color={CORES.primary}
+                        color={Colors.primary}
                     />
 
-                    <Text style={styles.avisoEdicaoTexto}>
+                    <Text style={estilos.avisoEdicaoTexto}>
                         Modifique os campos desejados. Os dados originais
                         serão conferidos antes de salvar.
                     </Text>
@@ -987,29 +885,28 @@ function formatarHorario(data: string): string {
                     { teclado: "decimal-pad" }
                 )}
 
-                <View style={styles.campoContainer}>
-                    <Text style={styles.label}>Categoria</Text>
+                <View style={estilos.campoContainer}>
+                    <Text style={estilos.label}>Categoria</Text>
 
-                    <View style={styles.opcoesTipo}>
+                    <View style={estilos.opcoesTipo}>
                         {tiposDisponiveis.map((tipo) => {
-                            const selecionado =
-                                novoTipo === tipo.value;
+                            const selecionado = novoTipo === tipo.value;
 
                             return (
                                 <Pressable
                                     key={tipo.value}
                                     onPress={() => setNovoTipo(tipo.value)}
                                     style={[
-                                        styles.opcaoTipo,
+                                        estilos.opcaoTipo,
                                         selecionado &&
-                                            styles.opcaoTipoSelecionada,
+                                            estilos.opcaoTipoSelecionada,
                                     ]}
                                 >
                                     <Text
                                         style={[
-                                            styles.textoOpcaoTipo,
+                                            estilos.textoOpcaoTipo,
                                             selecionado &&
-                                                styles.textoOpcaoTipoSelecionada,
+                                                estilos.textoOpcaoTipoSelecionada,
                                         ]}
                                     >
                                         {tipo.label}
@@ -1020,33 +917,33 @@ function formatarHorario(data: string): string {
                     </View>
                 </View>
 
-                <View style={styles.campoContainer}>
-                    <Text style={styles.label}>Data</Text>
+                <View style={estilos.campoContainer}>
+                    <Text style={estilos.label}>Data</Text>
 
                     <Pressable
-                        style={styles.campoData}
+                        style={estilos.campoData}
                         onPress={() => setMostrarSeletorData(true)}
                     >
-                        <Text style={styles.campoDataTexto}>
+                        <Text style={estilos.campoDataTexto}>
                             {novaData.toLocaleDateString("pt-BR")}
                         </Text>
 
                         <Ionicons
                             name="calendar-outline"
                             size={20}
-                            color={CORES.textSecondary}
+                            color={Colors.textSecondary}
                         />
                     </Pressable>
                 </View>
 
-                <View style={styles.campoContainer}>
-                    <Text style={styles.label}>Horário</Text>
+                <View style={estilos.campoContainer}>
+                    <Text style={estilos.label}>Horário</Text>
 
                     <Pressable
-                        style={styles.campoData}
+                        style={estilos.campoData}
                         onPress={() => setMostrarSeletorHora(true)}
                     >
-                        <Text style={styles.campoDataTexto}>
+                        <Text style={estilos.campoDataTexto}>
                             {novaData.toLocaleTimeString("pt-BR", {
                                 hour: "2-digit",
                                 minute: "2-digit",
@@ -1056,7 +953,7 @@ function formatarHorario(data: string): string {
                         <Ionicons
                             name="time-outline"
                             size={20}
-                            color={CORES.textSecondary}
+                            color={Colors.textSecondary}
                         />
                     </Pressable>
                 </View>
@@ -1066,9 +963,7 @@ function formatarHorario(data: string): string {
                         value={novaData}
                         mode="date"
                         display={
-                            Platform.OS === "ios"
-                                ? "spinner"
-                                : "default"
+                            Platform.OS === "ios" ? "spinner" : "default"
                         }
                         onChange={alterarDataSelecionada}
                     />
@@ -1080,9 +975,7 @@ function formatarHorario(data: string): string {
                         mode="time"
                         is24Hour
                         display={
-                            Platform.OS === "ios"
-                                ? "spinner"
-                                : "default"
+                            Platform.OS === "ios" ? "spinner" : "default"
                         }
                         onChange={alterarHoraSelecionada}
                     />
@@ -1095,19 +988,19 @@ function formatarHorario(data: string): string {
                     { multiline: true }
                 )}
 
-                <View style={styles.botoesRodape}>
+                <View style={estilos.botoesRodape}>
                     <Pressable
-                        style={styles.botaoCancelar}
+                        style={estilos.botaoCancelar}
                         onPress={fecharPopup}
                         disabled={salvando}
                     >
-                        <Text style={styles.textoBotaoCancelar}>
+                        <Text style={estilos.textoBotaoCancelar}>
                             Cancelar
                         </Text>
                     </Pressable>
 
                     <Pressable
-                        style={styles.botaoPrincipal}
+                        style={estilos.botaoPrincipal}
                         onPress={salvarAlteracao}
                         disabled={salvando}
                     >
@@ -1121,7 +1014,7 @@ function formatarHorario(data: string): string {
                                     color="#FFFFFF"
                                 />
 
-                                <Text style={styles.textoBotaoPrincipal}>
+                                <Text style={estilos.textoBotaoPrincipal}>
                                     Salvar alterações
                                 </Text>
                             </>
@@ -1138,48 +1031,48 @@ function formatarHorario(data: string): string {
         }
 
         return (
-            <View style={styles.confirmacaoContainer}>
-                <View style={styles.iconeExclusao}>
+            <View style={estilos.confirmacaoContainer}>
+                <View style={estilos.iconeExclusao}>
                     <Ionicons
                         name="trash-outline"
                         size={30}
-                        color={CORES.error}
+                        color={Colors.error}
                     />
                 </View>
 
-                <Text style={styles.confirmacaoTitulo}>
+                <Text style={estilos.confirmacaoTitulo}>
                     Excluir movimentação?
                 </Text>
 
-                <Text style={styles.confirmacaoTexto}>
+                <Text style={estilos.confirmacaoTexto}>
                     Você está prestes a excluir{" "}
-                    <Text style={styles.textoNegrito}>
+                    <Text style={estilos.textoNegrito}>
                         {movimentacaoSelecionada.nome}
                     </Text>
                     , no valor de{" "}
-                    <Text style={styles.textoNegrito}>
+                    <Text style={estilos.textoNegrito}>
                         {formatarMoeda(movimentacaoSelecionada.valor)}
                     </Text>
                     .
                 </Text>
 
-                <Text style={styles.confirmacaoAviso}>
+                <Text style={estilos.confirmacaoAviso}>
                     Essa operação não poderá ser desfeita.
                 </Text>
 
-                <View style={styles.botoesRodape}>
+                <View style={estilos.botoesRodape}>
                     <Pressable
-                        style={styles.botaoCancelar}
+                        style={estilos.botaoCancelar}
                         onPress={fecharPopup}
                         disabled={salvando}
                     >
-                        <Text style={styles.textoBotaoCancelar}>
+                        <Text style={estilos.textoBotaoCancelar}>
                             Cancelar
                         </Text>
                     </Pressable>
 
                     <Pressable
-                        style={styles.botaoExcluirConfirmacao}
+                        style={estilos.botaoExcluirConfirmacao}
                         onPress={confirmarExclusao}
                         disabled={salvando}
                     >
@@ -1193,7 +1086,7 @@ function formatarHorario(data: string): string {
                                     color="#FFFFFF"
                                 />
 
-                                <Text style={styles.textoBotaoPrincipal}>
+                                <Text style={estilos.textoBotaoPrincipal}>
                                     Excluir
                                 </Text>
                             </>
@@ -1212,10 +1105,10 @@ function formatarHorario(data: string): string {
         const ehEntrada = item.tabela === "entrada";
 
         return (
-            <View style={styles.movimentacaoCard}>
+            <View style={estilos.movimentacaoCard}>
                 <View
                     style={[
-                        styles.iconeMovimentacao,
+                        estilos.iconeMovimentacao,
                         {
                             backgroundColor: ehEntrada
                                 ? "#DCFCE7"
@@ -1226,39 +1119,39 @@ function formatarHorario(data: string): string {
                     <Ionicons
                         name={ehEntrada ? "arrow-down" : "arrow-up"}
                         size={21}
-                        color={ehEntrada ? CORES.success : CORES.error}
+                        color={ehEntrada ? Colors.success : Colors.error}
                     />
                 </View>
 
                 <Pressable
-                    style={styles.movimentacaoConteudo}
+                    style={estilos.movimentacaoConteudo}
                     onPress={() => abrirVisualizacao(item)}
                 >
                     <Text
-                        style={styles.movimentacaoNome}
+                        style={estilos.movimentacaoNome}
                         numberOfLines={1}
                     >
                         {item.nome}
                     </Text>
 
-                    <Text style={styles.movimentacaoDescricao}>
+                    <Text style={estilos.movimentacaoDescricao}>
                         {obterNomeTipo(item.tipo)} ·{" "}
                         {formatarData(item.dataRegistro)}
                     </Text>
 
-                    <Text style={styles.movimentacaoHorario}>
+                    <Text style={estilos.movimentacaoHorario}>
                         {formatarHorario(item.dataRegistro)}
                     </Text>
                 </Pressable>
 
-                <View style={styles.movimentacaoLadoDireito}>
+                <View style={estilos.movimentacaoLadoDireito}>
                     <Text
                         style={[
-                            styles.movimentacaoValor,
+                            estilos.movimentacaoValor,
                             {
                                 color: ehEntrada
-                                    ? CORES.success
-                                    : CORES.error,
+                                    ? Colors.success
+                                    : Colors.error,
                             },
                         ]}
                     >
@@ -1267,40 +1160,40 @@ function formatarHorario(data: string): string {
                     </Text>
 
                     {modoGerenciamento && (
-                        <View style={styles.acoesMovimentacao}>
+                        <View style={estilos.acoesMovimentacao}>
                             <Pressable
-                                style={styles.acaoIcone}
+                                style={estilos.acaoIcone}
                                 onPress={() => abrirVisualizacao(item)}
                                 accessibilityLabel="Ver movimentação"
                             >
                                 <Ionicons
                                     name="eye-outline"
                                     size={19}
-                                    color={CORES.primary}
+                                    color={Colors.primary}
                                 />
                             </Pressable>
 
                             <Pressable
-                                style={styles.acaoIcone}
+                                style={estilos.acaoIcone}
                                 onPress={() => abrirEdicao(item)}
                                 accessibilityLabel="Editar movimentação"
                             >
                                 <Ionicons
                                     name="create-outline"
                                     size={19}
-                                    color={CORES.primary}
+                                    color={Colors.primary}
                                 />
                             </Pressable>
 
                             <Pressable
-                                style={styles.acaoIcone}
+                                style={estilos.acaoIcone}
                                 onPress={() => abrirExclusao(item)}
                                 accessibilityLabel="Excluir movimentação"
                             >
                                 <Ionicons
                                     name="close-circle-outline"
                                     size={21}
-                                    color={CORES.error}
+                                    color={Colors.error}
                                 />
                             </Pressable>
                         </View>
@@ -1311,25 +1204,25 @@ function formatarHorario(data: string): string {
     }
 
     return (
-        <View style={styles.container}>
+        <View style={estilos.container}>
             <ScrollView
-                contentContainerStyle={styles.conteudo}
+                contentContainerStyle={estilos.conteudo}
                 showsVerticalScrollIndicator={false}
             >
-                <View style={styles.cabecalho}>
+                <View style={estilos.cabecalho}>
                     <View>
-                        <Text style={styles.titulo}>Transações</Text>
+                        <Text style={estilos.titulo}>Transações</Text>
 
-                        <Text style={styles.subtitulo}>
+                        <Text style={estilos.subtitulo}>
                             Acompanhe suas movimentações
                         </Text>
                     </View>
 
                     <Pressable
                         style={[
-                            styles.botaoGerenciar,
+                            estilos.botaoGerenciar,
                             modoGerenciamento &&
-                                styles.botaoGerenciarAtivo,
+                                estilos.botaoGerenciarAtivo,
                         ]}
                         onPress={() => {
                             setModoGerenciamento((atual) => !atual);
@@ -1345,15 +1238,15 @@ function formatarHorario(data: string): string {
                             color={
                                 modoGerenciamento
                                     ? "#FFFFFF"
-                                    : CORES.primary
+                                    : Colors.primary
                             }
                         />
 
                         <Text
                             style={[
-                                styles.textoBotaoGerenciar,
+                                estilos.textoBotaoGerenciar,
                                 modoGerenciamento &&
-                                    styles.textoBotaoGerenciarAtivo,
+                                    estilos.textoBotaoGerenciarAtivo,
                             ]}
                         >
                             {modoGerenciamento ? "Concluir" : "Gerenciar"}
@@ -1361,83 +1254,83 @@ function formatarHorario(data: string): string {
                     </Pressable>
                 </View>
 
-                <View style={styles.seletorMes}>
+                <View style={estilos.seletorMes}>
                     <Pressable
                         onPress={() => mudarMes(-1)}
-                        style={styles.botaoMes}
+                        style={estilos.botaoMes}
                     >
                         <Ionicons
                             name="chevron-back"
                             size={22}
-                            color={CORES.primary}
+                            color={Colors.primary}
                         />
                     </Pressable>
 
-                    <View style={styles.mesCentro}>
+                    <View style={estilos.mesCentro}>
                         <Ionicons
                             name="calendar-outline"
                             size={19}
-                            color={CORES.primary}
+                            color={Colors.primary}
                         />
 
-                        <Text style={styles.textoMes}>
+                        <Text style={estilos.textoMes}>
                             {formatarMes(dataSelecionada)}
                         </Text>
                     </View>
 
                     <Pressable
                         onPress={() => mudarMes(1)}
-                        style={styles.botaoMes}
+                        style={estilos.botaoMes}
                     >
                         <Ionicons
                             name="chevron-forward"
                             size={22}
-                            color={CORES.primary}
+                            color={Colors.primary}
                         />
                     </Pressable>
                 </View>
 
-                <View style={styles.resumoContainer}>
-                    <View style={styles.resumoCard}>
-                        <View style={styles.resumoIconeEntrada}>
+                <View style={estilos.resumoContainer}>
+                    <View style={estilos.resumoCard}>
+                        <View style={estilos.resumoIconeEntrada}>
                             <Ionicons
                                 name="arrow-down"
                                 size={18}
-                                color={CORES.success}
+                                color={Colors.success}
                             />
                         </View>
 
-                        <Text style={styles.resumoTitulo}>
+                        <Text style={estilos.resumoTitulo}>
                             Entradas
                         </Text>
 
                         <Text
                             style={[
-                                styles.resumoValor,
-                                { color: CORES.success },
+                                estilos.resumoValor,
+                                { color: Colors.success },
                             ]}
                         >
                             {formatarMoeda(totalEntradas)}
                         </Text>
                     </View>
 
-                    <View style={styles.resumoCard}>
-                        <View style={styles.resumoIconeSaida}>
+                    <View style={estilos.resumoCard}>
+                        <View style={estilos.resumoIconeSaida}>
                             <Ionicons
                                 name="arrow-up"
                                 size={18}
-                                color={CORES.error}
+                                color={Colors.error}
                             />
                         </View>
 
-                        <Text style={styles.resumoTitulo}>
+                        <Text style={estilos.resumoTitulo}>
                             Saídas
                         </Text>
 
                         <Text
                             style={[
-                                styles.resumoValor,
-                                { color: CORES.error },
+                                estilos.resumoValor,
+                                { color: Colors.error },
                             ]}
                         >
                             {formatarMoeda(totalSaidas)}
@@ -1445,25 +1338,25 @@ function formatarHorario(data: string): string {
                     </View>
                 </View>
 
-                <View style={styles.saldoCard}>
+                <View style={estilos.saldoCard}>
                     <View>
-                        <Text style={styles.saldoTitulo}>
+                        <Text style={estilos.saldoTitulo}>
                             Saldo do mês
                         </Text>
 
-                        <Text style={styles.saldoDescricao}>
+                        <Text style={estilos.saldoDescricao}>
                             Entradas menos saídas
                         </Text>
                     </View>
 
                     <Text
                         style={[
-                            styles.saldoValor,
+                            estilos.saldoValor,
                             {
                                 color:
                                     saldo >= 0
-                                        ? CORES.success
-                                        : CORES.error,
+                                        ? Colors.success
+                                        : Colors.error,
                             },
                         ]}
                     >
@@ -1471,7 +1364,7 @@ function formatarHorario(data: string): string {
                     </Text>
                 </View>
 
-                <View style={styles.filtros}>
+                <View style={estilos.filtros}>
                     {[
                         { label: "Todas", value: "TODAS" },
                         { label: "Entradas", value: "ENTRADAS" },
@@ -1491,16 +1384,16 @@ function formatarHorario(data: string): string {
                                     )
                                 }
                                 style={[
-                                    styles.filtroBotao,
+                                    estilos.filtroBotao,
                                     selecionado &&
-                                        styles.filtroBotaoSelecionado,
+                                        estilos.filtroBotaoSelecionado,
                                 ]}
                             >
                                 <Text
                                     style={[
-                                        styles.filtroTexto,
+                                        estilos.filtroTexto,
                                         selecionado &&
-                                            styles.filtroTextoSelecionado,
+                                            estilos.filtroTextoSelecionado,
                                     ]}
                                 >
                                     {opcao.label}
@@ -1510,25 +1403,25 @@ function formatarHorario(data: string): string {
                     })}
                 </View>
 
-                <View style={styles.listaCabecalho}>
-                    <Text style={styles.listaTitulo}>
+                <View style={estilos.listaCabecalho}>
+                    <Text style={estilos.listaTitulo}>
                         Movimentações
                     </Text>
 
-                    <Text style={styles.listaQuantidade}>
+                    <Text style={estilos.listaQuantidade}>
                         {movimentacoesFiltradas.length} registro(s)
                     </Text>
                 </View>
 
                 {modoGerenciamento && (
-                    <View style={styles.avisoGerenciamento}>
+                    <View style={estilos.avisoGerenciamento}>
                         <Ionicons
                             name="information-circle-outline"
                             size={19}
-                            color={CORES.primary}
+                            color={Colors.primary}
                         />
 
-                        <Text style={styles.avisoGerenciamentoTexto}>
+                        <Text style={estilos.avisoGerenciamentoTexto}>
                             Toque em uma movimentação para visualizar os
                             detalhes ou use os ícones para editar e excluir.
                         </Text>
@@ -1536,31 +1429,31 @@ function formatarHorario(data: string): string {
                 )}
 
                 {carregando ? (
-                    <View style={styles.estadoVazio}>
+                    <View style={estilos.estadoVazio}>
                         <ActivityIndicator
                             size="large"
-                            color={CORES.primary}
+                            color={Colors.primary}
                         />
 
-                        <Text style={styles.estadoVazioTexto}>
+                        <Text style={estilos.estadoVazioTexto}>
                             Carregando movimentações...
                         </Text>
                     </View>
                 ) : movimentacoesFiltradas.length === 0 ? (
-                    <View style={styles.estadoVazio}>
-                        <View style={styles.estadoVazioIcone}>
+                    <View style={estilos.estadoVazio}>
+                        <View style={estilos.estadoVazioIcone}>
                             <Ionicons
                                 name="receipt-outline"
                                 size={30}
-                                color={CORES.textSecondary}
+                                color={Colors.textSecondary}
                             />
                         </View>
 
-                        <Text style={styles.estadoVazioTitulo}>
+                        <Text style={estilos.estadoVazioTitulo}>
                             Nenhuma movimentação
                         </Text>
 
-                        <Text style={styles.estadoVazioTexto}>
+                        <Text style={estilos.estadoVazioTexto}>
                             Não há registros para esse mês e filtro.
                         </Text>
                     </View>
@@ -1576,7 +1469,6 @@ function formatarHorario(data: string): string {
                 )}
             </ScrollView>
 
-            {/* Modal controlado pelo estado booleano popupVisivel. */}
             <Modal
                 visible={popupVisivel}
                 transparent
@@ -1584,18 +1476,16 @@ function formatarHorario(data: string): string {
                 onRequestClose={fecharPopup}
                 statusBarTranslucent
             >
-                <View style={styles.modalFundo}>
+                <View style={estilos.modalFundo}>
                     <KeyboardAvoidingView
                         behavior={
-                            Platform.OS === "ios"
-                                ? "padding"
-                                : undefined
+                            Platform.OS === "ios" ? "padding" : undefined
                         }
-                        style={styles.modalCentralizador}
+                        style={estilos.modalCentralizador}
                     >
-                        <View style={styles.modalCartao}>
-                            <View style={styles.modalCabecalho}>
-                                <Text style={styles.modalTitulo}>
+                        <View style={estilos.modalCartao}>
+                            <View style={estilos.modalCabecalho}>
+                                <Text style={estilos.modalTitulo}>
                                     {tipoPopup === "visualizar"
                                         ? "Detalhes da movimentação"
                                         : tipoPopup === "editar"
@@ -1606,20 +1496,20 @@ function formatarHorario(data: string): string {
                                 <Pressable
                                     onPress={fecharPopup}
                                     disabled={salvando}
-                                    style={styles.fecharModal}
+                                    style={estilos.fecharModal}
                                 >
                                     <Ionicons
                                         name="close"
                                         size={23}
-                                        color={CORES.textSecondary}
+                                        color={Colors.textSecondary}
                                     />
                                 </Pressable>
                             </View>
 
                             <ScrollView
-                                style={styles.modalConteudo}
+                                style={estilos.modalConteudo}
                                 contentContainerStyle={
-                                    styles.modalConteudoInterno
+                                    estilos.modalConteudoInterno
                                 }
                                 keyboardShouldPersistTaps="handled"
                                 showsVerticalScrollIndicator={false}
@@ -1644,58 +1534,51 @@ function formatarHorario(data: string): string {
                 animationType="fade"
                 onRequestClose={() => setPopupVisivelMsg(false)}
             >
-                <View style={styles.popupOverlay}>
-                    <View style={styles.popupContainer}>
-
-                        {/* Ícone de sucesso ou erro */}
+                <View style={estilos.popupOverlay}>
+                    <View style={estilos.popupContainer}>
                         <View
                             style={[
-                                styles.popupIcone,
+                                estilos.popupIcone,
                                 {
                                     backgroundColor: popupSucesso
-                                        ? '#16A34A'
-                                        : '#DC2626'
-                                }
+                                        ? Colors.success
+                                        : Colors.error,
+                                },
                             ]}
                         >
                             <Ionicons
-                                name={popupSucesso ? 'checkmark' : 'close'}
+                                name={popupSucesso ? "checkmark" : "close"}
                                 size={34}
                                 color="#FFFFFF"
                             />
                         </View>
 
-                        {/* Título */}
-                        <Text style={styles.popupTitulo}>
+                        <Text style={estilos.popupTitulo}>
                             {popupTitulo}
                         </Text>
 
-                        {/* Subtítulo */}
-                        <Text style={styles.popupSubtitulo}>
+                        <Text style={estilos.popupSubtitulo}>
                             {popupSubtitulo}
                         </Text>
 
-                        {/* Botão para fechar */}
                         <Pressable
                             style={[
-                                styles.popupBotao,
+                                estilos.popupBotao,
                                 {
                                     backgroundColor: popupSucesso
                                         ? Colors.success
-                                        : Colors.error
-                                }
+                                        : Colors.error,
+                                },
                             ]}
                             onPress={() => setPopupVisivelMsg(false)}
                         >
-                            <Text style={styles.popupBotaoTexto}>
+                            <Text style={estilos.popupBotaoTexto}>
                                 Entendi
                             </Text>
                         </Pressable>
-
                     </View>
                 </View>
             </Modal>
-
         </View>
     );
 }
@@ -1709,741 +1592,746 @@ function LinhaDetalhe({
     titulo: string;
     valor: string;
 }) {
+    const { Colors } = useTheme();
+
+    const estilos = useMemo(() => styles(Colors), [Colors]);
+
     return (
-        <View style={styles.linhaDetalhe}>
-            <View style={styles.linhaDetalheEsquerda}>
-                <View style={styles.linhaDetalheIcone}>
+        <View style={estilos.linhaDetalhe}>
+            <View style={estilos.linhaDetalheEsquerda}>
+                <View style={estilos.linhaDetalheIcone}>
                     <Ionicons
                         name={icone}
                         size={18}
-                        color={CORES.textSecondary}
+                        color={Colors.textSecondary}
                     />
                 </View>
 
-                <Text style={styles.linhaDetalheTitulo}>
+                <Text style={estilos.linhaDetalheTitulo}>
                     {titulo}
                 </Text>
             </View>
 
-            <Text style={styles.linhaDetalheValor}>
+            <Text style={estilos.linhaDetalheValor}>
                 {valor}
             </Text>
         </View>
     );
 }
 
-const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: CORES.background,
-        paddingTop: 25
-    },
-
-    conteudo: {
-        padding: 20,
-        paddingBottom: 40,
-    },
-
-    cabecalho: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        marginBottom: 22,
-    },
-
-    titulo: {
-        fontSize: 26,
-        fontWeight: "700",
-        color: CORES.text,
-    },
-
-    subtitulo: {
-        marginTop: 4,
-        fontSize: 13,
-        color: CORES.textSecondary,
-    },
-
-    botaoGerenciar: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 7,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        backgroundColor: CORES.surface,
-    },
-
-    botaoGerenciarAtivo: {
-        backgroundColor: CORES.primary,
-        borderColor: CORES.primary,
-    },
-
-    textoBotaoGerenciar: {
-        fontSize: 13,
-        fontWeight: "600",
-        color: CORES.primary,
-    },
-
-    textoBotaoGerenciarAtivo: {
-        color: "#FFFFFF",
-    },
-
-    seletorMes: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        backgroundColor: CORES.surface,
-        borderWidth: 1,
-        borderColor: CORES.border,
-        borderRadius: 16,
-        paddingHorizontal: 8,
-        paddingVertical: 7,
-        marginBottom: 18,
-    },
-
-    botaoMes: {
-        width: 40,
-        height: 40,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: 12,
-    },
-
-    mesCentro: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 9,
-    },
-
-    textoMes: {
-        fontSize: 15,
-        fontWeight: "600",
-        color: CORES.text,
-    },
-
-    resumoContainer: {
-        flexDirection: "row",
-        gap: 12,
-        marginBottom: 12,
-    },
-
-    resumoCard: {
-        flex: 1,
-        backgroundColor: CORES.surface,
-        padding: 15,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: CORES.border,
-    },
-
-    resumoIconeEntrada: {
-        width: 32,
-        height: 32,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: 10,
-        backgroundColor: "#DCFCE7",
-        marginBottom: 12,
-    },
-
-    resumoIconeSaida: {
-        width: 32,
-        height: 32,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: 10,
-        backgroundColor: "#FEE2E2",
-        marginBottom: 12,
-    },
-
-    resumoTitulo: {
-        fontSize: 12,
-        color: CORES.textSecondary,
-        marginBottom: 5,
-    },
-
-    resumoValor: {
-        fontSize: 16,
-        fontWeight: "700",
-    },
-
-    saldoCard: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        padding: 18,
-        borderRadius: 16,
-        backgroundColor: CORES.surface,
-        borderWidth: 1,
-        borderColor: CORES.border,
-        marginBottom: 22,
-    },
-
-    saldoTitulo: {
-        fontSize: 15,
-        fontWeight: "700",
-        color: CORES.text,
-    },
-
-    saldoDescricao: {
-        fontSize: 12,
-        color: CORES.textSecondary,
-        marginTop: 5,
-    },
-
-    saldoValor: {
-        fontSize: 17,
-        fontWeight: "700",
-    },
-
-    filtros: {
-        flexDirection: "row",
-        gap: 8,
-        marginBottom: 22,
-    },
-
-    filtroBotao: {
-        paddingVertical: 10,
-        paddingHorizontal: 16,
-        borderRadius: 12,
-        backgroundColor: CORES.surface,
-        borderWidth: 1,
-        borderColor: CORES.border,
-    },
-
-    filtroBotaoSelecionado: {
-        backgroundColor: CORES.primary,
-        borderColor: CORES.primary,
-    },
-
-    filtroTexto: {
-        fontSize: 13,
-        fontWeight: "600",
-        color: CORES.textSecondary,
-    },
-
-    filtroTextoSelecionado: {
-        color: "#FFFFFF",
-    },
-
-    listaCabecalho: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        marginBottom: 12,
-    },
-
-    listaTitulo: {
-        fontSize: 18,
-        fontWeight: "700",
-        color: CORES.text,
-    },
-
-    listaQuantidade: {
-        fontSize: 12,
-        color: CORES.textSecondary,
-    },
-
-    avisoGerenciamento: {
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 8,
-        backgroundColor: "#EFF6FF",
-        borderRadius: 12,
-        padding: 12,
-        marginBottom: 14,
-    },
-
-    avisoGerenciamentoTexto: {
-        flex: 1,
-        fontSize: 12,
-        lineHeight: 18,
-        color: CORES.primaryDark,
-    },
-
-    movimentacaoCard: {
-        flexDirection: "row",
-        alignItems: "center",
-        backgroundColor: CORES.surface,
-        padding: 13,
-        borderRadius: 15,
-        borderWidth: 1,
-        borderColor: CORES.border,
-        marginBottom: 10,
-        gap: 11,
-    },
-
-    iconeMovimentacao: {
-        width: 43,
-        height: 43,
-        borderRadius: 13,
-        alignItems: "center",
-        justifyContent: "center",
-    },
-
-    movimentacaoConteudo: {
-        flex: 1,
-        minWidth: 0,
-    },
-
-    movimentacaoNome: {
-        fontSize: 14,
-        fontWeight: "700",
-        color: CORES.text,
-    },
-
-    movimentacaoDescricao: {
-        fontSize: 11,
-        color: CORES.textSecondary,
-        marginTop: 5,
-    },
-
-    movimentacaoHorario: {
-        fontSize: 11,
-        color: CORES.textSecondary,
-        marginTop: 3,
-    },
-
-    movimentacaoLadoDireito: {
-        alignItems: "flex-end",
-        gap: 8,
-    },
-
-    movimentacaoValor: {
-        fontSize: 13,
-        fontWeight: "700",
-    },
-
-    acoesMovimentacao: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 2,
-    },
-
-    acaoIcone: {
-        width: 28,
-        height: 30,
-        alignItems: "center",
-        justifyContent: "center",
-    },
-
-    estadoVazio: {
-        alignItems: "center",
-        justifyContent: "center",
-        paddingVertical: 42,
-        backgroundColor: CORES.surface,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: CORES.border,
-    },
-
-    estadoVazioIcone: {
-        width: 58,
-        height: 58,
-        borderRadius: 18,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: CORES.background,
-        marginBottom: 14,
-    },
-
-    estadoVazioTitulo: {
-        fontSize: 15,
-        fontWeight: "700",
-        color: CORES.text,
-    },
-
-    estadoVazioTexto: {
-        marginTop: 7,
-        fontSize: 12,
-        color: CORES.textSecondary,
-        textAlign: "center",
-        paddingHorizontal: 20,
-    },
-
-    modalFundo: {
-        flex: 1,
-        backgroundColor: "rgba(15, 23, 42, 0.55)",
-        justifyContent: "center",
-        padding: 18,
-    },
-
-    modalCentralizador: {
-        width: "100%",
-        maxHeight: "90%",
-        alignSelf: "center",
-        justifyContent: "center",
-    },
-
-    modalCartao: {
-        width: "100%",
-        maxHeight: "100%",
-        backgroundColor: CORES.surface,
-        borderRadius: 22,
-        overflow: "hidden",
-    },
-
-    modalCabecalho: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        paddingHorizontal: 20,
-        paddingVertical: 17,
-        borderBottomWidth: 1,
-        borderBottomColor: CORES.border,
-    },
-
-    modalTitulo: {
-        flex: 1,
-        fontSize: 17,
-        fontWeight: "700",
-        color: CORES.text,
-    },
-
-    fecharModal: {
-        width: 34,
-        height: 34,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: 10,
-        backgroundColor: CORES.background,
-        marginLeft: 12,
-    },
-
-    modalConteudo: {
-        flexGrow: 0,
-    },
-
-    modalConteudoInterno: {
-        padding: 20,
-        paddingBottom: 24,
-    },
-
-    detalheDestaque: {
-        alignItems: "center",
-        paddingVertical: 10,
-        paddingBottom: 25,
-    },
-
-    iconeGrande: {
-        width: 62,
-        height: 62,
-        borderRadius: 20,
-        alignItems: "center",
-        justifyContent: "center",
-        marginBottom: 15,
-    },
-
-    detalheNome: {
-        fontSize: 20,
-        fontWeight: "700",
-        color: CORES.text,
-        textAlign: "center",
-    },
-
-    detalheValor: {
-        fontSize: 26,
-        fontWeight: "800",
-        marginTop: 10,
-    },
-
-    detalheSubtitulo: {
-        fontSize: 12,
-        color: CORES.textSecondary,
-        marginTop: 6,
-    },
-
-    detalhesLista: {
-        borderTopWidth: 1,
-        borderTopColor: CORES.border,
-    },
-
-    linhaDetalhe: {
-        flexDirection: "row",
-        alignItems: "flex-start",
-        justifyContent: "space-between",
-        gap: 12,
-        paddingVertical: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: CORES.border,
-    },
-
-    linhaDetalheEsquerda: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 9,
-        flexShrink: 0,
-    },
-
-    linhaDetalheIcone: {
-        width: 30,
-        height: 30,
-        borderRadius: 9,
-        backgroundColor: CORES.background,
-        alignItems: "center",
-        justifyContent: "center",
-    },
-
-    linhaDetalheTitulo: {
-        fontSize: 12,
-        color: CORES.textSecondary,
-    },
-
-    linhaDetalheValor: {
-        flex: 1,
-        fontSize: 12,
-        fontWeight: "600",
-        color: CORES.text,
-        textAlign: "right",
-        lineHeight: 19,
-    },
-
-    acoesDetalhes: {
-        flexDirection: "row",
-        gap: 10,
-        marginTop: 22,
-    },
-
-    botaoSecundario: {
-        flex: 1,
-        flexDirection: "row",
-        justifyContent: "center",
-        alignItems: "center",
-        gap: 7,
-        paddingVertical: 13,
-        borderRadius: 12,
-        backgroundColor: "#EFF6FF",
-    },
-
-    textoBotaoSecundario: {
-        fontSize: 13,
-        fontWeight: "700",
-        color: CORES.primary,
-    },
-
-    botaoExcluir: {
-        flex: 1,
-        flexDirection: "row",
-        justifyContent: "center",
-        alignItems: "center",
-        gap: 7,
-        paddingVertical: 13,
-        borderRadius: 12,
-        backgroundColor: "#FEF2F2",
-    },
-
-    textoBotaoExcluir: {
-        fontSize: 13,
-        fontWeight: "700",
-        color: CORES.error,
-    },
-
-    avisoEdicao: {
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 8,
-        padding: 12,
-        backgroundColor: "#EFF6FF",
-        borderRadius: 12,
-        marginBottom: 18,
-    },
-
-    avisoEdicaoTexto: {
-        flex: 1,
-        fontSize: 12,
-        lineHeight: 18,
-        color: CORES.primaryDark,
-    },
-
-    campoContainer: {
-        marginBottom: 16,
-    },
-
-    label: {
-        fontSize: 13,
-        fontWeight: "600",
-        color: CORES.text,
-        marginBottom: 8,
-    },
-
-    input: {
-        minHeight: 47,
-        borderWidth: 1,
-        borderColor: CORES.border,
-        borderRadius: 12,
-        paddingHorizontal: 13,
-        fontSize: 14,
-        color: CORES.text,
-        backgroundColor: CORES.surface,
-    },
-
-    inputMultiline: {
-        minHeight: 100,
-        paddingTop: 13,
-    },
-
-    opcoesTipo: {
-        flexDirection: "row",
-        flexWrap: "wrap",
-        gap: 8,
-    },
-
-    opcaoTipo: {
-        borderWidth: 1,
-        borderColor: CORES.border,
-        backgroundColor: CORES.surface,
-        borderRadius: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-    },
-
-    opcaoTipoSelecionada: {
-        backgroundColor: "#EFF6FF",
-        borderColor: CORES.primary,
-    },
-
-    textoOpcaoTipo: {
-        fontSize: 12,
-        fontWeight: "600",
-        color: CORES.textSecondary,
-    },
-
-    textoOpcaoTipoSelecionada: {
-        color: CORES.primary,
-    },
-
-    campoData: {
-        minHeight: 47,
-        borderWidth: 1,
-        borderColor: CORES.border,
-        borderRadius: 12,
-        paddingHorizontal: 13,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-    },
-
-    campoDataTexto: {
-        fontSize: 14,
-        color: CORES.text,
-    },
-
-    botoesRodape: {
-        flexDirection: "row",
-        gap: 10,
-        marginTop: 10,
-    },
-
-    botaoCancelar: {
-        flex: 1,
-        minHeight: 47,
-        justifyContent: "center",
-        alignItems: "center",
-        borderWidth: 1,
-        borderColor: CORES.border,
-        borderRadius: 12,
-        backgroundColor: CORES.surface,
-    },
-
-    textoBotaoCancelar: {
-        fontSize: 13,
-        fontWeight: "600",
-        color: CORES.textSecondary,
-    },
-
-    botaoPrincipal: {
-        flex: 1.5,
-        minHeight: 47,
-        flexDirection: "row",
-        justifyContent: "center",
-        alignItems: "center",
-        gap: 7,
-        borderRadius: 12,
-        backgroundColor: CORES.primary,
-        paddingHorizontal: 10,
-    },
-
-    textoBotaoPrincipal: {
-        fontSize: 13,
-        fontWeight: "700",
-        color: "#FFFFFF",
-    },
-
-    botaoExcluirConfirmacao: {
-        flex: 1.2,
-        minHeight: 47,
-        flexDirection: "row",
-        justifyContent: "center",
-        alignItems: "center",
-        gap: 7,
-        borderRadius: 12,
-        backgroundColor: CORES.error,
-    },
-
-    confirmacaoContainer: {
-        alignItems: "center",
-        paddingTop: 10,
-    },
-
-    iconeExclusao: {
-        width: 62,
-        height: 62,
-        borderRadius: 20,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: "#FEE2E2",
-        marginBottom: 17,
-    },
-
-    confirmacaoTitulo: {
-        fontSize: 19,
-        fontWeight: "700",
-        color: CORES.text,
-        textAlign: "center",
-    },
-
-    confirmacaoTexto: {
-        fontSize: 14,
-        lineHeight: 22,
-        color: CORES.textSecondary,
-        textAlign: "center",
-        marginTop: 12,
-    },
-
-    textoNegrito: {
-        fontWeight: "700",
-        color: CORES.text,
-    },
-
-    confirmacaoAviso: {
-        fontSize: 12,
-        color: CORES.error,
-        marginTop: 12,
-        textAlign: "center",
-    },
-    popupOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 24,
-},
+const styles = (Colors: any) =>
+    StyleSheet.create({
+        container: {
+            flex: 1,
+            backgroundColor: Colors.background,
+            paddingTop: 25,
+        },
+
+        conteudo: {
+            padding: 20,
+            paddingBottom: 40,
+        },
+
+        cabecalho: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: 22,
+        },
+
+        titulo: {
+            fontSize: 26,
+            fontWeight: "700",
+            color: Colors.text,
+        },
+
+        subtitulo: {
+            marginTop: 4,
+            fontSize: 13,
+            color: Colors.textSecondary,
+        },
+
+        botaoGerenciar: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 7,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: Colors.border,
+            backgroundColor: Colors.surface,
+        },
+
+        botaoGerenciarAtivo: {
+            backgroundColor: Colors.primary,
+            borderColor: Colors.primary,
+        },
+
+        textoBotaoGerenciar: {
+            fontSize: 13,
+            fontWeight: "600",
+            color: Colors.primary,
+        },
+
+        textoBotaoGerenciarAtivo: {
+            color: "#FFFFFF",
+        },
+
+        seletorMes: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            backgroundColor: Colors.surface,
+            borderWidth: 1,
+            borderColor: Colors.border,
+            borderRadius: 16,
+            paddingHorizontal: 8,
+            paddingVertical: 7,
+            marginBottom: 18,
+        },
+
+        botaoMes: {
+            width: 40,
+            height: 40,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 12,
+        },
+
+        mesCentro: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 9,
+        },
+
+        textoMes: {
+            fontSize: 15,
+            fontWeight: "600",
+            color: Colors.text,
+        },
+
+        resumoContainer: {
+            flexDirection: "row",
+            gap: 12,
+            marginBottom: 12,
+        },
+
+        resumoCard: {
+            flex: 1,
+            backgroundColor: Colors.surface,
+            padding: 15,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: Colors.border,
+        },
+
+        resumoIconeEntrada: {
+            width: 32,
+            height: 32,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 10,
+            backgroundColor: "#DCFCE7",
+            marginBottom: 12,
+        },
+
+        resumoIconeSaida: {
+            width: 32,
+            height: 32,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 10,
+            backgroundColor: "#FEE2E2",
+            marginBottom: 12,
+        },
+
+        resumoTitulo: {
+            fontSize: 12,
+            color: Colors.textSecondary,
+            marginBottom: 5,
+        },
+
+        resumoValor: {
+            fontSize: 16,
+            fontWeight: "700",
+        },
+
+        saldoCard: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: 18,
+            borderRadius: 16,
+            backgroundColor: Colors.surface,
+            borderWidth: 1,
+            borderColor: Colors.border,
+            marginBottom: 22,
+        },
+
+        saldoTitulo: {
+            fontSize: 15,
+            fontWeight: "700",
+            color: Colors.text,
+        },
+
+        saldoDescricao: {
+            fontSize: 12,
+            color: Colors.textSecondary,
+            marginTop: 5,
+        },
+
+        saldoValor: {
+            fontSize: 17,
+            fontWeight: "700",
+        },
+
+        filtros: {
+            flexDirection: "row",
+            gap: 8,
+            marginBottom: 22,
+        },
+
+        filtroBotao: {
+            paddingVertical: 10,
+            paddingHorizontal: 16,
+            borderRadius: 12,
+            backgroundColor: Colors.surface,
+            borderWidth: 1,
+            borderColor: Colors.border,
+        },
+
+        filtroBotaoSelecionado: {
+            backgroundColor: Colors.primary,
+            borderColor: Colors.primary,
+        },
+
+        filtroTexto: {
+            fontSize: 13,
+            fontWeight: "600",
+            color: Colors.textSecondary,
+        },
+
+        filtroTextoSelecionado: {
+            color: "#FFFFFF",
+        },
+
+        listaCabecalho: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: 12,
+        },
+
+        listaTitulo: {
+            fontSize: 18,
+            fontWeight: "700",
+            color: Colors.text,
+        },
+
+        listaQuantidade: {
+            fontSize: 12,
+            color: Colors.textSecondary,
+        },
+
+        avisoGerenciamento: {
+            flexDirection: "row",
+            alignItems: "flex-start",
+            gap: 8,
+            backgroundColor: "#EFF6FF",
+            borderRadius: 12,
+            padding: 12,
+            marginBottom: 14,
+        },
+
+        avisoGerenciamentoTexto: {
+            flex: 1,
+            fontSize: 12,
+            lineHeight: 18,
+            color: Colors.primaryDark,
+        },
+
+        movimentacaoCard: {
+            flexDirection: "row",
+            alignItems: "center",
+            backgroundColor: Colors.surface,
+            padding: 13,
+            borderRadius: 15,
+            borderWidth: 1,
+            borderColor: Colors.border,
+            marginBottom: 10,
+            gap: 11,
+        },
+
+        iconeMovimentacao: {
+            width: 43,
+            height: 43,
+            borderRadius: 13,
+            alignItems: "center",
+            justifyContent: "center",
+        },
+
+        movimentacaoConteudo: {
+            flex: 1,
+            minWidth: 0,
+        },
+
+        movimentacaoNome: {
+            fontSize: 14,
+            fontWeight: "700",
+            color: Colors.text,
+        },
+
+        movimentacaoDescricao: {
+            fontSize: 11,
+            color: Colors.textSecondary,
+            marginTop: 5,
+        },
+
+        movimentacaoHorario: {
+            fontSize: 11,
+            color: Colors.textSecondary,
+            marginTop: 3,
+        },
+
+        movimentacaoLadoDireito: {
+            alignItems: "flex-end",
+            gap: 8,
+        },
+
+        movimentacaoValor: {
+            fontSize: 13,
+            fontWeight: "700",
+        },
+
+        acoesMovimentacao: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 2,
+        },
+
+        acaoIcone: {
+            width: 28,
+            height: 30,
+            alignItems: "center",
+            justifyContent: "center",
+        },
+
+        estadoVazio: {
+            alignItems: "center",
+            justifyContent: "center",
+            paddingVertical: 42,
+            backgroundColor: Colors.surface,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: Colors.border,
+        },
+
+        estadoVazioIcone: {
+            width: 58,
+            height: 58,
+            borderRadius: 18,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: Colors.background,
+            marginBottom: 14,
+        },
+
+        estadoVazioTitulo: {
+            fontSize: 15,
+            fontWeight: "700",
+            color: Colors.text,
+        },
+
+        estadoVazioTexto: {
+            marginTop: 7,
+            fontSize: 12,
+            color: Colors.textSecondary,
+            textAlign: "center",
+            paddingHorizontal: 20,
+        },
+
+        modalFundo: {
+            flex: 1,
+            backgroundColor: "rgba(15, 23, 42, 0.55)",
+            justifyContent: "center",
+            padding: 18,
+        },
+
+        modalCentralizador: {
+            width: "100%",
+            maxHeight: "90%",
+            alignSelf: "center",
+            justifyContent: "center",
+        },
+
+        modalCartao: {
+            width: "100%",
+            maxHeight: "100%",
+            backgroundColor: Colors.surface,
+            borderRadius: 22,
+            overflow: "hidden",
+        },
+
+        modalCabecalho: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: 20,
+            paddingVertical: 17,
+            borderBottomWidth: 1,
+            borderBottomColor: Colors.border,
+        },
+
+        modalTitulo: {
+            flex: 1,
+            fontSize: 17,
+            fontWeight: "700",
+            color: Colors.text,
+        },
+
+        fecharModal: {
+            width: 34,
+            height: 34,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 10,
+            backgroundColor: Colors.background,
+            marginLeft: 12,
+        },
+
+        modalConteudo: {
+            flexGrow: 0,
+        },
+
+        modalConteudoInterno: {
+            padding: 20,
+            paddingBottom: 24,
+        },
+
+        detalheDestaque: {
+            alignItems: "center",
+            paddingVertical: 10,
+            paddingBottom: 25,
+        },
+
+        iconeGrande: {
+            width: 62,
+            height: 62,
+            borderRadius: 20,
+            alignItems: "center",
+            justifyContent: "center",
+            marginBottom: 15,
+        },
+
+        detalheNome: {
+            fontSize: 20,
+            fontWeight: "700",
+            color: Colors.text,
+            textAlign: "center",
+        },
+
+        detalheValor: {
+            fontSize: 26,
+            fontWeight: "800",
+            marginTop: 10,
+        },
+
+        detalheSubtitulo: {
+            fontSize: 12,
+            color: Colors.textSecondary,
+            marginTop: 6,
+        },
+
+        detalhesLista: {
+            borderTopWidth: 1,
+            borderTopColor: Colors.border,
+        },
+
+        linhaDetalhe: {
+            flexDirection: "row",
+            alignItems: "flex-start",
+            justifyContent: "space-between",
+            gap: 12,
+            paddingVertical: 14,
+            borderBottomWidth: 1,
+            borderBottomColor: Colors.border,
+        },
+
+        linhaDetalheEsquerda: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 9,
+            flexShrink: 0,
+        },
+
+        linhaDetalheIcone: {
+            width: 30,
+            height: 30,
+            borderRadius: 9,
+            backgroundColor: Colors.background,
+            alignItems: "center",
+            justifyContent: "center",
+        },
+
+        linhaDetalheTitulo: {
+            fontSize: 12,
+            color: Colors.textSecondary,
+        },
+
+        linhaDetalheValor: {
+            flex: 1,
+            fontSize: 12,
+            fontWeight: "600",
+            color: Colors.text,
+            textAlign: "right",
+            lineHeight: 19,
+        },
+
+        acoesDetalhes: {
+            flexDirection: "row",
+            gap: 10,
+            marginTop: 22,
+        },
+
+        botaoSecundario: {
+            flex: 1,
+            flexDirection: "row",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 7,
+            paddingVertical: 13,
+            borderRadius: 12,
+            backgroundColor: "#EFF6FF",
+        },
+
+        textoBotaoSecundario: {
+            fontSize: 13,
+            fontWeight: "700",
+            color: Colors.primary,
+        },
+
+        botaoExcluir: {
+            flex: 1,
+            flexDirection: "row",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 7,
+            paddingVertical: 13,
+            borderRadius: 12,
+            backgroundColor: "#FEF2F2",
+        },
+
+        textoBotaoExcluir: {
+            fontSize: 13,
+            fontWeight: "700",
+            color: Colors.error,
+        },
+
+        avisoEdicao: {
+            flexDirection: "row",
+            alignItems: "flex-start",
+            gap: 8,
+            padding: 12,
+            backgroundColor: "#EFF6FF",
+            borderRadius: 12,
+            marginBottom: 18,
+        },
+
+        avisoEdicaoTexto: {
+            flex: 1,
+            fontSize: 12,
+            lineHeight: 18,
+            color: Colors.primaryDark,
+        },
+
+        campoContainer: {
+            marginBottom: 16,
+        },
+
+        label: {
+            fontSize: 13,
+            fontWeight: "600",
+            color: Colors.text,
+            marginBottom: 8,
+        },
+
+        input: {
+            minHeight: 47,
+            borderWidth: 1,
+            borderColor: Colors.border,
+            borderRadius: 12,
+            paddingHorizontal: 13,
+            fontSize: 14,
+            color: Colors.text,
+            backgroundColor: Colors.surface,
+        },
+
+        inputMultiline: {
+            minHeight: 100,
+            paddingTop: 13,
+        },
+
+        opcoesTipo: {
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 8,
+        },
+
+        opcaoTipo: {
+            borderWidth: 1,
+            borderColor: Colors.border,
+            backgroundColor: Colors.surface,
+            borderRadius: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+        },
+
+        opcaoTipoSelecionada: {
+            backgroundColor: "#EFF6FF",
+            borderColor: Colors.primary,
+        },
+
+        textoOpcaoTipo: {
+            fontSize: 12,
+            fontWeight: "600",
+            color: Colors.textSecondary,
+        },
+
+        textoOpcaoTipoSelecionada: {
+            color: Colors.primary,
+        },
+
+        campoData: {
+            minHeight: 47,
+            borderWidth: 1,
+            borderColor: Colors.border,
+            borderRadius: 12,
+            paddingHorizontal: 13,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            backgroundColor: Colors.surface,
+        },
+
+        campoDataTexto: {
+            fontSize: 14,
+            color: Colors.text,
+        },
+
+        botoesRodape: {
+            flexDirection: "row",
+            gap: 10,
+            marginTop: 10,
+        },
+
+        botaoCancelar: {
+            flex: 1,
+            minHeight: 47,
+            justifyContent: "center",
+            alignItems: "center",
+            borderWidth: 1,
+            borderColor: Colors.border,
+            borderRadius: 12,
+            backgroundColor: Colors.surface,
+        },
+
+        textoBotaoCancelar: {
+            fontSize: 13,
+            fontWeight: "600",
+            color: Colors.textSecondary,
+        },
+
+        botaoPrincipal: {
+            flex: 1.5,
+            minHeight: 47,
+            flexDirection: "row",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 7,
+            borderRadius: 12,
+            backgroundColor: Colors.primary,
+            paddingHorizontal: 10,
+        },
+
+        textoBotaoPrincipal: {
+            fontSize: 13,
+            fontWeight: "700",
+            color: "#FFFFFF",
+        },
+
+        botaoExcluirConfirmacao: {
+            flex: 1.2,
+            minHeight: 47,
+            flexDirection: "row",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 7,
+            borderRadius: 12,
+            backgroundColor: Colors.error,
+        },
+
+        confirmacaoContainer: {
+            alignItems: "center",
+            paddingTop: 10,
+        },
+
+        iconeExclusao: {
+            width: 62,
+            height: 62,
+            borderRadius: 20,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "#FEE2E2",
+            marginBottom: 17,
+        },
+
+        confirmacaoTitulo: {
+            fontSize: 19,
+            fontWeight: "700",
+            color: Colors.text,
+            textAlign: "center",
+        },
+
+        confirmacaoTexto: {
+            fontSize: 14,
+            lineHeight: 22,
+            color: Colors.textSecondary,
+            textAlign: "center",
+            marginTop: 12,
+        },
+
+        textoNegrito: {
+            fontWeight: "700",
+            color: Colors.text,
+        },
+
+        confirmacaoAviso: {
+            fontSize: 12,
+            color: Colors.error,
+            marginTop: 12,
+            textAlign: "center",
+        },
+
+        popupOverlay: {
+            flex: 1,
+            backgroundColor: "rgba(15, 23, 42, 0.45)",
+            justifyContent: "center",
+            alignItems: "center",
+            paddingHorizontal: 24,
+        },
 
         popupContainer: {
-            width: '100%',
+            width: "100%",
             maxWidth: 340,
-            backgroundColor: '#FFFFFF',
+            backgroundColor: Colors.surface,
             borderRadius: 24,
             paddingHorizontal: 24,
             paddingTop: 30,
             paddingBottom: 24,
-            alignItems: 'center',
-
+            alignItems: "center",
             elevation: 10,
-
-            shadowColor: '#000000',
+            shadowColor: "#000000",
             shadowOffset: {
                 width: 0,
                 height: 5,
@@ -2456,38 +2344,38 @@ const styles = StyleSheet.create({
             width: 72,
             height: 72,
             borderRadius: 100,
-            justifyContent: 'center',
-            alignItems: 'center',
+            justifyContent: "center",
+            alignItems: "center",
             marginBottom: 20,
         },
 
         popupTitulo: {
             fontSize: 21,
-            fontWeight: '700',
-            color: '#0F172A',
-            textAlign: 'center',
+            fontWeight: "700",
+            color: Colors.text,
+            textAlign: "center",
             marginBottom: 10,
         },
 
         popupSubtitulo: {
             fontSize: 14,
             lineHeight: 22,
-            color: '#64748B',
-            textAlign: 'center',
+            color: Colors.textSecondary,
+            textAlign: "center",
             marginBottom: 26,
         },
 
         popupBotao: {
-            width: '100%',
+            width: "100%",
             minHeight: 48,
             borderRadius: 14,
-            justifyContent: 'center',
-            alignItems: 'center',
+            justifyContent: "center",
+            alignItems: "center",
         },
 
         popupBotaoTexto: {
             fontSize: 15,
-            fontWeight: '600',
-            color: '#FFFFFF',
+            fontWeight: "600",
+            color: "#FFFFFF",
         },
-});
+    });

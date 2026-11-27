@@ -2,8 +2,6 @@
 // IMPORTS
 // ============================================================
 
-import { Colors } from '@/constants/Colors';
-
 import {
     Image,
     Pressable,
@@ -17,8 +15,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from '@expo-google-fonts/poppins';
 import { Ionicons } from '@expo/vector-icons';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
+
+import { useTheme } from '@/context/ThemeContext';
 
 
 // ============================================================
@@ -26,6 +26,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 // ============================================================
 
 export default function RedefinirSenha() {
+
+    // ========================================================
+    // TEMA
+    // ========================================================
+
+    const { Colors } = useTheme();
+
+    const estilos = useMemo(() => styles(Colors), [Colors]);
 
 
     // ========================================================
@@ -162,24 +170,24 @@ export default function RedefinirSenha() {
                 Colors.primary,
                 Colors.primaryDark,
             ]}
-            style={styles.backgroundFundo}
+            style={estilos.backgroundFundo}
         >
 
             {/* ==================================================
                 CARD PRINCIPAL
             ================================================== */}
 
-            <View style={styles.divPrincipal}>
+            <View style={estilos.divPrincipal}>
 
 
                 {/* ==================================================
                     ÍCONE
                 ================================================== */}
 
-                <View style={styles.centralizarImage}>
+                <View style={estilos.centralizarImage}>
 
                     <Image
-                        style={styles.logoImage}
+                        style={estilos.logoImage}
                         source={require(
                             '../../assets/images/redefinirSenha.png'
                         )}
@@ -192,41 +200,42 @@ export default function RedefinirSenha() {
                     TÍTULO
                 ================================================== */}
 
-                <Text style={styles.title}>
+                <Text style={estilos.title}>
                     Redefinir sua senha
                 </Text>
 
-                <Text style={styles.subTitle}>
+                <Text style={estilos.subTitle}>
                     Escolha uma nova senha para continuar acessando sua conta.
                 </Text>
 
 
-                <View style={styles.loginContent}>
+                <View style={estilos.loginContent}>
 
 
                     {/* ==================================================
                         NOVA SENHA
                     ================================================== */}
 
-                    <Text style={styles.textInput}>
+                    <Text style={estilos.textInput}>
                         Nova senha
                     </Text>
 
 
-                    <View style={styles.inputBloco}>
+                    <View style={estilos.inputBloco}>
 
                         <Ionicons
-                            style={styles.simboloInput}
+                            style={estilos.simboloInput}
                             name="lock-closed-outline"
                             size={22}
-                            color="rgba(118, 113, 113, 0.5)"
+                            color={Colors.textSecondary}
                         />
 
 
                         <TextInput
-                            style={styles.input}
+                            style={estilos.input}
                             secureTextEntry={!mostrarSenha1}
                             placeholder="Digite sua nova senha"
+                            placeholderTextColor={Colors.textSecondary}
                             value={senha1}
                             onChangeText={setSenha1}
                         />
@@ -239,14 +248,14 @@ export default function RedefinirSenha() {
                         >
 
                             <Ionicons
-                                style={styles.buttonEye}
+                                style={estilos.buttonEye}
                                 name={
                                     mostrarSenha1
                                         ? 'eye-outline'
                                         : 'eye-off-outline'
                                 }
                                 size={22}
-                                color="rgba(118, 113, 113, 0.5)"
+                                color={Colors.textSecondary}
                             />
 
                         </Pressable>
@@ -258,25 +267,26 @@ export default function RedefinirSenha() {
                         CONFIRMAR SENHA
                     ================================================== */}
 
-                    <Text style={styles.textInput}>
+                    <Text style={estilos.textInput}>
                         Confirmar nova senha
                     </Text>
 
 
-                    <View style={styles.inputBloco}>
+                    <View style={estilos.inputBloco}>
 
                         <Ionicons
-                            style={styles.simboloInput}
+                            style={estilos.simboloInput}
                             name="lock-closed-outline"
                             size={22}
-                            color="rgba(118, 113, 113, 0.5)"
+                            color={Colors.textSecondary}
                         />
 
 
                         <TextInput
-                            style={styles.input}
+                            style={estilos.input}
                             secureTextEntry={!mostrarSenha2}
                             placeholder="Confirme sua nova senha"
+                            placeholderTextColor={Colors.textSecondary}
                             value={senha2}
                             onChangeText={setSenha2}
                         />
@@ -289,14 +299,14 @@ export default function RedefinirSenha() {
                         >
 
                             <Ionicons
-                                style={styles.buttonEye}
+                                style={estilos.buttonEye}
                                 name={
                                     mostrarSenha2
                                         ? 'eye-outline'
                                         : 'eye-off-outline'
                                 }
                                 size={22}
-                                color="rgba(118, 113, 113, 0.5)"
+                                color={Colors.textSecondary}
                             />
 
                         </Pressable>
@@ -308,21 +318,21 @@ export default function RedefinirSenha() {
                         REGRAS DA SENHA
                     ================================================== */}
 
-                    <View style={styles.divRegraSenha}>
+                    <View style={estilos.divRegraSenha}>
 
 
                         {/* 8 A 64 CARACTERES */}
 
-                        <View style={styles.listRegrasSenha}>
+                        <View style={estilos.listRegrasSenha}>
 
                             <Image
                                 source={require(
                                     '../../assets/images/correct.png'
                                 )}
-                                style={styles.correctImg}
+                                style={estilos.correctImg}
                             />
 
-                            <Text style={styles.textRegrasSenha}>
+                            <Text style={estilos.textRegrasSenha}>
                                 Mínimo de 8 caracteres e máximo de 64.
                             </Text>
 
@@ -331,16 +341,16 @@ export default function RedefinirSenha() {
 
                         {/* MAIÚSCULA */}
 
-                        <View style={styles.listRegrasSenha}>
+                        <View style={estilos.listRegrasSenha}>
 
                             <Image
                                 source={require(
                                     '../../assets/images/correct.png'
                                 )}
-                                style={styles.correctImg}
+                                style={estilos.correctImg}
                             />
 
-                            <Text style={styles.textRegrasSenha}>
+                            <Text style={estilos.textRegrasSenha}>
                                 Pelo menos uma letra maiúscula.
                             </Text>
 
@@ -349,16 +359,16 @@ export default function RedefinirSenha() {
 
                         {/* MINÚSCULA */}
 
-                        <View style={styles.listRegrasSenha}>
+                        <View style={estilos.listRegrasSenha}>
 
                             <Image
                                 source={require(
                                     '../../assets/images/correct.png'
                                 )}
-                                style={styles.correctImg}
+                                style={estilos.correctImg}
                             />
 
-                            <Text style={styles.textRegrasSenha}>
+                            <Text style={estilos.textRegrasSenha}>
                                 Pelo menos uma letra minúscula.
                             </Text>
 
@@ -367,16 +377,16 @@ export default function RedefinirSenha() {
 
                         {/* NÚMERO */}
 
-                        <View style={styles.listRegrasSenha}>
+                        <View style={estilos.listRegrasSenha}>
 
                             <Image
                                 source={require(
                                     '../../assets/images/correct.png'
                                 )}
-                                style={styles.correctImg}
+                                style={estilos.correctImg}
                             />
 
-                            <Text style={styles.textRegrasSenha}>
+                            <Text style={estilos.textRegrasSenha}>
                                 Pelo menos um número.
                             </Text>
 
@@ -389,16 +399,16 @@ export default function RedefinirSenha() {
 
                         {mensagem && !sucesso && (
 
-                            <View style={styles.listRegrasSenha}>
+                            <View style={estilos.listRegrasSenha}>
 
                                 <Image
                                     source={require(
                                         '../../assets/images/alert.png'
                                     )}
-                                    style={styles.alertImg}
+                                    style={estilos.alertImg}
                                 />
 
-                                <Text style={styles.textAlertSenha}>
+                                <Text style={estilos.textAlertSenha}>
                                     {mensagem}
                                 </Text>
 
@@ -415,13 +425,13 @@ export default function RedefinirSenha() {
 
                     <Pressable
                         style={({ pressed }) => [
-                            styles.button,
-                            pressed && styles.buttonPressed,
+                            estilos.button,
+                            pressed && estilos.buttonPressed,
                         ]}
                         onPress={redefinirSenha}
                     >
 
-                        <Text style={styles.buttonText}>
+                        <Text style={estilos.buttonText}>
                             Redefinir Senha
                         </Text>
 
@@ -432,9 +442,9 @@ export default function RedefinirSenha() {
                         DIVISOR
                     ================================================== */}
 
-                    <View style={styles.OrganizaBloco}>
+                    <View style={estilos.OrganizaBloco}>
 
-                        <View style={styles.line} />
+                        <View style={estilos.line} />
 
                     </View>
 
@@ -443,28 +453,42 @@ export default function RedefinirSenha() {
                         VOLTAR PARA LOGIN
                     ================================================== */}
 
-                    <View style={styles.DivVoltaLogin}>
-                        <Pressable 
-                            style={({pressed}) => [
-                                styles.voltarLoginButton, pressed && 
-                                styles.voltarLoginButtonPressed]}>
+                    <View style={estilos.DivVoltaLogin}>
 
-                                {({ pressed }) => (
-                                <><Ionicons name="chevron-back" 
-                                    size={14} 
-                                    style={[
-                                        styles.voltarLoginText, pressed && 
-                                        styles.voltarLoginTextPressed,]}>
-                                </Ionicons>
-                                
-                                <Text style={[
-                                        styles.voltarLoginText, pressed && 
-                                        styles.voltarLoginTextPressed,]} 
-                                    onPress={voltarLogin}>
+                        <Pressable
+                            style={({ pressed }) => [
+                                estilos.voltarLoginButton,
+                                pressed && estilos.voltarLoginButtonPressed,
+                            ]}
+                            onPress={voltarLogin}
+                        >
+
+                            {({ pressed }) => (
+
+                                <>
+                                    <Ionicons
+                                        name="chevron-back"
+                                        size={14}
+                                        style={[
+                                            estilos.voltarLoginText,
+                                            pressed && estilos.voltarLoginTextPressed,
+                                        ]}
+                                    />
+
+                                    <Text
+                                        style={[
+                                            estilos.voltarLoginText,
+                                            pressed && estilos.voltarLoginTextPressed,
+                                        ]}
+                                    >
                                         Voltar para o login
-                                </Text></>
-                                )}
+                                    </Text>
+                                </>
+
+                            )}
+
                         </Pressable>
+
                     </View>
 
 
@@ -481,7 +505,7 @@ export default function RedefinirSenha() {
 // STYLES
 // ============================================================
 
-const styles = StyleSheet.create({
+const styles = (Colors: any) => StyleSheet.create({
 
     // ========================================================
     // FUNDO
@@ -499,7 +523,7 @@ const styles = StyleSheet.create({
     // ========================================================
 
     divPrincipal: {
-        backgroundColor: Colors.background,
+        backgroundColor: Colors.surface,
 
         width: '85%',
         maxWidth: 400,
@@ -565,6 +589,8 @@ const styles = StyleSheet.create({
     textInput: {
         fontFamily: 'PlusJakartaSemiBold',
 
+        color: Colors.text,
+
         marginTop: 15,
         marginBottom: 8,
 
@@ -575,7 +601,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
 
-        borderColor: 'rgba(188, 188, 188, 0.5)',
+        borderColor: Colors.border,
         borderWidth: 1,
         borderRadius: 15,
 
@@ -587,6 +613,8 @@ const styles = StyleSheet.create({
 
     input: {
         flex: 1,
+
+        color: Colors.text,
 
         fontFamily: 'PlusJakartaExtraLight',
     },
@@ -671,7 +699,7 @@ const styles = StyleSheet.create({
     },
 
     buttonText: {
-        color: Colors.background,
+        color: Colors.surface,
 
         fontFamily: 'PlusJakartaMedium',
 
@@ -706,7 +734,7 @@ const styles = StyleSheet.create({
 
         flex: 1,
 
-        backgroundColor: 'rgba(144, 144, 144, 0.5)',
+        backgroundColor: Colors.border,
     },
 
 

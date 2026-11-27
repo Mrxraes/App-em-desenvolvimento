@@ -1,4 +1,6 @@
 import { Stack, Tabs } from 'expo-router';
+import { ThemeProvider } from '@/context/ThemeContext';
+
 import React from 'react';
 
 import { IconSymbol } from '@/components/ui/icon-symbol';
@@ -14,21 +16,19 @@ export default function TabLayout() {
   return (
     // tabs é para barra de navegação
     // stack cria uma sobreposição
-
-    <DataProvider>
-      <Stack screenOptions={{
-          headerShown: false,
-          animation: "fade",
-      
-        }} >
-      
-      <Stack.Screen 
-        name="DadosPessoais">
-      </Stack.Screen>
-
-    
-
-      </Stack>
-    </DataProvider>
+<ThemeProvider>
+      <DataProvider>
+          <Stack screenOptions={{
+              headerShown: false,
+              animation: "fade",
+  
+            }} >
+  
+          <Stack.Screen
+            name="DadosPessoais">
+          </Stack.Screen>
+          </Stack>
+      </DataProvider>
+</ThemeProvider>
   );
 }

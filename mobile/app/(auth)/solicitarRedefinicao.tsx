@@ -1,267 +1,549 @@
-// organizar codigo
-    import { Colors } from '@/constants/Colors';
-    import { Image , Pressable, StyleSheet, Text, View, TextInput, KeyboardAvoidingView,
-        Platform, 
-        Linking} from 'react-native';
-    import { LinearGradient } from 'expo-linear-gradient';
-    import { useFonts } from '@expo-google-fonts/poppins';
-    import { Ionicons } from '@expo/vector-icons'
-    import { useState } from 'react';
-    import { router } from 'expo-router';
+// ============================================================
+// IMPORTS
+// ============================================================
 
-    // componente nao pode ser async
+import {
+    Image,
+    Pressable,
+    StyleSheet,
+    Text,
+    View,
+    TextInput,
+} from 'react-native';
 
-    export default function SolicitarRedefinicao() {
+import { LinearGradient } from 'expo-linear-gradient';
+import { useFonts } from '@expo-google-fonts/poppins';
+import { Ionicons } from '@expo/vector-icons';
 
-        const [ email, setEmail ] = useState('');
-        const [ mensagem, setMensagem ] = useState('');
-        const [ sucessoEnvio, setSucessoEnvio ] = useState(null);
+import { useState, useMemo } from 'react';
+import { router } from 'expo-router';
 
-        const [fontsLoaded] = useFonts({
-            PlusJakartaExtraLight: require('../../assets/fonts/PlusJakartaSans-ExtraLight.ttf'),
-            PlusJakartaMedium: require('../../assets/fonts/PlusJakartaSans-Medium.ttf'),
-            PlusJakartaBold: require('../../assets/fonts/PlusJakartaSans-Bold.ttf'),
-            PlusJakartaSemiBold: require('../../assets/fonts/PlusJakartaSans-SemiBold.ttf'),
-            PlusJakartaExtraLignItalic: require('../../assets/fonts/PlusJakartaSans-ExtraLightItalic.ttf')
-        });
+import { useTheme } from '@/context/ThemeContext';
 
-        if (!fontsLoaded) {
-            return null;
-        }
 
-        const handleAutentication = async () => {
-            try {
-                    const response = await fetch('http://192.168.15.6:8080/api/socilitarRedefinicao', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type' : 'application/json'
-                    },
-                    body: JSON.stringify({
-                        email:email
-                    })
-                })
+// ============================================================
+// COMPONENTE
+// ============================================================
 
-                const resposta = await response.json();
-                setMensagem(resposta.mensagem);
-                setSucessoEnvio(resposta.sucessoEnvio)
-                console.log(resposta.sucessoEnvio);
-                console.log(resposta.mensagem);
-                
-                
-            } catch (erro) {
-                console.log(erro)
-            }
-        }
+export default function SolicitarRedefinicao() {
 
-        const voltarLogin = async () => {
-        router.push({
-            pathname: "/login"
-        })
+    // ========================================================
+    // TEMA
+    // ========================================================
+
+    const { Colors } = useTheme();
+
+    const estilos = useMemo(() => styles(Colors), [Colors]);
+
+
+    // ========================================================
+    // ESTADOS
+    // ========================================================
+
+    const [email, setEmail] = useState('');
+    const [mensagem, setMensagem] = useState('');
+    const [sucessoEnvio, setSucessoEnvio] = useState<boolean | null>(null);
+
+
+    // ========================================================
+    // FONTES
+    // ========================================================
+
+    const [fontsLoaded] = useFonts({
+
+        PlusJakartaExtraLight:
+            require('../../assets/fonts/PlusJakartaSans-ExtraLight.ttf'),
+
+        PlusJakartaMedium:
+            require('../../assets/fonts/PlusJakartaSans-Medium.ttf'),
+
+        PlusJakartaBold:
+            require('../../assets/fonts/PlusJakartaSans-Bold.ttf'),
+
+        PlusJakartaSemiBold:
+            require('../../assets/fonts/PlusJakartaSans-SemiBold.ttf'),
+
+        PlusJakartaExtraLignItalic:
+            require('../../assets/fonts/PlusJakartaSans-ExtraLightItalic.ttf'),
+
+    });
+
+
+    // ========================================================
+    // AGUARDAR FONTES
+    // ========================================================
+
+    if (!fontsLoaded) {
+        return null;
     }
 
-        return (
-        <LinearGradient  colors={[Colors.primary, Colors.primaryDark]} style={styles.backgroundFundo}>
-                <View style={styles.divPrincipal} >
-                    <View style={styles.containerImg}>
-                        <Image source={require('../../assets/images/cadeadoImg.png')} style={styles.imgTop}></Image>
-                    </View>
-                  
-                    <Text style={styles.title}>Recuperar Senha</Text>
-                    <Text style={styles.subTitle}>Digite o seu e-mail e enviaremos um link pra redefinir sua senha.</Text>
+
+    // ========================================================
+    // SOLICITAR REDEFINIÇÃO
+    // ========================================================
+
+    const handleAutentication = async () => {
+
+        try {
+
+            const response = await fetch(
+                'http://192.168.15.6:8080/api/socilitarRedefinicao',
+                {
+                    method: 'POST',
+
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+
+                    body: JSON.stringify({
+                        email: email,
+                    }),
+                }
+            );
 
 
-                    <Text style={styles.textInput}>E-mail</Text>
-                        <View style={styles.inputBloco}>
-                            <Ionicons style={styles.simboloInput} name="mail-outline" size={22} color="rgba(118, 113, 113, 0.5)"></Ionicons>                        
-                            <TextInput  style={styles.input} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} placeholder="seu@gmail.com" value={email} onChangeText={setEmail}></TextInput>
-                    </View>
+            const resposta = await response.json();
 
-                    {mensagem && ( 
-                    <View style={sucessoEnvio? styles.msgSucessView :  styles.msgErrorView}>
-                            <Text style={sucessoEnvio? styles.msgSucessText :  styles.msgErrorText}>
-                                {mensagem}
-                            </Text>    
-                        </View> 
-                    )}
-                    
-                    <Pressable style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]} onPress={handleAutentication}>                        
-                            <Text  style={styles.buttonText}>Enviar link</Text>
-                    </Pressable>
+            setMensagem(resposta.mensagem);
+            setSucessoEnvio(resposta.sucessoEnvio);
 
-                    <Pressable style={({pressed}) => [styles.voltarLoginButton, pressed && styles.voltarLoginButtonPressed]}>
-                        {({ pressed }) => (
-                        <><Ionicons name="chevron-back" size={14} style={[styles.voltarLoginText, pressed && styles.voltarLoginTextPressed,]}></Ionicons><Text style={[styles.voltarLoginText, pressed && styles.voltarLoginTextPressed,]} onPress={voltarLogin}>Voltar para o login</Text></>
-                        )}  
-                    </Pressable >
-                       
-                    {/*<Pressable onPress={Link}>
-                        <Text>Link</Text>
-                    </Pressable>*/}
+            console.log(resposta.sucessoEnvio);
+            console.log(resposta.mensagem);
+
+        } catch (erro) {
+
+            console.log(erro);
+
+        }
+    };
+
+
+    // ========================================================
+    // VOLTAR PARA O LOGIN
+    // ========================================================
+
+    const voltarLogin = () => {
+
+        router.push('/login');
+
+    };
+
+
+    // ========================================================
+    // TELA
+    // ========================================================
+
+    return (
+
+        <LinearGradient
+            colors={[
+                Colors.primary,
+                Colors.primaryDark,
+            ]}
+            style={estilos.backgroundFundo}
+        >
+
+            {/* ==================================================
+                CARD PRINCIPAL
+            ================================================== */}
+
+            <View style={estilos.divPrincipal}>
+
+
+                {/* ==================================================
+                    IMAGEM
+                ================================================== */}
+
+                <View style={estilos.containerImg}>
+
+                    <Image
+                        source={require('../../assets/images/cadeadoImg.png')}
+                        style={estilos.imgTop}
+                    />
 
                 </View>
-            </LinearGradient>
-        );
-    }
-
-    const styles = StyleSheet.create({
-        backgroundFundo: {
-            flex: 1,
-            justifyContent: 'center',
-            alignItems: 'center',
-        },
-
-        imgTop: {
-            height: 80,
-            width: 80,
-
-        },
-
-        containerImg: {
-            justifyContent: 'center',
-            alignItems: 'center'
-        },
-
-        divPrincipal: {
-            backgroundColor: Colors.background,
-            width: '85%',
-            maxWidth: 400,
-            borderRadius: 10,
-            padding:'5%',
-            boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)'
-        },
-
-        /*logo: {
-            textAlign: 'center',
-            color: Colors.primary, 
-            fontSize: 20,
-            fontFamily: 'PlusJakartaMedium'
-        },*/
-
-        title: {
-            textAlign: 'center',
-            color: Colors.text, 
-            fontSize: 25,
-            fontFamily: 'PlusJakartaBold'
-        },
-
-        subTitle: {
-            textAlign: 'center',
-            color: Colors.textSecondary, 
-            fontSize: 14,
-            fontFamily: 'PlusJakartaMedium'
-        },
-
-        inputBloco: {
-            flexDirection: "row",
-            alignItems:'center',
-            borderColor: "rgba(188, 188, 188, 0.5)",
-            borderWidth: 1,
-            borderRadius: 15,
-            width:"100%",
-            height: 50,
-            paddingHorizontal: 12,
-        },
-
-        input: {
-            flex:1,
-            fontFamily: 'PlusJakartaExtraLight'
-        },
-
-        textInput: {
-            fontFamily: 'PlusJakartaSemiBold',
-            marginTop: 30,
-            marginBottom: 8,
-            fontSize: 12
-        }, 
-
-        simboloInput: {
-            width:30
-        },
-
-        button: {
-            backgroundColor: Colors.primary,
-            width: '100%',
-            justifyContent: 'center',
-            height: 45,
-            marginTop: 20,
-            borderRadius: 15
-        },
-
-        buttonPressed: {    
-            backgroundColor: Colors.primaryDark
-        },   
-
-        buttonText: {
-            color:Colors.background,
-            fontFamily: 'PlusJakartaMedium',
-            textAlign: 'center',
-            fontSize: 13
-        },
-
-        buttonTextGoogle: {
-            color:Colors.text,
-            fontFamily: 'PlusJakartaMedium',
-            fontSize: 13,
-        },
-
-        imgGoolge: {
-            width:20,
-            height:20,
-        },
-
-         voltarLoginDiv: {
-            justifyContent: 'center',
-        },
-
-        voltarLoginButton: {
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginTop:25,
-            gap: 5
-        },
-
-        voltarLoginButtonPressed: {
-        },
-
-        voltarLoginText: {
-            color: Colors.primary,
-        },
-
-        voltarLoginTextPressed: {
-            color: Colors.primaryDark,
-            textDecorationLine: 'underline'
-        },
 
 
-        msgErrorText: {
-            color: Colors.error,
-        },
+                {/* ==================================================
+                    TÍTULO
+                ================================================== */}
+
+                <Text style={estilos.title}>
+                    Recuperar Senha
+                </Text>
+
+                <Text style={estilos.subTitle}>
+                    Digite o seu e-mail e enviaremos um link pra redefinir sua senha.
+                </Text>
 
 
-        msgErrorView: {
-            backgroundColor: '#f51a344f',
-            width: '100%',
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginTop: 10,
-            padding: 10,
-            borderRadius: 10
-        },
+                {/* ==================================================
+                    CAMPO DE E-MAIL
+                ================================================== */}
 
-              msgSucessText: {
-            color: Colors.success,
-        },
+                <Text style={estilos.textInput}>
+                    E-mail
+                </Text>
 
 
-        msgSucessView: {
-            backgroundColor: '#1af53b4f',
-            width: '100%',
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginTop: 10,
-            padding: 10,
-            borderRadius: 10
-        },
-    })
+                <View style={estilos.inputBloco}>
 
+                    <Ionicons
+                        style={estilos.simboloInput}
+                        name="mail-outline"
+                        size={22}
+                        color={Colors.textSecondary}
+                    />
+
+
+                    <TextInput
+                        style={estilos.input}
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        placeholder="seu@gmail.com"
+                        placeholderTextColor={Colors.textSecondary}
+                        value={email}
+                        onChangeText={setEmail}
+                    />
+
+                </View>
+
+
+                {/* ==================================================
+                    MENSAGEM DE RETORNO
+                ================================================== */}
+
+                {mensagem && (
+
+                    <View
+                        style={
+                            sucessoEnvio
+                                ? estilos.msgSucessView
+                                : estilos.msgErrorView
+                        }
+                    >
+
+                        <Text
+                            style={
+                                sucessoEnvio
+                                    ? estilos.msgSucessText
+                                    : estilos.msgErrorText
+                            }
+                        >
+                            {mensagem}
+                        </Text>
+
+                    </View>
+
+                )}
+
+
+                {/* ==================================================
+                    BOTÃO ENVIAR LINK
+                ================================================== */}
+
+                <Pressable
+                    style={({ pressed }) => [
+                        estilos.button,
+                        pressed && estilos.buttonPressed,
+                    ]}
+                    onPress={handleAutentication}
+                >
+
+                    <Text style={estilos.buttonText}>
+                        Enviar link
+                    </Text>
+
+                </Pressable>
+
+
+                {/* ==================================================
+                    VOLTAR PARA LOGIN
+                ================================================== */}
+
+                <Pressable
+                    style={({ pressed }) => [
+                        estilos.voltarLoginButton,
+                        pressed && estilos.voltarLoginButtonPressed,
+                    ]}
+                    onPress={voltarLogin}
+                >
+
+                    {({ pressed }) => (
+
+                        <>
+
+                            <Ionicons
+                                name="chevron-back"
+                                size={14}
+                                style={[
+                                    estilos.voltarLoginText,
+                                    pressed && estilos.voltarLoginTextPressed,
+                                ]}
+                            />
+
+                            <Text
+                                style={[
+                                    estilos.voltarLoginText,
+                                    pressed && estilos.voltarLoginTextPressed,
+                                ]}
+                            >
+                                Voltar para o login
+                            </Text>
+
+                        </>
+
+                    )}
+
+                </Pressable>
+
+            </View>
+
+        </LinearGradient>
+    );
+}
+
+
+// ============================================================
+// STYLES
+// ============================================================
+
+const styles = (Colors: any) => StyleSheet.create({
+
+    // ========================================================
+    // FUNDO
+    // ========================================================
+
+    backgroundFundo: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+
+    // ========================================================
+    // IMAGEM
+    // ========================================================
+
+    imgTop: {
+        height: 80,
+        width: 80,
+    },
+
+    containerImg: {
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+
+    // ========================================================
+    // CARD PRINCIPAL
+    // ========================================================
+
+    divPrincipal: {
+        backgroundColor: Colors.surface,
+
+        width: '85%',
+        maxWidth: 400,
+
+        borderRadius: 10,
+
+        padding: '5%',
+
+        boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
+    },
+
+
+    // ========================================================
+    // TÍTULO
+    // ========================================================
+
+    title: {
+        textAlign: 'center',
+
+        color: Colors.text,
+
+        fontSize: 25,
+
+        fontFamily: 'PlusJakartaBold',
+    },
+
+    subTitle: {
+        textAlign: 'center',
+
+        color: Colors.textSecondary,
+
+        fontSize: 14,
+
+        fontFamily: 'PlusJakartaMedium',
+    },
+
+
+    // ========================================================
+    // INPUT
+    // ========================================================
+
+    inputBloco: {
+        flexDirection: 'row',
+        alignItems: 'center',
+
+        borderColor: Colors.border,
+        borderWidth: 1,
+        borderRadius: 15,
+
+        width: '100%',
+        height: 50,
+
+        paddingHorizontal: 12,
+    },
+
+    input: {
+        flex: 1,
+
+        color: Colors.text,
+
+        fontFamily: 'PlusJakartaExtraLight',
+    },
+
+    textInput: {
+        color: Colors.text,
+
+        fontFamily: 'PlusJakartaSemiBold',
+
+        marginTop: 30,
+        marginBottom: 8,
+
+        fontSize: 12,
+    },
+
+    simboloInput: {
+        width: 30,
+    },
+
+
+    // ========================================================
+    // BOTÃO
+    // ========================================================
+
+    button: {
+        backgroundColor: Colors.primary,
+
+        width: '100%',
+
+        justifyContent: 'center',
+
+        height: 45,
+
+        marginTop: 20,
+
+        borderRadius: 15,
+    },
+
+    buttonPressed: {
+        backgroundColor: Colors.primaryDark,
+    },
+
+    buttonText: {
+        color: Colors.surface,
+
+        fontFamily: 'PlusJakartaMedium',
+
+        textAlign: 'center',
+
+        fontSize: 13,
+    },
+
+
+    // ========================================================
+    // VOLTAR PARA LOGIN
+    // ========================================================
+
+    voltarLoginDiv: {
+        justifyContent: 'center',
+    },
+
+    voltarLoginButton: {
+        flexDirection: 'row',
+
+        alignItems: 'center',
+        justifyContent: 'center',
+
+        marginTop: 25,
+
+        gap: 5,
+    },
+
+    voltarLoginButtonPressed: {},
+
+    voltarLoginText: {
+        color: Colors.primary,
+    },
+
+    voltarLoginTextPressed: {
+        color: Colors.primaryDark,
+
+        textDecorationLine: 'underline',
+    },
+
+
+    // ========================================================
+    // MENSAGEM DE ERRO
+    // ========================================================
+
+    msgErrorText: {
+        color: Colors.error,
+
+        fontFamily: 'PlusJakartaMedium',
+
+        fontSize: 12,
+
+        textAlign: 'center',
+    },
+
+    msgErrorView: {
+        backgroundColor: Colors.error + '18',
+
+        width: '100%',
+
+        alignItems: 'center',
+        justifyContent: 'center',
+
+        marginTop: 10,
+
+        padding: 10,
+
+        borderRadius: 10,
+    },
+
+
+    // ========================================================
+    // MENSAGEM DE SUCESSO
+    // ========================================================
+
+    msgSucessText: {
+        color: Colors.success,
+
+        fontFamily: 'PlusJakartaMedium',
+
+        fontSize: 12,
+
+        textAlign: 'center',
+    },
+
+    msgSucessView: {
+        backgroundColor: Colors.success + '18',
+
+        width: '100%',
+
+        alignItems: 'center',
+        justifyContent: 'center',
+
+        marginTop: 10,
+
+        padding: 10,
+
+        borderRadius: 10,
+    },
+
+});

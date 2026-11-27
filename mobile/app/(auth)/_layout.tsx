@@ -1,31 +1,24 @@
-import {Stack} from 'expo-router';
+import { Stack } from 'expo-router';
+import { ThemeProvider } from '@/context/ThemeContext'
 
-export default function redirecionamentoAuth() {
-  return (
-    <Stack screenOptions={{
-      headerShown: false
-    }}>
-      <Stack.Screen
-        name = "login"
-      />
-      
-      <Stack.Screen
-        name = "redefinir-senha"
-      />
+export default function AuthLayout() {
 
-      <Stack.Screen
-        name = "solicitarRedefinicao"
-      />
+    return (
+        
+        <ThemeProvider>
+            <Stack
+                screenOptions={{
+                    headerShown: false,
+                }}
+            >
+                <Stack.Screen name="login" />
+                <Stack.Screen name="redefinir-senha" />
+                <Stack.Screen name="solicitarRedefinicao" />
+                <Stack.Screen name="verificacaoUser" />
+                <Stack.Screen name="cadastro" />
+            </Stack>
+        </ThemeProvider>
 
-      <Stack.Screen
-        name = "verificacaoUser"
-      />
+    );
 
-      <Stack.Screen
-        name = "cadastro"
-      />
-
-
-    </Stack>
-  )
 }

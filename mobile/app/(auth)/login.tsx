@@ -2,6 +2,8 @@
 // IMPORTS
 // ============================================================
 
+import React, { useEffect, useMemo, useState } from 'react';
+
 import {
     Image,
     Pressable,
@@ -11,20 +13,14 @@ import {
     TextInput,
 } from 'react-native';
 
-import * as WebBrowser from 'expo-web-browser'
-import * as Google from 'expo-auth-session/providers/google'
-import * as SecureStore from "expo-secure-store"
-
-// ajuda o navegador fechar quando a autenticação é concluida
+import * as SecureStore from 'expo-secure-store';
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from '@expo-google-fonts/poppins';
-import { useEffect, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 
-import { Colors } from '@/constants/Colors';
-
+import { useTheme } from '@/context/ThemeContext';
 
 // ============================================================
 // COMPONENTE
@@ -32,6 +28,30 @@ import { Colors } from '@/constants/Colors';
 
 export default function Login() {
 
+    // ========================================================
+    // THEME CONTEXT
+    // ========================================================
+
+    // O Login recebe a paleta diretamente do contexto global.
+    // Não consulta mais o tema do dispositivo.
+    // Não importa LightColors ou DarkColors diretamente.
+
+    const {
+        Colors,
+        carregando,
+    } = useTheme();
+
+    // ========================================================
+    // ESTILOS DINÂMICOS
+    // ========================================================
+
+    // Sempre que o ThemeContext alterar a paleta,
+    // os estilos desta tela serão reconstruídos.
+
+    const estilos = useMemo(
+        () => styles(Colors),
+        [Colors]
+    );
 
     // ========================================================
     // ESTADOS
@@ -45,7 +65,6 @@ export default function Login() {
     const [mensagem, setMsg] = useState('');
     const [passarPag, setpassarPag] = useState<boolean | null>(null);
 
-
     // ========================================================
     // ESTADOS DO POPUP
     // ========================================================
@@ -55,32 +74,21 @@ export default function Login() {
     const [sucessoMsg, setSucessoMsg] = useState(false);
     const [popUpMostrar, setPopUpMostrar] = useState(false);
 
-    console.log(mensagemMostrar)
-    console.log(titleMostrar)
-    console.log(sucessoMsg)
-    console.log(popUpMostrar)
-
-
     // ========================================================
     // PARÂMETROS DA ROTA
     // ========================================================
 
-    const { mensagemErro, sucessoRedefinicao } =
-        useLocalSearchParams<{
-            mensagemErro?: string;
-            sucessoRedefinicao?: string;
-        }>();
-
-    const { sucessoCadastro } =
-        useLocalSearchParams<{
-            sucessoCadastro?: string;
-        }>();
-
-    const { tokenLogin } = 
-        useLocalSearchParams<{
-            tokenLogin?: string
-        }>();
-
+    const {
+        mensagemErro,
+        sucessoRedefinicao,
+        sucessoCadastro,
+        tokenLogin,
+    } = useLocalSearchParams<{
+        mensagemErro?: string;
+        sucessoRedefinicao?: string;
+        sucessoCadastro?: string;
+        tokenLogin?: string;
+    }>();
 
     // ========================================================
     // FONTES
@@ -104,32 +112,6 @@ export default function Login() {
             require('../../assets/fonts/PlusJakartaSans-ExtraLightItalic.ttf'),
 
     });
-
-
-    // ========================================================
-    // USE EFFECT
-    // ========================================================
-
-    useEffect(() => {
-
-        
-
-        formatMensagemErro();
-
-        mensagemRedefinicaoSenha();
-        
-        mensagemCadastroSucedido();
-
-        saveTokenLogin();
-
-        getTokenLogin();
-
-    }, [mensagemErro, sucessoRedefinicao, sucessoCadastro, tokenLogin]);
-
-    console.log(mensagemErro)
-    console.log(sucessoRedefinicao)
-    console.log(sucessoCadastro)
-
 
     // ========================================================
     // MENSAGENS DE RECUPERAÇÃO DE SENHA
@@ -179,6 +161,9 @@ export default function Login() {
 
     };
 
+    // ========================================================
+    // MENSAGEM DE REDEFINIÇÃO DE SENHA
+    // ========================================================
 
     const mensagemRedefinicaoSenha = () => {
 
@@ -197,9 +182,14 @@ export default function Login() {
         setSucessoMsg(
             sucessoRedefinicao === 'true'
         );
-    }
-         
-     const mensagemCadastroSucedido = () => {
+
+    };
+
+    // ========================================================
+    // MENSAGEM DE CADASTRO
+    // ========================================================
+
+    const mensagemCadastroSucedido = () => {
 
         if (!sucessoCadastro) {
             return;
@@ -219,51 +209,136 @@ export default function Login() {
 
     };
 
+    // ========================================================
+    // TOKEN DE LOGIN
+    // ========================================================
+
     const saveTokenLogin = async () => {
-        if (tokenLogin) {
-            console.log("token login criado no celular")
-             await SecureStore.setItemAsync(
-            "tokenLogin", 
-            tokenLogin
-            )
+
+        // Só salva se o token for um texto com conteúdo.
+        // Nulo, vazio ou lista de valores são ignorados.
+
+        if (
+            typeof tokenLogin !== 'string' ||
+            tokenLogin.trim() === ''
+        ) {
+            return;
         }
-        
-    }
+
+        try {
+
+            console.log('Token login criado no celular');
+
+            await SecureStore.setItemAsync(
+                'tokenLogin',
+                tokenLogin
+            );
+
+        } catch (error) {
+
+            console.log(
+                'Erro ao salvar token:',
+                error
+            );
+
+        }
+
+    };
+
+    // ========================================================
+    // VALIDAR TOKEN SALVO
+    // ========================================================
 
     const getTokenLogin = async () => {
-        
-        const token = await SecureStore.getItemAsync(
-        "tokenLogin", 
-        )
-            console.log("token login tentando ver aqui")
-            console.log(token)
-        
-        const response = await fetch('http://192.168.15.6:8080/api/validarTokenLogin', {
-            method: 'POST',
-            headers: {
-                'Content-Type' : 'application/json'
-            },
-            body: JSON.stringify ({
-                token: token
-            })
-        })
 
-        const resposta = await response.json();
-        const tokenValido = resposta.tokenValido;
+        try {
 
-        console.log(tokenValido + " token valido")
-        console.log(token)
+            const token = await SecureStore.getItemAsync(
+                'tokenLogin'
+            );
 
-        if (tokenValido && token) {
-            router.replace({
-                pathname: '../(tabs)',
-                params: {
-                  token: token  
-                },
-            })
+            console.log('Token login tentando verificar');
+            console.log(token);
+
+            // Sem token válido, nada é enviado ao servidor.
+
+            if (
+                !token ||
+                token.trim() === ''
+            ) {
+                return;
+            }
+
+            const response = await fetch(
+                'http://192.168.15.6:8080/api/validarTokenLogin',
+                {
+                    method: 'POST',
+
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+
+                    body: JSON.stringify({
+                        token: token
+                    })
+
+                }
+            );
+
+            const resposta = await response.json();
+
+            // Só aceita se o servidor respondeu exatamente true.
+
+            const tokenValido = resposta?.tokenValido === true;
+
+            console.log(tokenValido + ' token valido');
+
+            if (tokenValido) {
+
+                router.replace({
+                    pathname: '../(tabs)',
+
+                    params: {
+                        token: token
+                    },
+
+                });
+
+            }
+
+        } catch (error) {
+
+            console.log(
+                'Erro ao validar token:',
+                error
+            );
+
         }
-    }
 
+    };
+
+    // ========================================================
+    // USE EFFECT
+    // ========================================================
+
+    useEffect(() => {
+
+        formatMensagemErro();
+
+        mensagemRedefinicaoSenha();
+
+        mensagemCadastroSucedido();
+
+        saveTokenLogin();
+
+        getTokenLogin();
+
+    }, [
+        mensagemErro,
+        sucessoRedefinicao,
+        sucessoCadastro,
+        tokenLogin,
+    ]);
 
     // ========================================================
     // FECHAR POPUP
@@ -275,12 +350,35 @@ export default function Login() {
 
     };
 
-
     // ========================================================
     // LOGIN
     // ========================================================
 
     const handleLogin = async () => {
+
+        // ----------------------------------------------------
+        // VALIDAÇÃO ANTES DO ENVIO
+        // Nada é enviado se algum campo estiver vazio.
+        // ----------------------------------------------------
+
+        const emailLimpo = (email ?? '').trim();
+        const senhaLimpa = senha ?? '';
+
+        if (
+            emailLimpo === '' ||
+            senhaLimpa === ''
+        ) {
+
+            setpassarPag(false);
+
+            setMsg('Preencha o e-mail e a senha.');
+
+            return;
+        }
+
+        // Limpa a mensagem de erro da tentativa anterior.
+
+        setMsg('');
 
         try {
 
@@ -294,35 +392,67 @@ export default function Login() {
                     },
 
                     body: JSON.stringify({
-                        email: email,
-                        senha: senha,
+                        email: emailLimpo,
+                        senha: senhaLimpa,
                     }),
+
                 }
             );
 
-
             const resultado = await response.json();
 
+            // Se o servidor devolver algo vazio ou nulo,
+            // tratamos como erro de conexão.
 
-            setpassarPag(resultado.passarPag);
-            setMsg(resultado.mensagem);
+            if (!resultado) {
 
-console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis") 
-            if (resultado.passarPag === true && resultado.perfilAtivo === true) {
+                throw new Error(
+                    'Resposta vazia do servidor'
+                );
+
+            }
+
+            setpassarPag(resultado.passarPag ?? false);
+
+            // A mensagem nunca fica nula.
+
+            setMsg(resultado.mensagem ?? '');
+
+            console.log(
+                resultado.passarPag +
+                ' ' +
+                resultado.perfilAtivo +
+                ' variáveis'
+            );
+
+            if (
+                resultado.passarPag === true &&
+                resultado.perfilAtivo === true
+            ) {
 
                 router.push({
                     pathname: '/verificacaoUser',
+
                     params: {
-                        email: email,
+                        email: emailLimpo,
                     },
+
                 });
-            } else if (resultado.passarPag === true  && resultado.perfilAtivo === false) {
-                   router.push({
+
+            } else if (
+                resultado.passarPag === true &&
+                resultado.perfilAtivo === false
+            ) {
+
+                router.push({
                     pathname: '/emailExiste',
+
                     params: {
-                        email: email,
+                        email: emailLimpo,
                     },
+
                 });
+
             }
 
         } catch (error) {
@@ -339,7 +469,6 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
 
     };
 
-
     // ========================================================
     // NAVEGAÇÃO
     // ========================================================
@@ -350,22 +479,27 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
 
     };
 
-
     const irCadastro = () => {
 
         router.push('/cadastro');
 
     };
 
-
     // ========================================================
-    // AGUARDAR FONTES
+    // AGUARDAR CARREGAMENTO
     // ========================================================
 
-    if (!fontsLoaded) {
+    // Aguarda o ThemeContext recuperar a preferência salva
+    // e as fontes terminarem de carregar.
+
+    if (
+        !fontsLoaded ||
+        carregando
+    ) {
+
         return null;
-    }
 
+    }
 
     // ========================================================
     // TELA
@@ -378,62 +512,54 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
                 Colors.primary,
                 Colors.primaryDark
             ]}
-            style={styles.backgroundFundo}
+            style={estilos.backgroundFundo}
         >
-
 
             {/* ==================================================
                 POPUP
             ================================================== */}
 
-            {mensagemMostrar && popUpMostrar && (
+            {!!mensagemMostrar && popUpMostrar && (
 
                 <View
                     style={
                         sucessoMsg
-                            ? styles.divMsgCodeSucess
-                            : styles.divMsgCodeError
+                            ? estilos.divMsgCodeSucess
+                            : estilos.divMsgCodeError
                     }
                 >
 
                     <Pressable
-                        style={styles.btnFechar}
+                        style={estilos.btnFechar}
                         onPress={fecharPopup}
                     >
 
                         <Ionicons
                             name="close"
                             size={18}
-                            style={styles.simbolBtnFechar}
+                            style={estilos.simbolBtnFechar}
                         />
 
                     </Pressable>
 
-
                     <Image
-                        style={styles.imgMsgCode}
+                        style={estilos.imgMsgCode}
                         source={
                             sucessoMsg
-                                ? require(
-                                    '../../assets/images/corretoSimbol.png'
-                                )
-                                : require(
-                                    '../../assets/images/erro.png'
-                                )
+                                ? require('../../assets/images/corretoSimbol.png')
+                                : require('../../assets/images/erro.png')
                         }
                     />
 
+                    <View style={estilos.linhaVertical} />
 
-                    <View style={styles.linhaVertical} />
+                    <View style={estilos.divMsgCodeInterno}>
 
-
-                    <View style={styles.divMsgCodeInterno}>
-
-                        <Text style={styles.titleMsgCode}>
+                        <Text style={estilos.titleMsgCode}>
                             {titleMostrar}
                         </Text>
 
-                        <Text style={styles.subTitleMsgCode}>
+                        <Text style={estilos.subTitleMsgCode}>
                             {mensagemMostrar}
                         </Text>
 
@@ -443,65 +569,58 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
 
             )}
 
-
             {/* ==================================================
                 CARD PRINCIPAL
             ================================================== */}
 
-            <View style={styles.divPrincipal}>
+            <View style={estilos.divPrincipal}>
 
-
-                {/* TÍTULO */}
-
-                <Text style={styles.title}>
+                <Text style={estilos.title}>
                     Bem-vindo!
                 </Text>
 
-                <Text style={styles.subTitle}>
+                <Text style={estilos.subTitle}>
                     Faça login para acessar sua conta.
                 </Text>
 
-
-                <View style={styles.loginContent}>
-
+                <View style={estilos.loginContent}>
 
                     {/* ==================================================
                         E-MAIL
                     ================================================== */}
 
-                    <Text style={styles.textInput}>
+                    <Text style={estilos.textInput}>
                         E-mail
                     </Text>
 
-                    <View style={styles.inputBloco}>
+                    <View style={estilos.inputBloco}>
 
                         <Ionicons
-                            style={styles.simboloInput}
+                            style={estilos.simboloInput}
                             name="mail-outline"
                             size={22}
-                            color="rgba(118, 113, 113, 0.5)"
                         />
 
                         <TextInput
-                            style={styles.input}
+                            style={estilos.input}
                             keyboardType="email-address"
                             autoCapitalize="none"
                             autoCorrect={false}
                             placeholder="seu@gmail.com"
+                            placeholderTextColor={Colors.textSecondary}
                             value={email}
                             onChangeText={setEmail}
                         />
 
                     </View>
 
-
                     {/* ==================================================
                         SENHA
                     ================================================== */}
 
-                    <View style={styles.AlinhaSenhaText}>
+                    <View style={estilos.AlinhaSenhaText}>
 
-                        <Text style={styles.textInput}>
+                        <Text style={estilos.textInput}>
                             Senha
                         </Text>
 
@@ -509,7 +628,7 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
                             onPress={irRecuperacaoSenha}
                         >
 
-                            <Text style={styles.textEsqueceuSenha}>
+                            <Text style={estilos.textEsqueceuSenha}>
                                 Esqueceu sua senha?
                             </Text>
 
@@ -517,25 +636,22 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
 
                     </View>
 
-
-                    <View style={styles.inputBloco}>
+                    <View style={estilos.inputBloco}>
 
                         <Ionicons
-                            style={styles.simboloInput}
+                            style={estilos.simboloInput}
                             name="lock-closed-outline"
                             size={22}
-                            color="rgba(118, 113, 113, 0.5)"
                         />
 
-
                         <TextInput
-                            style={styles.input}
-                            secureTextEntry={mostrarSenha}
+                            style={estilos.input}
+                            secureTextEntry={!mostrarSenha}
                             placeholder="Sua Senha"
+                            placeholderTextColor={Colors.textSecondary}
                             value={senha}
                             onChangeText={setSenha}
                         />
-
 
                         <Pressable
                             onPress={() =>
@@ -544,30 +660,28 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
                         >
 
                             <Ionicons
-                                style={styles.buttonEye}
+                                style={estilos.buttonEye}
                                 name={
                                     mostrarSenha
                                         ? 'eye-off-outline'
                                         : 'eye-outline'
                                 }
                                 size={22}
-                                color="rgba(118, 113, 113, 0.5)"
                             />
 
                         </Pressable>
 
                     </View>
 
-
                     {/* ==================================================
                         ERRO
                     ================================================== */}
 
-                    {mensagem && (
+                    {!!mensagem && (
 
-                        <View style={styles.msgErrorView}>
+                        <View style={estilos.msgErrorView}>
 
-                            <Text style={styles.msgError}>
+                            <Text style={estilos.msgError}>
                                 {mensagem}
                             </Text>
 
@@ -575,72 +689,66 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
 
                     )}
 
-
                     {/* ==================================================
                         BOTÃO LOGIN
                     ================================================== */}
 
                     <Pressable
                         style={({ pressed }) => [
-                            styles.button,
-                            pressed && styles.buttonPressed
+                            estilos.button,
+                            pressed && estilos.buttonPressed
                         ]}
                         onPress={handleLogin}
                     >
 
-                        <Text style={styles.buttonText}>
+                        <Text style={estilos.buttonText}>
                             Entrar
                         </Text>
 
                     </Pressable>
 
-
                     {/* ==================================================
                         GOOGLE
                     ================================================== */}
 
-                    <View style={styles.OrganizaBloco}>
+                    <View style={estilos.OrganizaBloco}>
 
-                        <View style={styles.line} />
+                        <View style={estilos.line} />
 
-                        <Text style={styles.TextLine}>
+                        <Text style={estilos.TextLine}>
                             ou continue com
                         </Text>
 
-                        <View style={styles.line} />
+                        <View style={estilos.line} />
 
                     </View>
 
-
-                    <Pressable style={styles.buttonGoogle}>
+                    <Pressable style={estilos.buttonGoogle}>
 
                         <Image
-                            style={styles.imgGoolge}
-                            source={require(
-                                '../../assets/images/google.png'
-                            )}
+                            style={estilos.imgGoolge}
+                            source={require('../../assets/images/google.png')}
                         />
 
-                        <Text style={styles.buttonTextGoogle}>
+                        <Text style={estilos.buttonTextGoogle}>
                             Entrar com Google
                         </Text>
 
                     </Pressable>
 
-
                     {/* ==================================================
                         CADASTRO
                     ================================================== */}
 
-                    <View style={styles.OrganizaBlocoCads}>
+                    <View style={estilos.OrganizaBlocoCads}>
 
-                        <Text style={styles.TextLine}>
+                        <Text style={estilos.TextLine}>
                             Não tem uma conta?
                         </Text>
 
                         <Pressable onPress={irCadastro}>
 
-                            <Text style={styles.TextLine1}>
+                            <Text style={estilos.TextLine1}>
                                 Cadastre-se
                             </Text>
 
@@ -648,34 +756,38 @@ console.log(resultado.passarPag + " " + resultado.perfilAtivo + "variaveis")
 
                     </View>
 
-
                 </View>
 
             </View>
-
 
             {/* ==================================================
                 TEXTO INFERIOR
             ================================================== */}
 
-            <View style={styles.textBottomDiv}>
+            <View style={estilos.textBottomDiv}>
 
                 <Ionicons
                     name="shield"
-                    style={styles.iconBottom}
+                    style={estilos.iconBottom}
                 />
 
-                <Text style={styles.textBottom}>
+                <Text style={estilos.textBottom}>
                     Seus dados estão seguros conosco
                 </Text>
 
             </View>
 
-
         </LinearGradient>
+
     );
+
 }
-const styles = StyleSheet.create({
+
+// ============================================================
+// ESTILOS DINÂMICOS
+// ============================================================
+
+const styles = (Colors: any) => StyleSheet.create({
 
     // ========================================================
     // FUNDO
@@ -687,7 +799,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
 
-
     // ========================================================
     // CARD
     // ========================================================
@@ -698,7 +809,6 @@ const styles = StyleSheet.create({
         maxWidth: 400,
         borderRadius: 10,
         padding: '5%',
-
         boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
     },
 
@@ -707,7 +817,6 @@ const styles = StyleSheet.create({
         alignItems: 'flex-start',
         paddingTop: 10,
     },
-
 
     // ========================================================
     // TÍTULOS
@@ -727,13 +836,13 @@ const styles = StyleSheet.create({
         fontFamily: 'PlusJakartaMedium',
     },
 
-
     // ========================================================
     // INPUTS
     // ========================================================
 
     textInput: {
         fontFamily: 'PlusJakartaSemiBold',
+        color: Colors.text,
         marginTop: 15,
         marginBottom: 8,
         fontSize: 12,
@@ -742,30 +851,30 @@ const styles = StyleSheet.create({
     inputBloco: {
         flexDirection: 'row',
         alignItems: 'center',
-
-        borderColor: 'rgba(188, 188, 188, 0.5)',
+        borderColor: Colors.border,
+        backgroundColor: Colors.surface,
         borderWidth: 1,
         borderRadius: 15,
-
         width: '100%',
         height: 50,
-
         paddingHorizontal: 12,
     },
 
     input: {
         flex: 1,
+        color: Colors.text,
         fontFamily: 'PlusJakartaExtraLight',
     },
 
     simboloInput: {
         width: 30,
+        color: Colors.textSecondary,
     },
 
     buttonEye: {
         width: 30,
+        color: Colors.textSecondary,
     },
-
 
     // ========================================================
     // SENHA
@@ -787,7 +896,6 @@ const styles = StyleSheet.create({
         fontFamily: 'PlusJakartaSemiBold',
     },
 
-
     // ========================================================
     // BOTÃO
     // ========================================================
@@ -806,12 +914,11 @@ const styles = StyleSheet.create({
     },
 
     buttonText: {
-        color: Colors.background,
+        color: Colors.surface,
         fontFamily: 'PlusJakartaMedium',
         textAlign: 'center',
         fontSize: 13,
     },
-
 
     // ========================================================
     // GOOGLE
@@ -819,7 +926,7 @@ const styles = StyleSheet.create({
 
     buttonGoogle: {
         flexDirection: 'row',
-        backgroundColor: Colors.background,
+        backgroundColor: Colors.surface,
         width: '100%',
         justifyContent: 'center',
         alignItems: 'center',
@@ -828,6 +935,7 @@ const styles = StyleSheet.create({
         borderRadius: 15,
         gap: 10,
         borderWidth: 1,
+        borderColor: Colors.border,
     },
 
     buttonTextGoogle: {
@@ -840,7 +948,6 @@ const styles = StyleSheet.create({
         width: 20,
         height: 20,
     },
-
 
     // ========================================================
     // DIVISORES
@@ -860,7 +967,7 @@ const styles = StyleSheet.create({
         marginTop: 10,
         height: 1,
         flex: 1,
-        backgroundColor: 'rgba(144, 144, 144, 0.5)',
+        backgroundColor: Colors.border,
     },
 
     TextLine: {
@@ -869,7 +976,6 @@ const styles = StyleSheet.create({
         fontFamily: 'PlusJakartaMedium',
         marginTop: 5,
     },
-
 
     // ========================================================
     // CADASTRO
@@ -890,7 +996,6 @@ const styles = StyleSheet.create({
         marginTop: 5,
     },
 
-
     // ========================================================
     // ERRO
     // ========================================================
@@ -900,7 +1005,9 @@ const styles = StyleSheet.create({
     },
 
     msgErrorView: {
-        backgroundColor: '#f51a344f',
+        backgroundColor: Colors.surface,
+        borderWidth: 1,
+        borderColor: Colors.error,
         width: '100%',
         alignItems: 'center',
         justifyContent: 'center',
@@ -909,32 +1016,33 @@ const styles = StyleSheet.create({
         borderRadius: 10,
     },
 
-
     // ========================================================
     // POPUP
     // ========================================================
 
     divMsgCodeSucess: {
-        backgroundColor: '#f0fbec',
+        backgroundColor: Colors.surface,
+        borderWidth: 1,
+        borderColor: Colors.success,
         marginBottom: 20,
         padding: 10,
         width: '80%',
         borderRadius: 10,
         flexDirection: 'row',
         alignItems: 'center',
-
         boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
     },
 
     divMsgCodeError: {
-        backgroundColor: '#fbecec',
+        backgroundColor: Colors.surface,
+        borderWidth: 1,
+        borderColor: Colors.error,
         marginBottom: 20,
         padding: 10,
         width: '80%',
         borderRadius: 10,
         flexDirection: 'row',
         alignItems: 'center',
-
         boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
     },
 
@@ -946,7 +1054,7 @@ const styles = StyleSheet.create({
     linhaVertical: {
         width: 1,
         height: 30,
-        backgroundColor: 'rgba(144, 144, 144, 0.5)',
+        backgroundColor: Colors.border,
         marginHorizontal: 10,
     },
 
@@ -973,9 +1081,8 @@ const styles = StyleSheet.create({
     },
 
     simbolBtnFechar: {
-        color: 'rgba(62, 62, 62, 0.5)',
+        color: Colors.textSecondary,
     },
-
 
     // ========================================================
     // RODAPÉ
@@ -984,16 +1091,14 @@ const styles = StyleSheet.create({
     textBottomDiv: {
         position: 'absolute',
         bottom: 60,
-
         flexDirection: 'row',
         justifyContent: 'center',
         alignItems: 'center',
     },
 
     textBottom: {
-        color: Colors.background,
+        color: Colors.surface,
         fontFamily: 'PlusJakartaExtraLignItalic',
-
         textShadowColor: 'rgb(0, 0, 0)',
         textShadowOffset: {
             width: 1,
@@ -1003,9 +1108,8 @@ const styles = StyleSheet.create({
     },
 
     iconBottom: {
-        color: Colors.background,
+        color: Colors.surface,
         marginHorizontal: 5,
     },
 
-})
-
+});
