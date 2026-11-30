@@ -13,7 +13,11 @@ import { useColorScheme } from 'react-native';
 
 import * as SecureStore from 'expo-secure-store';
 
-import { LightColors, DarkColors } from '@/constants/Colors';
+import {
+    LightColors,
+    DarkColors,
+    RainbowColors,
+} from '@/constants/Colors';
 
 const THEME_MODULE_ID = Math.random().toString(36).substring(2, 10);
 
@@ -21,17 +25,22 @@ const THEME_MODULE_ID = Math.random().toString(36).substring(2, 10);
 // TIPOS
 // ============================================================
 
-type Tema = 'claro' | 'escuro';
+export type Tema = 'claro' | 'escuro' | 'colorido';
 
-type ThemeColors =
+export type ThemeColors =
     | typeof LightColors
-    | typeof DarkColors;
+    | typeof DarkColors
+    | typeof RainbowColors;
 
 interface ThemeContextType {
     tema: Tema;
+
     setTema: (novoTema: Tema) => Promise<void>;
+
     carregarTema: () => Promise<void>;
+
     Colors: ThemeColors;
+
     carregando: boolean;
 }
 
@@ -42,11 +51,17 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | null>(null);
 
 // ============================================================
-// VALIDAÇÃO
+// VALIDAÇÃO DO TEMA
 // ============================================================
 
 function validarTema(tema: unknown): tema is Tema {
-    return tema === 'claro' || tema === 'escuro';
+
+    return (
+        tema === 'claro' ||
+        tema === 'escuro' ||
+        tema === 'colorido'
+    );
+
 }
 
 // ============================================================
@@ -65,8 +80,8 @@ function converterTemaDispositivo(
         return 'escuro';
     }
 
-    // Padrão para null ou undefined.
     return 'escuro';
+
 }
 
 // ============================================================
@@ -95,7 +110,6 @@ export function ThemeProvider({
 
     const [carregando, setCarregando] = useState(true);
 
-    // Impede que o carregamento inicial seja repetido.
     const carregamentoInicial = useRef(false);
 
     // ========================================================
@@ -111,15 +125,16 @@ export function ThemeProvider({
             const temaSalvo: string | null =
                 await SecureStore.getItemAsync('temaAplicativo');
 
-            // A preferência salva sempre tem prioridade.
+            // Preferência salva tem prioridade.
             if (validarTema(temaSalvo)) {
 
                 setTemaState(temaSalvo);
 
                 return;
+
             }
 
-            // Sem preferência salva, utiliza o tema do dispositivo.
+            // Sem preferência válida, utiliza o dispositivo.
             const temaInicial = converterTemaDispositivo(
                 temaDispositivo
             );
@@ -165,20 +180,17 @@ export function ThemeProvider({
 
     const setTema = useCallback(async (novoTema: Tema) => {
 
-        // Proteção contra valores inválidos.
         const temaValidado: Tema = validarTema(novoTema)
             ? novoTema
             : 'escuro';
 
         try {
 
-            // 1. Salva a preferência.
             await SecureStore.setItemAsync(
                 'temaAplicativo',
                 temaValidado
             );
 
-            // 2. Atualiza o estado global.
             setTemaState(temaValidado);
 
         } catch (error) {
@@ -188,7 +200,6 @@ export function ThemeProvider({
                 error
             );
 
-            // Mantém o tema atual se a persistência falhar.
             throw error;
 
         }
@@ -199,16 +210,22 @@ export function ThemeProvider({
     // SELECIONAR PALETA DE CORES
     // ========================================================
 
-    const Colors: ThemeColors =
-        tema === 'claro'
-            ? LightColors
-            : DarkColors;
+    const Colors: ThemeColors = {
+
+        claro: LightColors,
+
+        escuro: DarkColors,
+
+        colorido: RainbowColors,
+
+    }[tema] ?? DarkColors;
 
     // ========================================================
     // PROVIDER
     // ========================================================
 
     return (
+
         <ThemeContext.Provider
             value={{
                 tema,
@@ -218,8 +235,11 @@ export function ThemeProvider({
                 carregando,
             }}
         >
+
             {children}
+
         </ThemeContext.Provider>
+
     );
 
 }
@@ -248,6 +268,7 @@ export function useTheme() {
 
     return {
         ...contexto,
+
         Colors: contexto.Colors ?? DarkColors,
     };
 

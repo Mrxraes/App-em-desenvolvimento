@@ -1,12 +1,12 @@
 import React from 'react';
 import {
   StyleSheet,
-  View,
 } from 'react-native';
 
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import BarraNavegacao from '@/components/BarraNavegacao';
 import { DataProvider } from '../../context/DataContext';
 import {
   ThemeProvider,
@@ -18,23 +18,13 @@ import {
 // ============================================================
 
 function TabsContent() {
-  const { Colors, carregando } = useTheme();
-
-  // Aguarda o carregamento do tema
-  if (carregando) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: Colors.background,
-        }}
-      />
-    );
-  }
+  const { Colors } = useTheme();
 
   return (
     <DataProvider>
       <Tabs
+        // Barra personalizada: pílula flutuante + botão central de lançamentos.
+        tabBar={(props) => <BarraNavegacao {...props} />}
         screenOptions={{
           headerShown: false,
           animation: 'fade',
@@ -64,7 +54,6 @@ function TabsContent() {
           },
         }}
       >
-
         {/* ================================================== */}
         {/* INÍCIO */}
         {/* ================================================== */}

@@ -55,7 +55,7 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
     @Query(value = """
             SELECT cod FROM codigoTemporario WHERE cod = :codigo AND dataCriada = :dataCriada
             """, nativeQuery = true)  
-    String pegarCod(@Param("codigo") String codigo, @Param("dataCriada") LocalDate dataCriada); 
+    String pegarCod(@Param("codigo") String codigo, @Param("dataCriada") LocalDateTime dataCriada); 
 
     @Modifying // Informa ao spring que isso faz uma modificação no banco de dados e não é apenas um select
     @Transactional // Se a operação nao ocorrer da forma correta ele corta tudo

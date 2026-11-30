@@ -1,651 +1,672 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
     Alert,
+    Animated,
+    Dimensions,
+    Easing,
     Modal,
     ScrollView,
+    StyleProp,
     StyleSheet,
     Text,
     TouchableOpacity,
     View,
+    ViewStyle,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import * as SecureStore from 'expo-secure-store';
 
-import { LightColors, DarkColors } from '@/constants/Colors';
-import { useTheme } from '../../context/ThemeContext';
+import { LightColors, DarkColors, RainbowColors } from '@/constants/Colors';
+import { useTheme, type Tema, type ThemeColors } from '../../context/ThemeContext';
 
-// =====================================================
-// COMPONENTE PRINCIPAL
-// =====================================================
+/* ───────────────────────── TIPOS ───────────────────────── */
+type CoresTema = {
+    primary: string;
+    primaryDark: string;
+    background: string;
+    surface: string;
+    text: string;
+    textSecondary: string;
+    border: string;
+    success: string;
+    error: string;
+};
 
+/** Cores extras que só o tema "colorido" (RainbowColors) possui. */
+type Espectro = {
+    violet: string;
+    cyan: string;
+    emerald: string;
+    amber: string;
+    coral: string;
+    pink: string;
+};
+
+/* ───────────────────────── VALIDAÇÃO DO TEMA ───────────────────────── */
+const OPCOES_TEMA: Tema[] = ['claro', 'escuro', 'colorido'];
+
+const ehTemaValido = (valor: unknown): valor is Tema =>
+    OPCOES_TEMA.includes(valor as Tema);
+
+const NOME_TEMA: Record<Tema, string> = {
+    claro: 'Claro',
+    escuro: 'Escuro',
+    colorido: 'Colorido',
+};
+
+/** Recursos exibidos no pop-up "Sobre o MyFinances". */
+const SOBRE_RECURSOS: { icone: keyof typeof Ionicons.glyphMap; titulo: string; texto: string }[] = [
+    { icone: 'trending-up-outline', titulo: 'Entradas', texto: 'Registre salário, extras e rendimentos.' },
+    { icone: 'trending-down-outline', titulo: 'Saídas', texto: 'Separe gastos fixos, variáveis e investimentos.' },
+    { icone: 'stats-chart-outline', titulo: 'Relatórios', texto: 'Veja a evolução mês a mês em tabela ou gráficos.' },
+    { icone: 'bulb-outline', titulo: 'Insights', texto: 'Entenda o que mudou nos seus gastos e no seu saldo.' },
+];
+
+const ICONE_TEMA: Record<Tema, keyof typeof Ionicons.glyphMap> = {
+    claro: 'sunny-outline',
+    escuro: 'moon-outline',
+    colorido: 'color-palette-outline',
+};
+
+/* ───────────────────────── UTILITÁRIOS DE COR ───────────────────────── */
+function paraRgb(cor: string): [number, number, number] | null {
+    const c = (cor ?? '').trim();
+    if (c.startsWith('#')) {
+        let h = c.slice(1);
+        if (h.length === 3 || h.length === 4) {
+            h = h.split('').map((x) => x + x).join('');
+        }
+        if (h.length >= 6) {
+            const n = parseInt(h.slice(0, 6), 16);
+            if (!Number.isNaN(n)) {
+                return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            }
+        }
+        return null;
+    }
+    const m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function comAlfa(cor: string, alfa: number): string {
+    const rgb = paraRgb(cor);
+    return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alfa})` : cor;
+}
+
+function luminanciaRelativa(cor: string): number {
+    const rgb = paraRgb(cor);
+    if (!rgb) return 0;
+    const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contraste(a: string, b: string): number {
+    const la = luminanciaRelativa(a);
+    const lb = luminanciaRelativa(b);
+    const [claro, escuro] = la > lb ? [la, lb] : [lb, la];
+    return (claro + 0.05) / (escuro + 0.05);
+}
+
+function misturar(a: string, b: string, t: number): string {
+    const ra = paraRgb(a);
+    const rb = paraRgb(b);
+    if (!ra || !rb) return a;
+    const m = ra.map((v, i) => Math.round(v + (rb[i] - v) * t));
+    return `rgb(${m[0]},${m[1]},${m[2]})`;
+}
+
+function garantirContraste(
+    cor: string,
+    fundos: string[],
+    minimo: number,
+    referencia: string
+): string {
+    const ok = (c: string) => fundos.every((f) => contraste(c, f) >= minimo);
+    if (ok(cor)) return cor;
+    for (let t = 0.15; t <= 1.0001; t += 0.15) {
+        const candidata = misturar(cor, referencia, t);
+        if (ok(candidata)) return candidata;
+    }
+    return referencia;
+}
+
+/** Cor de texto (branco ou preto) que fica legível sobre `fundo`. */
+function textoSobre(fundo: string): string {
+    return contraste('#FFFFFF', fundo) >= contraste('#000000', fundo)
+        ? '#FFFFFF'
+        : '#000000';
+}
+
+/* ───────────────────────── PALETA DERIVADA DO TEMA ───────────────────────── */
+const CORES_PADRAO: CoresTema = {
+    primary: '#6366F1',
+    primaryDark: '#4F46E5',
+    background: '#0B0A1A',
+    surface: '#15132B',
+    text: '#FFFFFF',
+    textSecondary: '#A8A4C8',
+    border: '#2A2745',
+    success: '#34D399',
+    error: '#F87171',
+};
+
+const ESPECTRO_PADRAO: Espectro = {
+    violet: '#8B5CF6',
+    cyan: '#06B6D4',
+    emerald: '#10B981',
+    amber: '#F59E0B',
+    coral: '#F43F5E',
+    pink: '#EC4899',
+};
+
+function normalizarCores(bruto: Partial<CoresTema> | undefined): CoresTema {
+    const resultado: CoresTema = { ...CORES_PADRAO };
+    (Object.keys(CORES_PADRAO) as (keyof CoresTema)[]).forEach((chave) => {
+        const valor = bruto?.[chave];
+        if (typeof valor === 'string' && paraRgb(valor)) {
+            resultado[chave] = valor;
+        } else if (__DEV__) {
+            console.warn(
+                `[Configuracoes] Cor "${chave}" ausente ou em formato não suportado. Usando valor padrão.`
+            );
+        }
+    });
+    return resultado;
+}
+
+/**
+ * Mesma lógica da Home, de Transações e de Relatórios: o NOME do tema decide a
+ * identidade (no 'colorido' entram as cores extras) e a luminância decide a legibilidade.
+ */
+function criarPaleta(bruto: CoresTema & Partial<Espectro>, tema: Tema) {
+    const base = normalizarCores(bruto);
+    const fundo = base.background;
+    const escuro = luminanciaRelativa(base.text) > luminanciaRelativa(fundo);
+    const colorido = tema === 'colorido';
+
+    const fundosDeTexto = escuro ? [fundo] : [fundo, base.surface];
+
+    const texto =
+        contraste(base.text, fundo) >= 4.5
+            ? base.text
+            : contraste('#FFFFFF', fundo) >= contraste('#000000', fundo)
+              ? '#FFFFFF'
+              : '#000000';
+
+    const textoSuave = garantirContraste(base.textSecondary, fundosDeTexto, 4.5, texto);
+    const textoFraco = garantirContraste(base.textSecondary, fundosDeTexto, 3.2, texto);
+    const primaria = garantirContraste(base.primary, fundosDeTexto, 3, texto);
+    const vermelho = garantirContraste(base.error, fundosDeTexto, 3, texto);
+
+    const cores = {} as Espectro;
+    (Object.keys(ESPECTRO_PADRAO) as (keyof Espectro)[]).forEach((chave) => {
+        const valor = bruto?.[chave];
+        const valida = typeof valor === 'string' && paraRgb(valor) ? valor : null;
+        if (colorido && !valida && __DEV__) {
+            console.warn(`[Configuracoes] Tema colorido sem a cor "${chave}". Usando valor padrão.`);
+        }
+        cores[chave] = garantirContraste(valida ?? ESPECTRO_PADRAO[chave], fundosDeTexto, 2.4, texto);
+    });
+
+    const corBrilho = contraste(primaria, fundo) >= 1.6 ? primaria : texto;
+
+    const blobs = colorido
+        ? [
+              { cor: cores.violet, cx: '58%', cy: '22%', rx: '80%', ry: '38%', op: 0.26 },
+              { cor: cores.cyan, cx: '0%', cy: '44%', rx: '62%', ry: '28%', op: 0.18 },
+              { cor: cores.pink, cx: '100%', cy: '12%', rx: '58%', ry: '26%', op: 0.18 },
+          ]
+        : [
+              { cor: corBrilho, cx: '58%', cy: '30%', rx: '80%', ry: '46%', op: escuro ? 0.5 : 0.1 },
+              { cor: corBrilho, cx: '8%', cy: '6%', rx: '60%', ry: '28%', op: escuro ? 0.3 : 0.06 },
+          ];
+
+    const bordaClara = contraste(base.border, base.surface) >= 1.1 ? base.border : comAlfa(texto, 0.14);
+
+    return {
+        tema,
+        colorido,
+        escuro,
+        fundoBase: fundo,
+        texto,
+        textoSuave,
+        textoFraco,
+        divisor: comAlfa(texto, escuro ? 0.12 : 0.1),
+        botaoSuave: comAlfa(texto, 0.07),
+
+        cartaoFundo: escuro ? comAlfa(texto, 0.06) : base.surface,
+        cartaoBorda: escuro ? comAlfa(texto, 0.12) : bordaClara,
+
+        // Fundo sólido (o pop-up não pode ser translúcido sobre o escurecimento).
+        superficie: base.surface,
+
+        primaria,
+        primariaFundo: comAlfa(primaria, 0.16),
+
+        vermelho,
+        vermelhoFundo: comAlfa(vermelho, 0.12),
+
+        cores,
+        blobs,
+        corBrilho,
+
+        mesclaEspectro: [cores.violet, cores.cyan, cores.emerald, cores.amber, cores.coral, cores.pink],
+    };
+}
+
+type Paleta = ReturnType<typeof criarPaleta>;
+type Estilos = ReturnType<typeof criarEstilos>;
+
+/* ───────────────────────── COMPONENTES VISUAIS ───────────────────────── */
+function FundoBrilho({ P }: { P: Paleta }) {
+    const { width } = Dimensions.get('window');
+    const respiro = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(respiro, { toValue: 1, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+                Animated.timing(respiro, { toValue: 0, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            ])
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [respiro]);
+
+    const opacidade = respiro.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] });
+
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Animated.View style={{ opacity: opacidade }}>
+                <Svg width={width} height={640}>
+                    <Defs>
+                        {P.blobs.map((b, i) => (
+                            <RadialGradient key={i} id={`brilhoC${i}`} cx={b.cx} cy={b.cy} rx={b.rx} ry={b.ry}>
+                                <Stop offset="0" stopColor={b.cor} stopOpacity={b.op} />
+                                <Stop offset="0.55" stopColor={b.cor} stopOpacity={b.op * 0.35} />
+                                <Stop offset="1" stopColor={P.fundoBase} stopOpacity="0" />
+                            </RadialGradient>
+                        ))}
+                    </Defs>
+                    {P.blobs.map((_, i) => (
+                        <Rect key={i} x={0} y={0} width={width} height={640} fill={`url(#brilhoC${i})`} />
+                    ))}
+                </Svg>
+            </Animated.View>
+        </View>
+    );
+}
+
+function Cartao({
+    children,
+    style,
+    estilos,
+}: {
+    children: ReactNode;
+    style?: StyleProp<ViewStyle>;
+    estilos: Estilos;
+}) {
+    return <View style={[estilos.cartao, style]}>{children}</View>;
+}
+
+/**
+ * Degradê que preenche o elemento pai (que deve ter overflow: 'hidden' e borderRadius).
+ * Só use quando P.colorido for verdadeiro. O `id` precisa ser único para cada degradê na tela.
+ */
+function Mescla({
+    id,
+    cores,
+    opacidade = 1,
+    direcao = 'diagonal',
+}: {
+    id: string;
+    cores: string[];
+    opacidade?: number;
+    direcao?: 'horizontal' | 'diagonal';
+}) {
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Svg width="100%" height="100%">
+                <Defs>
+                    <LinearGradient id={id} x1="0" y1="0" x2="1" y2={direcao === 'diagonal' ? '1' : '0'}>
+                        {cores.map((cor, i) => (
+                            <Stop
+                                key={i}
+                                offset={cores.length > 1 ? i / (cores.length - 1) : 0}
+                                stopColor={cor}
+                                stopOpacity={opacidade}
+                            />
+                        ))}
+                    </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+            </Svg>
+        </View>
+    );
+}
+
+/** Linha de configuração: ícone circular + textos + valor opcional + seta. */
+function ItemConfiguracao({
+    id,
+    icone,
+    cor,
+    titulo,
+    descricao,
+    valor,
+    onPress,
+    ultimo = false,
+    P,
+    estilos,
+}: {
+    id: string;
+    icone: keyof typeof Ionicons.glyphMap;
+    cor: string;
+    titulo: string;
+    descricao?: string;
+    valor?: string;
+    onPress?: () => void;
+    ultimo?: boolean;
+    P: Paleta;
+    estilos: Estilos;
+}) {
+    return (
+        <TouchableOpacity
+            style={[estilos.item, ultimo && estilos.itemUltimo]}
+            activeOpacity={0.7}
+            onPress={onPress}
+            disabled={!onPress}
+            accessibilityRole={onPress ? 'button' : undefined}
+            accessibilityLabel={valor ? `${titulo}: ${valor}` : titulo}
+        >
+            <View style={[estilos.itemIcone, { backgroundColor: comAlfa(cor, 0.14) }]}>
+                {P.colorido && <Mescla id={`iconeItem-${id}`} cores={[cor, P.cores.pink]} opacidade={0.22} />}
+                <Ionicons name={icone} size={20} color={cor} />
+            </View>
+
+            <View style={estilos.itemTextos}>
+                <Text style={estilos.itemTitulo}>{titulo}</Text>
+                {descricao ? <Text style={estilos.itemDescricao}>{descricao}</Text> : null}
+            </View>
+
+            {valor ? (
+                <View style={estilos.itemValorPill}>
+                    <Text style={estilos.itemValor}>{valor}</Text>
+                </View>
+            ) : null}
+
+            {onPress ? <Ionicons name="chevron-forward" size={19} color={P.textoFraco} /> : null}
+        </TouchableOpacity>
+    );
+}
+
+/* ───────────────────────── TELA ───────────────────────── */
 export default function Configuracoes() {
-
-    // =====================================================
-    // THEME CONTEXT
-    // =====================================================
 
     const contextoTema = useTheme();
 
-    // Paleta atual recebida do ThemeContext.
-    const Colors = contextoTema?.Colors ?? DarkColors;
+    // Tema atual: qualquer valor inválido, null ou undefined usa o escuro.
+    const tema: Tema = ehTemaValido(contextoTema.tema) ? contextoTema.tema : 'escuro';
 
-    // Tema atual recebido do ThemeContext.
-    const tema: 'claro' | 'escuro' =
-        contextoTema?.tema === 'claro' ||
-        contextoTema?.tema === 'escuro'
-            ? contextoTema.tema
-            : 'escuro';
-
-    // Função que envia o novo tema ao contexto.
-    const setTema = contextoTema.setTema;
-
-    // Verifica se o carregamento inicial terminou.
-    const carregando = contextoTema.carregando;
-
-    // Atualiza os estilos quando a paleta mudar.
-    const styles = useMemo(
-        () => criarStyles(Colors),
-        [Colors]
-    );
-
-    // =====================================================
-    // ESTADOS DO POP-UP DE APARÊNCIA
-    // =====================================================
-
-    // Controla se o pop-up está aberto ou fechado.
-    const [modalAparencia, setModalAparencia] = useState(false);
-
-    // Guarda a opção tocada pelo usuário, ainda sem confirmar.
-    const [temaSelecionado, setTemaSelecionado] =
-        useState<'claro' | 'escuro'>(tema);
-
-    // =====================================================
-    // SAIR DA CONTA
-    // =====================================================
-
-    const sairDaConta = () => {
-
-        Alert.alert(
-            'Sair da conta',
-            'Tem certeza de que deseja sair da sua conta?',
-            [
-                {
-                    text: 'Cancelar',
-                    style: 'cancel',
-                },
-                {
-                    text: 'Sair',
-                    style: 'destructive',
-
-                    onPress: async () => {
-
-                        try {
-
-                            await SecureStore.deleteItemAsync(
-                                'tokenLogin'
-                            );
-
-                            router.replace('/(auth)/login');
-
-                        } catch (error) {
-
-                            Alert.alert(
-                                'Erro',
-                                'Não foi possível sair da sua conta.'
-                            );
-
-                        }
-                    },
-                },
-            ]
-        );
+    const paletas: Record<Tema, ThemeColors> = {
+        claro: LightColors,
+        escuro: DarkColors,
+        colorido: RainbowColors,
     };
 
-    // =====================================================
-    // ALTERAR TEMA
-    // =====================================================
+    const Colors: ThemeColors = contextoTema.Colors ?? paletas[tema];
+    const setTema = contextoTema.setTema;
+    const carregando = contextoTema.carregando;
 
-    const alterarTema = async (
-        novoTema: 'claro' | 'escuro'
-    ) => {
+    const P = useMemo(() => criarPaleta(Colors, tema), [Colors, tema]);
+    const styles = useMemo(() => criarEstilos(P), [P]);
+
+    // Cores de cada pré-visualização do pop-up (cada opção mostra a própria paleta).
+    const previas = useMemo(
+        () =>
+            OPCOES_TEMA.map((opcao) => {
+                const p = normalizarCores(paletas[opcao]);
+                const bruta = paletas[opcao] as unknown as Partial<Espectro>;
+                const arco = [
+                    bruta.violet ?? ESPECTRO_PADRAO.violet,
+                    bruta.cyan ?? ESPECTRO_PADRAO.cyan,
+                    bruta.emerald ?? ESPECTRO_PADRAO.emerald,
+                    bruta.amber ?? ESPECTRO_PADRAO.amber,
+                    bruta.coral ?? ESPECTRO_PADRAO.coral,
+                    bruta.pink ?? ESPECTRO_PADRAO.pink,
+                ];
+                return { opcao, fundo: p.background, superficie: p.surface, primaria: p.primary, borda: p.border, arco };
+            }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        []
+    );
+
+    //////////////////
+    // ESTADOS DO POP-UP DE APARÊNCIA
+    //////////////////
+
+    const [modalAparencia, setModalAparencia] = useState(false);
+    const [temaSelecionado, setTemaSelecionado] = useState<Tema>(tema);
+
+    // Pop-ups informativos.
+    const [modalSobre, setModalSobre] = useState(false);
+    const [modalSair, setModalSair] = useState(false);
+
+    // Mantém a seleção do modal sincronizada com o tema validado.
+    useEffect(() => {
+        setTemaSelecionado(tema);
+    }, [tema]);
+
+    //////////////////
+    // SAIR DA CONTA
+    //////////////////
+
+    const abrirSair = () => setModalSair(true);
+
+    const confirmarSair = async () => {
+        setModalSair(false);
 
         try {
-
-            // ENVIO DO PARÂMETRO AO THEME CONTEXT.
-            //
-            // Exemplo:
-            // setTema('claro')
-            // setTema('escuro')
-
-            await setTema(novoTema);
-
-            // Não é necessário recarregar a página.
-            // O próprio React atualiza os componentes
-            // que utilizam o ThemeContext.
-
+            await SecureStore.deleteItemAsync('tokenLogin');
+            router.replace('/(auth)/login');
         } catch (error) {
-
-            Alert.alert(
-                'Erro',
-                'Não foi possível alterar o tema do aplicativo.'
-            );
-
+            Alert.alert('Erro', 'Não foi possível sair da sua conta.');
         }
     };
 
-    // =====================================================
-    // ABRIR POP-UP DE APARÊNCIA
-    // =====================================================
+    //////////////////
+    // ALTERAR TEMA
+    //////////////////
+
+    const alterarTema = async (novoTema: Tema) => {
+        const temaValidado: Tema = ehTemaValido(novoTema) ? novoTema : 'escuro';
+
+        try {
+            // O ThemeContext atualiza todas as telas que o utilizam; não precisa recarregar.
+            await setTema(temaValidado);
+        } catch (error) {
+            Alert.alert('Erro', 'Não foi possível alterar o tema do aplicativo.');
+        }
+    };
 
     const abrirAparencia = () => {
-
         // Evita alterações durante o carregamento inicial.
         if (carregando) {
-
-            Alert.alert(
-                'Aguarde',
-                'Estamos carregando as preferências do aplicativo.'
-            );
-
+            Alert.alert('Aguarde', 'Estamos carregando as preferências do aplicativo.');
             return;
         }
 
-        // Abre o pop-up já marcado com o tema atual.
         setTemaSelecionado(tema);
         setModalAparencia(true);
     };
 
-    // =====================================================
-    // CONFIRMAR APARÊNCIA
-    // =====================================================
-
     const confirmarAparencia = async () => {
-
         setModalAparencia(false);
 
-        // Só envia ao contexto se o tema escolhido
-        // for diferente do tema atual.
-        if (temaSelecionado !== tema) {
+        const temaValidado: Tema = ehTemaValido(temaSelecionado) ? temaSelecionado : 'escuro';
 
-            await alterarTema(temaSelecionado);
-
+        // Só envia ao contexto se o tema escolhido for diferente do atual.
+        if (temaValidado !== tema) {
+            await alterarTema(temaValidado);
         }
     };
 
-    // =====================================================
-    // SOBRE
-    // =====================================================
+    const abrirSobre = () => setModalSobre(true);
 
-    const abrirSobre = () => {
-
-        Alert.alert(
-            'MyFinances',
-            'Aplicativo de gerenciamento financeiro pessoal.'
-        );
-
-    };
-
-    // =====================================================
-    // COMPONENTES VISUAIS
-    // =====================================================
-
-    const TituloSecao = ({
-        titulo,
-    }: {
-        titulo: string;
-    }) => (
-
-        <Text style={styles.tituloSecao}>
-            {titulo}
-        </Text>
-
-    );
-
-    const ItemConfiguracao = ({
-        icone,
-        titulo,
-        descricao,
-        onPress,
-        valor,
-        ultimo = false,
-    }: {
-        icone: keyof typeof Ionicons.glyphMap;
-        titulo: string;
-        descricao?: string;
-        onPress: () => void;
-        valor?: string;
-        ultimo?: boolean;
-    }) => (
-
-        <TouchableOpacity
-            style={[
-                styles.itemConfiguracao,
-                ultimo && styles.itemUltimo,
-            ]}
-            activeOpacity={0.7}
-            onPress={onPress}
-        >
-
-            <View style={styles.iconeContainer}>
-
-                <Ionicons
-                    name={icone}
-                    size={21}
-                    color={Colors.primary}
-                />
-
-            </View>
-
-            <View style={styles.itemTextoContainer}>
-
-                <Text style={styles.itemTitulo}>
-                    {titulo}
-                </Text>
-
-                {descricao && (
-
-                    <Text style={styles.itemDescricao}>
-                        {descricao}
-                    </Text>
-
-                )}
-
-            </View>
-
-            {valor && (
-
-                <Text style={styles.itemValor}>
-                    {valor}
-                </Text>
-
-            )}
-
-            <Ionicons
-                name="chevron-forward"
-                size={19}
-                color={Colors.textSecondary}
-            />
-
-        </TouchableOpacity>
-
-    );
-
-    // =====================================================
-    // COMPONENTE DE ALTERNÂNCIA
-    // MANTIDO PARA FUTURAS CONFIGURAÇÕES
-    // =====================================================
-
-    /*
-    const ItemAlternancia = ({
-        icone,
-        titulo,
-        descricao,
-        valor,
-        alterar,
-        ultimo = false,
-    }: {
-        icone: keyof typeof Ionicons.glyphMap;
-        titulo: string;
-        descricao?: string;
-        valor: boolean;
-        alterar: (valor: boolean) => void;
-        ultimo?: boolean;
-    }) => (
-
-        <View
-            style={[
-                styles.itemConfiguracao,
-                ultimo && styles.itemUltimo,
-            ]}
-        >
-
-            <View style={styles.iconeContainer}>
-
-                <Ionicons
-                    name={icone}
-                    size={21}
-                    color={Colors.primary}
-                />
-
-            </View>
-
-            <View style={styles.itemTextoContainer}>
-
-                <Text style={styles.itemTitulo}>
-                    {titulo}
-                </Text>
-
-                {descricao && (
-
-                    <Text style={styles.itemDescricao}>
-                        {descricao}
-                    </Text>
-
-                )}
-
-            </View>
-
-            <Switch
-                value={valor}
-                onValueChange={alterar}
-                trackColor={{
-                    false: Colors.border,
-                    true: Colors.primary,
-                }}
-                thumbColor={Colors.surface}
-            />
-
-        </View>
-
-    );
-    */
-
-    // =====================================================
-    // NAVEGAÇÃO
-    // =====================================================
-
-    function ContaRoute() {
-
+    function irParaConta() {
         router.push('../(dadosSecurity)/DadosPessoais');
-
     }
 
-    // =====================================================
-    // INTERFACE
-    // =====================================================
+    // Cada item ganha uma cor do espectro no tema colorido; nos demais usa a primária.
+    const corConta = P.colorido ? P.cores.violet : P.primaria;
+    const corAparencia = P.colorido ? P.cores.pink : P.primaria;
+    const corSobre = P.colorido ? P.cores.cyan : P.primaria;
+    const corVersao = P.colorido ? P.cores.emerald : P.primaria;
+
+    //////////////////
+    // TELA
+    //////////////////
 
     return (
-
         <View style={styles.container}>
+            <FundoBrilho P={P} />
 
             <ScrollView
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
             >
-
                 {/* CABEÇALHO */}
 
-                <View style={styles.headerTop}>
-
+                <View style={styles.topo}>
                     <TouchableOpacity
-                        style={styles.backButton}
+                        style={styles.botaoVoltar}
                         onPress={() => router.back()}
                         activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel="Voltar"
                     >
-
-                        <Ionicons
-                            name="arrow-back"
-                            size={23}
-                            color={Colors.text}
-                        />
-
+                        <Ionicons name="arrow-back" size={21} color={P.texto} />
                     </TouchableOpacity>
 
-                    <View style={styles.headerTitles}>
+                    <View style={styles.topoTextos}>
+                        <Text style={styles.subtituloTopo}>
+                            Personalize sua experiência
+                        </Text>
 
-                        <Text style={styles.headerTextTitle}>
+                        <Text style={styles.titulo} numberOfLines={1}>
                             Configurações
                         </Text>
-
-                        <Text style={styles.headerTextSubTitle}>
-                            Personalize sua experiência no aplicativo.
-                        </Text>
-
                     </View>
-
                 </View>
 
-                {/* CONTA */}
+                {/* MINHA CONTA */}
 
                 <TouchableOpacity
-                    style={styles.contaCard}
-                    onPress={ContaRoute}
+                    activeOpacity={0.8}
+                    onPress={irParaConta}
+                    accessibilityRole="button"
+                    accessibilityLabel="Minha conta"
                 >
+                    <Cartao estilos={styles} style={styles.contaCartao}>
+                        {P.colorido && (
+                            <View style={styles.faixa}>
+                                <Mescla id="faixaConta" cores={P.mesclaEspectro} direcao="horizontal" />
+                            </View>
+                        )}
 
-                    <View style={styles.avatarContainer}>
+                        <View style={[styles.avatar, { backgroundColor: comAlfa(corConta, 0.14) }]}>
+                            {P.colorido && <Mescla id="avatarConta" cores={[corConta, P.cores.pink]} opacidade={0.22} />}
+                            <Ionicons name="person" size={26} color={corConta} />
+                        </View>
 
-                        <Ionicons
-                            name="person"
-                            size={29}
-                            color={Colors.primary}
-                        />
+                        <View style={styles.contaTextos}>
+                            <Text style={styles.contaTitulo}>Minha conta</Text>
+                            <Text style={styles.contaDescricao}>
+                                Gerencie seus dados e sua segurança.
+                            </Text>
+                        </View>
 
-                    </View>
-
-                    <View style={styles.contaTexto}>
-
-                        <Text style={styles.contaTitulo}>
-                            Minha conta
-                        </Text>
-
-                        <Text style={styles.contaDescricao}>
-                            Gerencie seus dados e sua segurança.
-                        </Text>
-
-                    </View>
-
-                    <Ionicons
-                        name="settings-outline"
-                        size={23}
-                        color={Colors.primary}
-                    />
-
+                        <View style={styles.contaSeta}>
+                            <Ionicons name="chevron-forward" size={19} color={corConta} />
+                        </View>
+                    </Cartao>
                 </TouchableOpacity>
 
                 {/* PREFERÊNCIAS */}
 
-                <TituloSecao titulo="Preferências do aplicativo" />
+                <Text style={styles.tituloSecao}>Preferências</Text>
 
-                <View style={styles.card}>
-
-                    {/* APARÊNCIA */}
-
+                <Cartao estilos={styles} style={styles.listaCartao}>
                     <ItemConfiguracao
+                        id="aparencia"
                         icone="color-palette-outline"
+                        cor={corAparencia}
                         titulo="Aparência"
-                        descricao="Tema atual do aplicativo."
-                        valor={
-                            tema === 'claro'
-                                ? 'Claro'
-                                : 'Escuro'
-                        }
+                        descricao="Tema do aplicativo."
+                        valor={NOME_TEMA[tema]}
                         onPress={abrirAparencia}
                         ultimo
+                        P={P}
+                        estilos={styles}
                     />
+                </Cartao>
 
-                    {/*
-                    =====================================================
-                    NOTIFICAÇÕES — AGUARDANDO IMPLEMENTAÇÃO
-                    =====================================================
+                {/* SOBRE */}
 
-                    <ItemAlternancia
-                        icone="notifications-outline"
-                        titulo="Notificações"
-                        descricao="Receba notificações do aplicativo."
-                        valor={notificacoes}
-                        alterar={setNotificacoes}
-                    />
+                <Text style={styles.tituloSecao}>Sobre</Text>
 
-                    =====================================================
-                    MOEDA UTILIZADA — AGUARDANDO IMPLEMENTAÇÃO
-                    =====================================================
-
+                <Cartao estilos={styles} style={styles.listaCartao}>
                     <ItemConfiguracao
-                        icone="cash-outline"
-                        titulo="Moeda"
-                        descricao="Moeda utilizada nos valores."
-                        valor="Real (R$)"
-                        onPress={() => abrirPreferencia('Moeda')}
-                    />
-
-                    =====================================================
-                    PRIMEIRO DIA DA SEMANA — AGUARDANDO IMPLEMENTAÇÃO
-                    =====================================================
-
-                    <ItemConfiguracao
-                        icone="calendar-outline"
-                        titulo="Primeiro dia da semana"
-                        descricao="Defina o início da sua semana."
-                        valor="Segunda-feira"
-                        onPress={() => abrirPreferencia('Primeiro dia da semana')}
-                    />
-
-                    =====================================================
-                    FORMATO DE DATA — AGUARDANDO IMPLEMENTAÇÃO
-                    =====================================================
-
-                    <ItemConfiguracao
-                        icone="today-outline"
-                        titulo="Formato de data"
-                        descricao="Escolha como as datas serão exibidas."
-                        valor="DD/MM/AAAA"
-                        onPress={() => abrirPreferencia('Formato de data')}
-                        ultimo
-                    />
-                    */}
-
-                </View>
-
-                {/*
-                =====================================================
-                VISUALIZAÇÃO
-                =====================================================
-
-                <TituloSecao titulo="Visualização" />
-
-                <View style={styles.card}>
-
-                    <ItemAlternancia
-                        icone="eye-outline"
-                        titulo="Exibir valores"
-                        descricao="Mostra ou oculta os valores financeiros."
-                        valor={mostrarValores}
-                        alterar={setMostrarValores}
-                        ultimo
-                    />
-
-                </View>
-                */}
-
-                {/*
-                =====================================================
-                ACESSIBILIDADE
-                =====================================================
-
-                <TituloSecao titulo="Acessibilidade" />
-
-                <View style={styles.card}>
-
-                    <ItemAlternancia
-                        icone="text-outline"
-                        titulo="Aumentar fonte"
-                        descricao="Facilita a leitura dos textos."
-                        valor={aumentarFonte}
-                        alterar={setAumentarFonte}
-                    />
-
-                    <ItemAlternancia
-                        icone="contrast-outline"
-                        titulo="Alto contraste"
-                        descricao="Aumenta o contraste dos elementos."
-                        valor={altoContraste}
-                        alterar={setAltoContraste}
-                    />
-
-                    <ItemAlternancia
-                        icone="flash-outline"
-                        titulo="Reduzir animações"
-                        descricao="Reduz os efeitos de movimento."
-                        valor={reduzirAnimacoes}
-                        alterar={setReduzirAnimacoes}
-                        ultimo
-                    />
-
-                </View>
-                */}
-
-                {/* SOBRE O APLICATIVO */}
-
-                <TituloSecao titulo="Sobre" />
-
-                <View style={styles.card}>
-
-                    <ItemConfiguracao
+                        id="sobre"
                         icone="information-circle-outline"
+                        cor={corSobre}
                         titulo="Sobre o MyFinances"
                         descricao="Informações sobre o aplicativo."
                         onPress={abrirSobre}
+                        P={P}
+                        estilos={styles}
                     />
 
-                    <View
-                        style={[
-                            styles.itemConfiguracao,
-                            styles.itemUltimo,
-                        ]}
-                    >
-
-                        <View style={styles.iconeContainer}>
-
-                            <Ionicons
-                                name="code-slash-outline"
-                                size={21}
-                                color={Colors.primary}
-                            />
-
-                        </View>
-
-                        <View style={styles.itemTextoContainer}>
-
-                            <Text style={styles.itemTitulo}>
-                                Versão do aplicativo
-                            </Text>
-
-                            <Text style={styles.itemDescricao}>
-                                MyFinances
-                            </Text>
-
-                        </View>
-
-                        <Text style={styles.itemValor}>
-                            1.0.0
-                        </Text>
-
-                    </View>
-
-                </View>
+                    <ItemConfiguracao
+                        id="versao"
+                        icone="code-slash-outline"
+                        cor={corVersao}
+                        titulo="Versão do aplicativo"
+                        descricao="MyFinances"
+                        valor="1.0.0"
+                        ultimo
+                        P={P}
+                        estilos={styles}
+                    />
+                </Cartao>
 
                 {/* SAIR DA CONTA */}
 
                 <TouchableOpacity
                     style={styles.botaoSair}
-                    onPress={sairDaConta}
+                    onPress={abrirSair}
                     activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Sair da conta"
                 >
-
-                    <Ionicons
-                        name="log-out-outline"
-                        size={21}
-                        color={Colors.error}
-                    />
-
-                    <Text style={styles.textoBotaoSair}>
-                        Sair da conta
-                    </Text>
-
+                    <Ionicons name="log-out-outline" size={21} color={P.vermelho} />
+                    <Text style={styles.textoBotaoSair}>Sair da conta</Text>
                 </TouchableOpacity>
 
-                <Text style={styles.rodape}>
-                    MyFinances
+                <Text style={styles.sairDescricao}>
+                    Encerra sua sessão neste aparelho. Seus dados continuam salvos na sua conta.
                 </Text>
 
+                <Text style={styles.rodape}>MyFinances</Text>
             </ScrollView>
 
-            {/* ===================================================== */}
-            {/* POP-UP DE APARÊNCIA                                    */}
-            {/* ===================================================== */}
+            {/* POP-UP DE APARÊNCIA */}
 
             <Modal
                 visible={modalAparencia}
@@ -653,463 +674,501 @@ export default function Configuracoes() {
                 animationType="fade"
                 onRequestClose={() => setModalAparencia(false)}
             >
-
                 {/* Fundo escurecido: tocar fora fecha o pop-up */}
                 <TouchableOpacity
                     style={styles.modalOverlay}
                     activeOpacity={1}
                     onPress={() => setModalAparencia(false)}
                 >
+                    {/* activeOpacity={1} evita fechar ao tocar dentro da caixa */}
+                    <TouchableOpacity style={styles.modalCartao} activeOpacity={1}>
+                        {P.colorido && (
+                            <View style={styles.faixa}>
+                                <Mescla id="faixaModal" cores={P.mesclaEspectro} direcao="horizontal" />
+                            </View>
+                        )}
 
-                    {/* Caixa do pop-up: activeOpacity={1} evita fechar ao tocar dentro dela */}
-                    <TouchableOpacity
-                        style={styles.modalCard}
-                        activeOpacity={1}
-                    >
-
-                        <View style={styles.modalIconeContainer}>
-
-                            <Ionicons
-                                name="color-palette-outline"
-                                size={26}
-                                color={Colors.primary}
-                            />
-
+                        <View style={styles.modalIcone}>
+                            <Ionicons name="color-palette-outline" size={24} color={P.primaria} />
                         </View>
 
-                        <Text style={styles.modalTitulo}>
-                            Aparência
-                        </Text>
-
+                        <Text style={styles.modalTitulo}>Aparência</Text>
                         <Text style={styles.modalDescricao}>
                             Escolha a paleta de cores do aplicativo.
                         </Text>
 
-                        {/* OPÇÕES */}
-
                         <View style={styles.opcoesContainer}>
-
-                            {(['claro', 'escuro'] as const).map((opcao) => {
-
-                                const selecionado =
-                                    temaSelecionado === opcao;
+                            {previas.map((previa) => {
+                                const selecionado = temaSelecionado === previa.opcao;
 
                                 return (
-
                                     <TouchableOpacity
-                                        key={opcao}
-                                        style={[
-                                            styles.opcaoTema,
-                                            selecionado &&
-                                                styles.opcaoTemaSelecionada,
-                                        ]}
+                                        key={previa.opcao}
+                                        style={[styles.opcaoTema, selecionado && styles.opcaoTemaSelecionada]}
                                         activeOpacity={0.7}
-                                        onPress={() =>
-                                            setTemaSelecionado(opcao)
-                                        }
+                                        onPress={() => setTemaSelecionado(previa.opcao)}
+                                        accessibilityRole="radio"
+                                        accessibilityState={{ selected: selecionado }}
+                                        accessibilityLabel={`Tema ${NOME_TEMA[previa.opcao]}`}
                                     >
-
-                                        <Ionicons
-                                            name={
-                                                opcao === 'claro'
-                                                    ? 'sunny-outline'
-                                                    : 'moon-outline'
-                                            }
-                                            size={28}
-                                            color={
-                                                selecionado
-                                                    ? Colors.primary
-                                                    : Colors.textSecondary
-                                            }
-                                        />
-
-                                        <Text
+                                        {/* Miniatura da paleta */}
+                                        <View
                                             style={[
-                                                styles.opcaoTexto,
-                                                selecionado &&
-                                                    styles.opcaoTextoSelecionado,
+                                                styles.opcaoPrevia,
+                                                { backgroundColor: previa.fundo, borderColor: previa.borda },
                                             ]}
                                         >
-                                            {opcao === 'claro'
-                                                ? 'Claro'
-                                                : 'Escuro'}
-                                        </Text>
+                                            {previa.opcao === 'colorido' ? (
+                                                <Mescla id="previaColorido" cores={previa.arco} direcao="horizontal" opacidade={0.9} />
+                                            ) : (
+                                                <>
+                                                    <View style={[styles.previaBarra, { backgroundColor: previa.superficie, borderColor: previa.borda }]} />
+                                                    <View style={[styles.previaPonto, { backgroundColor: previa.primaria }]} />
+                                                </>
+                                            )}
+                                        </View>
+
+                                        <View style={styles.opcaoRotulo}>
+                                            <Ionicons
+                                                name={ICONE_TEMA[previa.opcao]}
+                                                size={15}
+                                                color={selecionado ? P.primaria : P.textoSuave}
+                                            />
+                                            <Text style={[styles.opcaoTexto, selecionado && styles.opcaoTextoSelecionado]}>
+                                                {NOME_TEMA[previa.opcao]}
+                                            </Text>
+                                        </View>
 
                                         {selecionado && (
-
                                             <Ionicons
                                                 name="checkmark-circle"
                                                 size={20}
-                                                color={Colors.primary}
+                                                color={P.primaria}
                                                 style={styles.opcaoCheck}
                                             />
-
                                         )}
-
                                     </TouchableOpacity>
-
                                 );
                             })}
-
                         </View>
 
-                        {/* BOTÕES */}
-
                         <View style={styles.modalBotoes}>
-
                             <TouchableOpacity
                                 style={styles.botaoCancelar}
                                 activeOpacity={0.7}
                                 onPress={() => setModalAparencia(false)}
+                                accessibilityRole="button"
                             >
-
-                                <Text style={styles.textoBotaoCancelar}>
-                                    Cancelar
-                                </Text>
-
+                                <Text style={styles.textoBotaoCancelar}>Cancelar</Text>
                             </TouchableOpacity>
 
                             <TouchableOpacity
                                 style={styles.botaoConfirmar}
                                 activeOpacity={0.7}
                                 onPress={confirmarAparencia}
+                                accessibilityRole="button"
                             >
-
-                                <Text style={styles.textoBotaoConfirmar}>
-                                    Confirmar
-                                </Text>
-
+                                <Text style={styles.textoBotaoConfirmar}>Confirmar</Text>
                             </TouchableOpacity>
-
                         </View>
-
                     </TouchableOpacity>
-
                 </TouchableOpacity>
-
             </Modal>
 
+            {/* POP-UP: SOBRE O MYFINANCES */}
+
+            <Modal
+                visible={modalSobre}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setModalSobre(false)}
+            >
+                <TouchableOpacity
+                    style={styles.modalOverlay}
+                    activeOpacity={1}
+                    onPress={() => setModalSobre(false)}
+                >
+                    <TouchableOpacity style={styles.modalCartao} activeOpacity={1}>
+                        {P.colorido && (
+                            <View style={styles.faixa}>
+                                <Mescla id="faixaSobre" cores={P.mesclaEspectro} direcao="horizontal" />
+                            </View>
+                        )}
+
+                        <View style={styles.modalIcone}>
+                            <Ionicons name="wallet-outline" size={24} color={P.primaria} />
+                        </View>
+
+                        <Text style={styles.modalTitulo}>MyFinances</Text>
+                        <Text style={styles.sobreVersao}>Versão 1.0.0</Text>
+
+                        <Text style={styles.sobreTexto}>
+                            O MyFinances é um aplicativo de gerenciamento financeiro pessoal. Registre o
+                            que entra e o que sai, descubra para onde vai o seu dinheiro e acompanhe como
+                            suas finanças evoluem ao longo do ano.
+                        </Text>
+
+                        <View style={styles.sobreLista}>
+                            {SOBRE_RECURSOS.map((recurso, i) => {
+                                const cor = P.colorido ? P.mesclaEspectro[i % P.mesclaEspectro.length] : P.primaria;
+                                return (
+                                    <View key={recurso.titulo} style={styles.sobreLinha}>
+                                        <View style={[styles.sobreIcone, { backgroundColor: comAlfa(cor, 0.14) }]}>
+                                            {P.colorido && (
+                                                <Mescla id={`sobreIcone-${i}`} cores={[cor, P.cores.pink]} opacidade={0.22} />
+                                            )}
+                                            <Ionicons name={recurso.icone} size={18} color={cor} />
+                                        </View>
+
+                                        <View style={styles.sobreTextos}>
+                                            <Text style={styles.sobreTitulo}>{recurso.titulo}</Text>
+                                            <Text style={styles.sobreRecursoTexto}>{recurso.texto}</Text>
+                                        </View>
+                                    </View>
+                                );
+                            })}
+                        </View>
+
+                        <TouchableOpacity
+                            style={[styles.botaoConfirmar, styles.botaoUnico]}
+                            activeOpacity={0.7}
+                            onPress={() => setModalSobre(false)}
+                            accessibilityRole="button"
+                        >
+                            <Text style={styles.textoBotaoConfirmar}>Entendi</Text>
+                        </TouchableOpacity>
+                    </TouchableOpacity>
+                </TouchableOpacity>
+            </Modal>
+
+            {/* POP-UP: SAIR DA CONTA */}
+
+            <Modal
+                visible={modalSair}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setModalSair(false)}
+            >
+                <TouchableOpacity
+                    style={styles.modalOverlay}
+                    activeOpacity={1}
+                    onPress={() => setModalSair(false)}
+                >
+                    <TouchableOpacity style={styles.modalCartao} activeOpacity={1}>
+                        <View style={styles.modalIconeSair}>
+                            <Ionicons name="log-out-outline" size={24} color={P.vermelho} />
+                        </View>
+
+                        <Text style={styles.modalTitulo}>Sair da conta?</Text>
+                        <Text style={styles.modalDescricao}>
+                            Você será desconectado deste aparelho e precisará entrar novamente para ver as
+                            suas finanças. Seus dados continuam salvos na sua conta.
+                        </Text>
+
+                        <View style={styles.modalBotoes}>
+                            <TouchableOpacity
+                                style={styles.botaoCancelar}
+                                activeOpacity={0.7}
+                                onPress={() => setModalSair(false)}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.textoBotaoCancelar}>Cancelar</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={styles.botaoSairConfirmar}
+                                activeOpacity={0.7}
+                                onPress={confirmarSair}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.textoBotaoSairConfirmar}>Sair</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </TouchableOpacity>
+                </TouchableOpacity>
+            </Modal>
         </View>
-
     );
-
 }
 
-// =====================================================
-// ESTILIZAÇÃO
-// =====================================================
+/* ───────────────────────── ESTILOS (gerados a partir da paleta do tema) ───────────────────────── */
+function criarEstilos(P: Paleta) {
+    return StyleSheet.create({
+        container: { flex: 1, backgroundColor: P.fundoBase },
+        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48 },
 
-const criarStyles = (
-    Colors: typeof LightColors | typeof DarkColors
-) => StyleSheet.create({
+        cartao: {
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.cartaoFundo,
+            overflow: 'hidden',
+            ...(P.escuro
+                ? {}
+                : { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
+        },
 
-    container: {
-        flex: 1,
-        backgroundColor: Colors.background,
-        paddingTop: 25,
-    },
+        /* Faixa colorida fina (só no tema colorido) */
+        faixa: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
 
-    scrollContent: {
-        paddingHorizontal: 18,
-        paddingTop: 18,
-        paddingBottom: 32,
-    },
+        /* Topo */
+        topo: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+        botaoVoltar: {
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.cartaoFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+        },
+        topoTextos: { flex: 1, minWidth: 0 },
+        subtituloTopo: { fontFamily: 'PlusJakartaMedium', fontSize: 14, color: P.textoSuave },
+        titulo: { fontFamily: 'PlusJakartaBold', fontSize: 22, color: P.texto, marginTop: 2 },
 
-    // CABEÇALHO
+        /* Minha conta */
+        contaCartao: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 14,
+            marginTop: 28,
+            padding: 18,
+        },
+        avatar: {
+            width: 54,
+            height: 54,
+            borderRadius: 27,
+            alignItems: 'center',
+            justifyContent: 'center',
+            overflow: 'hidden',
+        },
+        contaTextos: { flex: 1, minWidth: 0 },
+        contaTitulo: { fontFamily: 'PlusJakartaBold', fontSize: 16, color: P.texto },
+        contaDescricao: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave, marginTop: 3 },
+        contaSeta: {
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.botaoSuave,
+        },
 
-    headerTop: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: 25,
-    },
+        /* Seções */
+        tituloSecao: {
+            fontFamily: 'PlusJakartaBold',
+            fontSize: 18,
+            color: P.texto,
+            marginTop: 32,
+            marginBottom: 12,
+        },
+        listaCartao: { paddingHorizontal: 18, paddingVertical: 4 },
 
-    backButton: {
-        width: 43,
-        height: 43,
-        borderRadius: 14,
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 13,
-    },
+        /* Itens */
+        item: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            minHeight: 72,
+            paddingVertical: 12,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: P.divisor,
+        },
+        itemUltimo: { borderBottomWidth: 0 },
+        itemIcone: {
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            alignItems: 'center',
+            justifyContent: 'center',
+            overflow: 'hidden',
+        },
+        itemTextos: { flex: 1, minWidth: 0 },
+        itemTitulo: { fontFamily: 'PlusJakartaSemiBold', fontSize: 15, color: P.texto },
+        itemDescricao: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave, marginTop: 2 },
+        itemValorPill: {
+            paddingHorizontal: 12,
+            paddingVertical: 6,
+            borderRadius: 14,
+            backgroundColor: P.botaoSuave,
+        },
+        itemValor: { fontFamily: 'PlusJakartaSemiBold', fontSize: 12, color: P.textoSuave },
 
-    headerTitles: {
-        flex: 1,
-    },
+        /* Sair */
+        botaoSair: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            minHeight: 56,
+            marginTop: 32,
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: comAlfa(P.vermelho, 0.5),
+            backgroundColor: P.vermelhoFundo,
+        },
+        textoBotaoSair: { fontFamily: 'PlusJakartaBold', fontSize: 14, color: P.vermelho },
 
-    headerTextTitle: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 21,
-        color: Colors.text,
-    },
+        rodape: {
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 11,
+            color: P.textoFraco,
+            textAlign: 'center',
+            marginTop: 22,
+        },
 
-    headerTextSubTitle: {
-        fontFamily: 'PlusJakartaMedium',
-        fontSize: 12,
-        color: Colors.textSecondary,
-        marginTop: 3,
-    },
+        /* Pop-up de aparência */
+        modalOverlay: {
+            flex: 1,
+            backgroundColor: 'rgba(0, 0, 0, 0.6)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 22,
+        },
+        modalCartao: {
+            width: '100%',
+            backgroundColor: P.superficie,
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            padding: 22,
+            alignItems: 'center',
+            overflow: 'hidden',
+        },
+        modalIcone: {
+            width: 52,
+            height: 52,
+            borderRadius: 26,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.primariaFundo,
+            marginBottom: 14,
+        },
+        modalTitulo: { fontFamily: 'PlusJakartaBold', fontSize: 19, color: P.texto },
+        modalDescricao: {
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 12,
+            color: P.textoSuave,
+            textAlign: 'center',
+            marginTop: 6,
+            marginBottom: 20,
+        },
 
-    // CONTA
+        opcoesContainer: { flexDirection: 'row', gap: 10, width: '100%', marginBottom: 22 },
+        opcaoTema: {
+            flex: 1,
+            alignItems: 'center',
+            gap: 10,
+            paddingHorizontal: 8,
+            paddingTop: 12,
+            paddingBottom: 12,
+            borderRadius: 22,
+            borderWidth: 1.5,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+        },
+        opcaoTemaSelecionada: { borderColor: P.primaria, backgroundColor: P.primariaFundo },
+        opcaoPrevia: {
+            width: '100%',
+            height: 52,
+            borderRadius: 14,
+            borderWidth: 1,
+            overflow: 'hidden',
+            justifyContent: 'center',
+            paddingHorizontal: 8,
+        },
+        previaBarra: { height: 14, borderRadius: 7, borderWidth: StyleSheet.hairlineWidth, width: '78%' },
+        previaPonto: { position: 'absolute', right: 8, bottom: 8, width: 12, height: 12, borderRadius: 6 },
+        opcaoRotulo: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+        opcaoTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 12, color: P.textoSuave },
+        opcaoTextoSelecionado: { fontFamily: 'PlusJakartaBold', color: P.texto },
+        opcaoCheck: { position: 'absolute', top: -8, right: -8 },
 
-    contaCard: {
-        backgroundColor: Colors.surface,
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        padding: 17,
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: 27,
-    },
+        modalBotoes: { flexDirection: 'row', gap: 12, width: '100%' },
+        botaoCancelar: {
+            flex: 1,
+            height: 50,
+            borderRadius: 25,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.botaoSuave,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+        },
+        textoBotaoCancelar: { fontFamily: 'PlusJakartaBold', fontSize: 14, color: P.texto },
+        botaoConfirmar: {
+            flex: 1,
+            height: 50,
+            borderRadius: 25,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.primaria,
+        },
+        textoBotaoConfirmar: { fontFamily: 'PlusJakartaBold', fontSize: 14, color: textoSobre(P.primaria) },
+        botaoUnico: { flex: 0, width: '100%' },
 
-    avatarContainer: {
-        width: 53,
-        height: 53,
-        borderRadius: 17,
-        backgroundColor: Colors.background,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 13,
-    },
+        /* Sair: descrição e pop-up */
+        sairDescricao: {
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 12,
+            lineHeight: 18,
+            color: P.textoSuave,
+            textAlign: 'center',
+            marginTop: 12,
+            paddingHorizontal: 12,
+        },
+        modalIconeSair: {
+            width: 52,
+            height: 52,
+            borderRadius: 26,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.vermelhoFundo,
+            marginBottom: 14,
+        },
+        botaoSairConfirmar: {
+            flex: 1,
+            height: 50,
+            borderRadius: 25,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.vermelho,
+        },
+        textoBotaoSairConfirmar: { fontFamily: 'PlusJakartaBold', fontSize: 14, color: textoSobre(P.vermelho) },
 
-    contaTexto: {
-        flex: 1,
-    },
-
-    contaTitulo: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 15,
-        color: Colors.text,
-    },
-
-    contaDescricao: {
-        fontFamily: 'PlusJakartaMedium',
-        fontSize: 11,
-        color: Colors.textSecondary,
-        marginTop: 4,
-    },
-
-    // SEÇÕES
-
-    tituloSecao: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 15,
-        color: Colors.text,
-        marginBottom: 11,
-        marginLeft: 3,
-    },
-
-    card: {
-        backgroundColor: Colors.surface,
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        paddingHorizontal: 15,
-        marginBottom: 25,
-    },
-
-    // ITENS
-
-    itemConfiguracao: {
-        minHeight: 76,
-        flexDirection: 'row',
-        alignItems: 'center',
-        borderBottomWidth: 1,
-        borderBottomColor: Colors.border,
-        paddingVertical: 12,
-    },
-
-    itemUltimo: {
-        borderBottomWidth: 0,
-    },
-
-    iconeContainer: {
-        width: 40,
-        height: 40,
-        borderRadius: 13,
-        backgroundColor: Colors.background,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 12,
-    },
-
-    itemTextoContainer: {
-        flex: 1,
-        marginRight: 8,
-    },
-
-    itemTitulo: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 12,
-        color: Colors.text,
-    },
-
-    itemDescricao: {
-        fontFamily: 'PlusJakartaMedium',
-        fontSize: 10,
-        color: Colors.textSecondary,
-        marginTop: 4,
-        lineHeight: 15,
-    },
-
-    itemValor: {
-        fontFamily: 'PlusJakartaMedium',
-        fontSize: 10,
-        color: Colors.textSecondary,
-        marginRight: 7,
-    },
-
-    // SAIR
-
-    botaoSair: {
-        height: 54,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: Colors.error,
-        backgroundColor: Colors.surface,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 3,
-    },
-
-    textoBotaoSair: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 13,
-        color: Colors.error,
-        marginLeft: 9,
-    },
-
-    rodape: {
-        fontFamily: 'PlusJakartaMedium',
-        fontSize: 10,
-        color: Colors.textSecondary,
-        textAlign: 'center',
-        marginTop: 20,
-    },
-
-    // POP-UP DE APARÊNCIA
-
-    modalOverlay: {
-        flex: 1,
-        backgroundColor: 'rgba(0, 0, 0, 0.6)',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 24,
-    },
-
-    modalCard: {
-        width: '100%',
-        backgroundColor: Colors.surface,
-        borderRadius: 24,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        padding: 22,
-        alignItems: 'center',
-    },
-
-    modalIconeContainer: {
-        width: 56,
-        height: 56,
-        borderRadius: 18,
-        backgroundColor: Colors.background,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 14,
-    },
-
-    modalTitulo: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 18,
-        color: Colors.text,
-    },
-
-    modalDescricao: {
-        fontFamily: 'PlusJakartaMedium',
-        fontSize: 12,
-        color: Colors.textSecondary,
-        textAlign: 'center',
-        marginTop: 6,
-        marginBottom: 20,
-    },
-
-    opcoesContainer: {
-        flexDirection: 'row',
-        gap: 12,
-        width: '100%',
-        marginBottom: 22,
-    },
-
-    opcaoTema: {
-        flex: 1,
-        height: 100,
-        borderRadius: 18,
-        borderWidth: 1.5,
-        borderColor: Colors.border,
-        backgroundColor: Colors.background,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-    },
-
-    opcaoTemaSelecionada: {
-        borderColor: Colors.primary,
-    },
-
-    opcaoTexto: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 13,
-        color: Colors.textSecondary,
-    },
-
-    opcaoTextoSelecionado: {
-        color: Colors.text,
-    },
-
-    opcaoCheck: {
-        position: 'absolute',
-        top: 8,
-        right: 8,
-    },
-
-    modalBotoes: {
-        flexDirection: 'row',
-        gap: 12,
-        width: '100%',
-    },
-
-    botaoCancelar: {
-        flex: 1,
-        height: 48,
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-
-    textoBotaoCancelar: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 13,
-        color: Colors.text,
-    },
-
-    botaoConfirmar: {
-        flex: 1,
-        height: 48,
-        borderRadius: 14,
-        backgroundColor: Colors.primary,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-
-    textoBotaoConfirmar: {
-        fontFamily: 'PlusJakartaBold',
-        fontSize: 13,
-        color: '#FFFFFF',
-    },
-
-});
+        /* Sobre o MyFinances */
+        sobreVersao: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave, marginTop: 4 },
+        sobreTexto: {
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 13,
+            lineHeight: 20,
+            color: P.textoSuave,
+            textAlign: 'center',
+            marginTop: 16,
+            marginBottom: 18,
+        },
+        sobreLista: { width: '100%', gap: 10, marginBottom: 20 },
+        sobreLinha: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            padding: 12,
+            borderRadius: 20,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+        },
+        sobreIcone: {
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            alignItems: 'center',
+            justifyContent: 'center',
+            overflow: 'hidden',
+        },
+        sobreTextos: { flex: 1, minWidth: 0 },
+        sobreTitulo: { fontFamily: 'PlusJakartaBold', fontSize: 13, color: P.texto },
+        sobreRecursoTexto: { fontFamily: 'PlusJakartaMedium', fontSize: 11, lineHeight: 16, color: P.textoSuave, marginTop: 1 },
+    });
+}

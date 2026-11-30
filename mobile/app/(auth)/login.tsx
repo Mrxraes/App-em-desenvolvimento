@@ -2,25 +2,868 @@
 // IMPORTS
 // ============================================================
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+    AccessibilityInfo,
+    Animated,
+    Dimensions,
+    Easing,
     Image,
     Pressable,
+    ScrollView,
+    StyleProp,
     StyleSheet,
     Text,
-    View,
     TextInput,
+    useWindowDimensions,
+    View,
+    ViewStyle,
 } from 'react-native';
 
+import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import * as SecureStore from 'expo-secure-store';
 
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from '@expo-google-fonts/poppins';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { useTheme } from '@/context/ThemeContext';
+import type { Tema } from '@/context/ThemeContext';
+
+// ============================================================
+// TIPOS
+// ============================================================
+
+type CoresTema = {
+    primary: string;
+    primaryDark: string;
+    background: string;
+    surface: string;
+    text: string;
+    textSecondary: string;
+    border: string;
+    success: string;
+    error: string;
+};
+
+/** Cores extras que só o tema "colorido" (RainbowColors) possui. */
+type Espectro = {
+    violet: string;
+    cyan: string;
+    emerald: string;
+    amber: string;
+    coral: string;
+    pink: string;
+};
+
+// ============================================================
+// VALIDAÇÃO DO TEMA
+// ============================================================
+
+const TEMAS_VALIDOS: Tema[] = ['claro', 'escuro', 'colorido'];
+
+/** Ausente, nulo ou inválido → "escuro". */
+function validarTema(tema: unknown): Tema {
+    return TEMAS_VALIDOS.includes(tema as Tema) ? (tema as Tema) : 'escuro';
+}
+
+// ============================================================
+// UTILITÁRIOS DE COR
+// ============================================================
+
+function paraRgb(cor: string): [number, number, number] | null {
+    const c = (cor ?? '').trim();
+    if (c.startsWith('#')) {
+        let h = c.slice(1);
+        if (h.length === 3 || h.length === 4) {
+            h = h.split('').map((x) => x + x).join('');
+        }
+        if (h.length >= 6) {
+            const n = parseInt(h.slice(0, 6), 16);
+            if (!Number.isNaN(n)) {
+                return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            }
+        }
+        return null;
+    }
+    const m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function comAlfa(cor: string, alfa: number): string {
+    const rgb = paraRgb(cor);
+    return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alfa})` : cor;
+}
+
+function luminanciaRelativa(cor: string): number {
+    const rgb = paraRgb(cor);
+    if (!rgb) return 0;
+    const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contraste(a: string, b: string): number {
+    const la = luminanciaRelativa(a);
+    const lb = luminanciaRelativa(b);
+    const [claro, escuro] = la > lb ? [la, lb] : [lb, la];
+    return (claro + 0.05) / (escuro + 0.05);
+}
+
+function misturar(a: string, b: string, t: number): string {
+    const ra = paraRgb(a);
+    const rb = paraRgb(b);
+    if (!ra || !rb) return a;
+    const m = ra.map((v, i) => Math.round(v + (rb[i] - v) * t));
+    return `rgb(${m[0]},${m[1]},${m[2]})`;
+}
+
+function garantirContraste(
+    cor: string,
+    fundos: string[],
+    minimo: number,
+    referencia: string
+): string {
+    const ok = (c: string) => fundos.every((f) => contraste(c, f) >= minimo);
+    if (ok(cor)) return cor;
+    for (let t = 0.15; t <= 1.0001; t += 0.15) {
+        const candidata = misturar(cor, referencia, t);
+        if (ok(candidata)) return candidata;
+    }
+    return referencia;
+}
+
+/** Cor de texto (branco ou preto) que fica legível sobre `fundo`. */
+function textoSobre(fundo: string): string {
+    return contraste('#FFFFFF', fundo) >= contraste('#000000', fundo)
+        ? '#FFFFFF'
+        : '#000000';
+}
+
+// ============================================================
+// PALETA DERIVADA DO TEMA
+// ============================================================
+
+const CORES_PADRAO: CoresTema = {
+    primary: '#6366F1',
+    primaryDark: '#4F46E5',
+    background: '#0B0A1A',
+    surface: '#15132B',
+    text: '#FFFFFF',
+    textSecondary: '#A8A4C8',
+    border: '#2A2745',
+    success: '#34D399',
+    error: '#F87171',
+};
+
+const ESPECTRO_PADRAO: Espectro = {
+    violet: '#8B5CF6',
+    cyan: '#06B6D4',
+    emerald: '#10B981',
+    amber: '#F59E0B',
+    coral: '#F43F5E',
+    pink: '#EC4899',
+};
+
+function normalizarCores(bruto: Partial<CoresTema> | undefined): CoresTema {
+    const resultado: CoresTema = { ...CORES_PADRAO };
+    (Object.keys(CORES_PADRAO) as (keyof CoresTema)[]).forEach((chave) => {
+        const valor = bruto?.[chave];
+        if (typeof valor === 'string' && paraRgb(valor)) {
+            resultado[chave] = valor;
+        } else if (__DEV__) {
+            console.warn(
+                `[Login] Cor "${chave}" ausente ou em formato não suportado. Usando valor padrão.`
+            );
+        }
+    });
+    return resultado;
+}
+
+/**
+ * Mesma lógica das demais telas: o NOME do tema decide a identidade
+ * (no 'colorido' entram as cores extras) e a luminância decide a legibilidade.
+ */
+function criarPaleta(bruto: CoresTema & Partial<Espectro>, tema: Tema) {
+    const base = normalizarCores(bruto);
+    const fundo = base.background;
+    const escuro = luminanciaRelativa(base.text) > luminanciaRelativa(fundo);
+    const colorido = tema === 'colorido';
+
+    const fundosDeTexto = escuro ? [fundo] : [fundo, base.surface];
+
+    const texto =
+        contraste(base.text, fundo) >= 4.5
+            ? base.text
+            : contraste('#FFFFFF', fundo) >= contraste('#000000', fundo)
+              ? '#FFFFFF'
+              : '#000000';
+
+    const textoSuave = garantirContraste(base.textSecondary, fundosDeTexto, 4.5, texto);
+    const textoFraco = garantirContraste(base.textSecondary, fundosDeTexto, 3.2, texto);
+    const primaria = garantirContraste(base.primary, fundosDeTexto, 3, texto);
+    const verde = garantirContraste(base.success, fundosDeTexto, 3, texto);
+    const vermelho = garantirContraste(base.error, fundosDeTexto, 3, texto);
+
+    const cores = {} as Espectro;
+    (Object.keys(ESPECTRO_PADRAO) as (keyof Espectro)[]).forEach((chave) => {
+        const valor = bruto?.[chave];
+        const valida = typeof valor === 'string' && paraRgb(valor) ? valor : null;
+        if (colorido && !valida && __DEV__) {
+            console.warn(`[Login] Tema colorido sem a cor "${chave}". Usando valor padrão.`);
+        }
+        cores[chave] = garantirContraste(valida ?? ESPECTRO_PADRAO[chave], fundosDeTexto, 2.4, texto);
+    });
+
+    const corBrilho = contraste(primaria, fundo) >= 1.6 ? primaria : texto;
+
+    const blobs = colorido
+        ? [
+              { cor: cores.violet, cx: '58%', cy: '22%', rx: '80%', ry: '38%', op: 0.26 },
+              { cor: cores.cyan, cx: '0%', cy: '44%', rx: '62%', ry: '28%', op: 0.18 },
+              { cor: cores.pink, cx: '100%', cy: '12%', rx: '58%', ry: '26%', op: 0.18 },
+          ]
+        : [
+              { cor: corBrilho, cx: '58%', cy: '30%', rx: '80%', ry: '46%', op: escuro ? 0.5 : 0.1 },
+              { cor: corBrilho, cx: '8%', cy: '6%', rx: '60%', ry: '28%', op: escuro ? 0.3 : 0.06 },
+          ];
+
+    const bordaClara = contraste(base.border, base.surface) >= 1.1 ? base.border : comAlfa(texto, 0.14);
+
+    return {
+        tema,
+        colorido,
+        escuro,
+        fundoBase: fundo,
+        texto,
+        textoSuave,
+        textoFraco,
+        divisor: comAlfa(texto, escuro ? 0.12 : 0.1),
+        botaoSuave: comAlfa(texto, 0.07),
+
+        cartaoFundo: escuro ? comAlfa(texto, 0.06) : base.surface,
+        cartaoBorda: escuro ? comAlfa(texto, 0.12) : bordaClara,
+
+        // Campos de texto: um pouco mais destacados que o cartão.
+        campoFundo: escuro ? comAlfa(texto, 0.05) : comAlfa(texto, 0.04),
+        campoBorda: escuro ? comAlfa(texto, 0.14) : bordaClara,
+
+        primaria,
+        primariaFundo: comAlfa(primaria, 0.16),
+
+        verde,
+        verdeFundo: comAlfa(verde, 0.12),
+        vermelho,
+        vermelhoFundo: comAlfa(vermelho, 0.12),
+
+        cores,
+        blobs,
+        corBrilho,
+
+        mesclaEspectro: [cores.violet, cores.cyan, cores.emerald, cores.amber, cores.coral, cores.pink],
+    };
+}
+
+type Paleta = ReturnType<typeof criarPaleta>;
+type Estilos = ReturnType<typeof criarEstilos>;
+
+// ============================================================
+// COMPONENTES VISUAIS
+// ============================================================
+
+function FundoBrilho({ P }: { P: Paleta }) {
+    const { width } = Dimensions.get('window');
+    const respiro = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(respiro, { toValue: 1, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+                Animated.timing(respiro, { toValue: 0, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            ])
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [respiro]);
+
+    const opacidade = respiro.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] });
+
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Animated.View style={{ opacity: opacidade }}>
+                <Svg width={width} height={640}>
+                    <Defs>
+                        {P.blobs.map((b, i) => (
+                            <RadialGradient key={i} id={`brilhoL${i}`} cx={b.cx} cy={b.cy} rx={b.rx} ry={b.ry}>
+                                <Stop offset="0" stopColor={b.cor} stopOpacity={b.op} />
+                                <Stop offset="0.55" stopColor={b.cor} stopOpacity={b.op * 0.35} />
+                                <Stop offset="1" stopColor={P.fundoBase} stopOpacity="0" />
+                            </RadialGradient>
+                        ))}
+                    </Defs>
+                    {P.blobs.map((_, i) => (
+                        <Rect key={i} x={0} y={0} width={width} height={640} fill={`url(#brilhoL${i})`} />
+                    ))}
+                </Svg>
+            </Animated.View>
+        </View>
+    );
+}
+
+function Cartao({
+    children,
+    style,
+    estilos,
+}: {
+    children: ReactNode;
+    style?: StyleProp<ViewStyle>;
+    estilos: Estilos;
+}) {
+    return <View style={[estilos.cartao, style]}>{children}</View>;
+}
+
+/**
+ * Degradê que preenche o elemento pai (que deve ter overflow: 'hidden' e borderRadius).
+ * Só use quando P.colorido for verdadeiro. O `id` precisa ser único para cada degradê na tela.
+ */
+function Mescla({
+    id,
+    cores,
+    opacidade = 1,
+    direcao = 'diagonal',
+}: {
+    id: string;
+    cores: string[];
+    opacidade?: number;
+    direcao?: 'horizontal' | 'diagonal';
+}) {
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Svg width="100%" height="100%">
+                <Defs>
+                    <LinearGradient id={id} x1="0" y1="0" x2="1" y2={direcao === 'diagonal' ? '1' : '0'}>
+                        {cores.map((cor, i) => (
+                            <Stop
+                                key={i}
+                                offset={cores.length > 1 ? i / (cores.length - 1) : 0}
+                                stopColor={cor}
+                                stopOpacity={opacidade}
+                            />
+                        ))}
+                    </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+            </Svg>
+        </View>
+    );
+}
+
+// ============================================================
+// FOGUETE ANIMADO (cabeçalho, atrás do título "Bem-vindo!")
+// ============================================================
+
+/**
+ * Um único relógio (`ciclo`, 0 → 1 em 10 s) comanda a decolagem inteira.
+ * Todas as propriedades (subida, chama, brilho, anéis e partículas)
+ * são derivadas dele por interpolação, tudo no driver nativo.
+ *
+ *   0,00 – 0,30  (0–3 s)    flutuação suave, propulsão baixa
+ *   0,30 – 0,60  (3–6 s)    propulsão e brilho aumentam
+ *   0,60 – 0,82  (6–8,2 s)  decolagem: acelera, inclina, anéis e partículas
+ *   0,84 – 1,00  (8,4–10 s) retorno suave à posição inicial
+ *
+ * Em t = 1 todos os valores voltam a ser iguais aos de t = 0,
+ * por isso o reinício do ciclo não dá "salto".
+ */
+
+const DURACAO_CICLO = 10000;
+
+type MedidasFoguete = {
+    largura: number;   // largura do foguete
+    corpo: number;     // altura do corpo
+    chama: number;     // altura base da chama
+    subida: number;    // quanto ele sobe na decolagem
+    topo: number;      // folga no topo do palco
+    palco: number;     // altura total da região do cabeçalho
+    centroY: number;   // centro do corpo em repouso (relativo ao palco)
+};
+
+/** Todas as medidas são proporcionais à largura da tela. */
+function medidasFoguete(larguraTela: number): MedidasFoguete {
+    const largura = Math.round(Math.min(Math.max(larguraTela * 0.13, 46), 60));
+    const corpo = Math.round(largura * 1.2);
+    const chama = Math.round(largura * 0.62);
+    const subida = Math.round(largura * 0.42);
+    const topo = 2;
+    const palco = topo + subida + corpo + Math.round(chama * 1.25) + 6;
+    const centroY = topo + subida + corpo / 2;
+    return { largura, corpo, chama, subida, topo, palco, centroY };
+}
+
+const suave = (x: number) => {
+    const v = Math.min(Math.max(x, 0), 1);
+    return v * v * (3 - 2 * v);
+};
+
+/** Fração da subida (0 = repouso, 1 = topo). Acelera e chega ao topo sem tranco. */
+const curvaSubida = (t: number) => {
+    if (t < 0.6) return 0;
+    if (t < 0.82) return suave(Math.pow((t - 0.6) / 0.22, 1.6));
+    if (t < 0.84) return 1;
+    if (t < 1) return 1 - suave((t - 0.84) / 0.16);
+    return 0;
+};
+
+/** Intensidade da propulsão (0,35 em repouso → 1 na decolagem). */
+const curvaIntensidade = (t: number) => {
+    if (t < 0.3) return 0.35;
+    if (t < 0.6) return 0.35 + 0.3 * suave((t - 0.3) / 0.3);
+    if (t < 0.8) return 0.65 + 0.35 * suave((t - 0.6) / 0.2);
+    return 1 - 0.65 * suave((t - 0.8) / 0.2);
+};
+
+const normalizada = (i: number) => (i - 0.35) / 0.65;
+
+/** Leve inclinação (graus) durante a aceleração. */
+const curvaInclinacao = (t: number) =>
+    t > 0.6 && t < 0.84 ? 3.5 * Math.sin((Math.PI * (t - 0.6)) / 0.24) : 0;
+
+/** Converte uma função do ciclo em pontos de interpolação. */
+const PASSOS = 48;
+function amostrar(f: (t: number) => number) {
+    const inputRange: number[] = [];
+    const outputRange: number[] = [];
+    for (let i = 0; i <= PASSOS; i++) {
+        const t = i / PASSOS;
+        inputRange.push(t);
+        outputRange.push(f(t));
+    }
+    return { inputRange, outputRange };
+}
+
+/** Partículas lançadas pelo escapamento durante a decolagem (valores fixos, sem Math.random). */
+const PARTICULAS = [
+    { t: 0.62, x: -5, dx: -12, d: 26, s: 2.5, c: 0 },
+    { t: 0.64, x: 6, dx: 10, d: 30, s: 2, c: 1 },
+    { t: 0.655, x: -2, dx: -6, d: 36, s: 3, c: 2 },
+    { t: 0.67, x: 9, dx: 16, d: 24, s: 2, c: 0 },
+    { t: 0.685, x: -8, dx: -16, d: 32, s: 2.5, c: 1 },
+    { t: 0.7, x: 3, dx: 4, d: 40, s: 3, c: 2 },
+    { t: 0.715, x: -4, dx: -10, d: 28, s: 2, c: 0 },
+    { t: 0.73, x: 7, dx: 12, d: 34, s: 2.5, c: 1 },
+    { t: 0.745, x: -6, dx: -14, d: 30, s: 2, c: 2 },
+    { t: 0.76, x: 2, dx: 8, d: 38, s: 2.5, c: 0 },
+];
+const DURACAO_PARTICULA = 0.13;
+
+/** Cores do foguete, sempre derivadas da paleta `P` do tema. */
+function paletaFoguete(P: Paleta) {
+    const { cores } = P;
+
+    if (P.colorido) {
+        const nucleo = misturar(cores.amber, '#FFFFFF', 0.55);
+        return {
+            traco: [cores.cyan, cores.violet, cores.pink],
+            chama: [cores.amber, cores.coral, cores.pink],
+            nucleo,
+            halo: cores.violet,
+            haloAlfa: 0.5,
+            anel: cores.cyan,
+            particulas: [cores.amber, cores.cyan, cores.pink],
+            preenche: P.texto,
+        };
+    }
+
+    if (P.escuro) {
+        const nucleo = misturar(P.primaria, P.texto, 0.65);
+        return {
+            traco: [cores.cyan, P.primaria, cores.violet],
+            chama: [nucleo, P.primaria, cores.violet],
+            nucleo,
+            halo: P.primaria,
+            haloAlfa: 0.55,
+            anel: cores.cyan,
+            particulas: [cores.cyan, P.primaria, nucleo],
+            preenche: P.texto,
+        };
+    }
+
+    // Tema claro: iluminação mais suave e traço com bom contraste.
+    const nucleo = misturar(P.primaria, '#FFFFFF', 0.4);
+    return {
+        traco: [P.primaria, cores.violet, P.primaria],
+        chama: [cores.violet, P.primaria, P.primaria],
+        nucleo,
+        halo: P.primaria,
+        haloAlfa: 0.22,
+        anel: P.primaria,
+        particulas: [P.primaria, cores.violet, cores.cyan],
+        preenche: P.primaria,
+    };
+}
+
+function FogueteAnimado({ P, m }: { P: Paleta; m: MedidasFoguete }) {
+    const ciclo = useRef(new Animated.Value(0)).current;
+    const flutua = useRef(new Animated.Value(0)).current;
+    const cintila = useRef(new Animated.Value(0)).current;
+
+    // null = ainda consultando. Só muda 1 vez (ou quando o usuário altera a configuração).
+    const [reduzir, setReduzir] = useState<boolean | null>(null);
+
+    // ---------------- Acessibilidade: "reduzir movimento" ----------------
+    useEffect(() => {
+        let ativo = true;
+
+        AccessibilityInfo.isReduceMotionEnabled()
+            .then((valor) => {
+                if (ativo) setReduzir(valor);
+            })
+            .catch(() => {
+                if (ativo) setReduzir(false);
+            });
+
+        const assinatura = AccessibilityInfo.addEventListener('reduceMotionChanged', (valor) => {
+            setReduzir(valor);
+        });
+
+        return () => {
+            ativo = false;
+            assinatura.remove();
+        };
+    }, []);
+
+    // ---------------- Ciclo de vida: roda só com a tela em foco ----------------
+    useFocusEffect(
+        useCallback(() => {
+            // Com "reduzir movimento" (ou ainda sem resposta), fica a versão estática.
+            if (reduzir !== false) return undefined;
+
+            const animCiclo = Animated.loop(
+                Animated.timing(ciclo, {
+                    toValue: 1,
+                    duration: DURACAO_CICLO,
+                    easing: Easing.linear,
+                    useNativeDriver: true,
+                })
+            );
+
+            const animFlutua = Animated.loop(
+                Animated.sequence([
+                    Animated.timing(flutua, { toValue: 1, duration: 1300, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+                    Animated.timing(flutua, { toValue: 0, duration: 1300, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+                ])
+            );
+
+            const animCintila = Animated.loop(
+                Animated.sequence([
+                    Animated.timing(cintila, { toValue: 1, duration: 150, easing: Easing.linear, useNativeDriver: true }),
+                    Animated.timing(cintila, { toValue: 0, duration: 190, easing: Easing.linear, useNativeDriver: true }),
+                ])
+            );
+
+            animCiclo.start();
+            animFlutua.start();
+            animCintila.start();
+
+            return () => {
+                animCiclo.stop();
+                animFlutua.stop();
+                animCintila.stop();
+                ciclo.setValue(0);
+                flutua.setValue(0);
+                cintila.setValue(0);
+            };
+        }, [reduzir, ciclo, flutua, cintila])
+    );
+
+    // ---------------- Cores e interpolações ----------------
+    const cor = useMemo(() => paletaFoguete(P), [P]);
+
+    const anim = useMemo(() => {
+        const subidaY = ciclo.interpolate({
+            ...amostrar((t) => -m.subida * curvaSubida(t)),
+            extrapolate: 'clamp',
+        });
+        const flutuaY = flutua.interpolate({ inputRange: [0, 1], outputRange: [0, -4] });
+
+        const incl = amostrar(curvaInclinacao);
+
+        return {
+            sobe: Animated.add(subidaY, flutuaY),
+            inclina: ciclo.interpolate({
+                inputRange: incl.inputRange,
+                outputRange: incl.outputRange.map((v) => `${v.toFixed(2)}deg`),
+                extrapolate: 'clamp',
+            }),
+
+            // Chama: cresce para baixo (o topo fica preso ao bocal).
+            chamaEsc: ciclo.interpolate({
+                ...amostrar((t) => 0.6 + 0.9 * curvaIntensidade(t)),
+                extrapolate: 'clamp',
+            }),
+            chamaDesloc: ciclo.interpolate({
+                ...amostrar((t) => (m.chama * (0.6 + 0.9 * curvaIntensidade(t) - 1)) / 2),
+                extrapolate: 'clamp',
+            }),
+            chamaOp: ciclo.interpolate({
+                ...amostrar((t) => 0.55 + 0.45 * curvaIntensidade(t)),
+                extrapolate: 'clamp',
+            }),
+            cintilaX: cintila.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }),
+
+            // Brilho ao redor do foguete.
+            haloOp: ciclo.interpolate({
+                ...amostrar((t) => 0.25 + 0.75 * normalizada(curvaIntensidade(t))),
+                extrapolate: 'clamp',
+            }),
+            haloEsc: ciclo.interpolate({
+                ...amostrar((t) => 0.85 + 0.2 * normalizada(curvaIntensidade(t))),
+                extrapolate: 'clamp',
+            }),
+            respira: flutua.interpolate({ inputRange: [0, 1], outputRange: [1, 1.06] }),
+
+            // Anéis de energia (crescem e somem antes de tocar as bordas do palco).
+            anel1Esc: ciclo.interpolate({ inputRange: [0, 0.6, 0.86, 1], outputRange: [0.35, 0.35, 1, 1] }),
+            anel1Op: ciclo.interpolate({ inputRange: [0, 0.6, 0.66, 0.86, 1], outputRange: [0, 0, 0.5, 0, 0] }),
+            anel2Esc: ciclo.interpolate({ inputRange: [0, 0.67, 0.92, 1], outputRange: [0.35, 0.35, 1, 1] }),
+            anel2Op: ciclo.interpolate({ inputRange: [0, 0.67, 0.73, 0.92, 1], outputRange: [0, 0, 0.35, 0, 0] }),
+
+            // Partículas: nascem no bocal (acompanhando a subida) e se espalham para baixo.
+            particulas: PARTICULAS.map((p) => {
+                const yIni = m.topo + m.subida + m.corpo + 2 - m.subida * curvaSubida(p.t);
+                const yFim = Math.min(yIni + p.d, m.palco - 8);
+                const fim = p.t + DURACAO_PARTICULA;
+                return {
+                    ...p,
+                    ty: ciclo.interpolate({
+                        inputRange: [0, p.t, fim, 1],
+                        outputRange: [yIni, yIni, yFim, yFim],
+                    }),
+                    tx: ciclo.interpolate({
+                        inputRange: [0, p.t, fim, 1],
+                        outputRange: [p.x, p.x, p.x + p.dx, p.x + p.dx],
+                    }),
+                    op: ciclo.interpolate({
+                        inputRange: [0, p.t, p.t + 0.015, fim, 1],
+                        outputRange: [0, 0, 0.9, 0, 0],
+                    }),
+                };
+            }),
+        };
+    }, [ciclo, flutua, cintila, m]);
+
+    // ---------------- Estilos que dependem das medidas ----------------
+    const haloD = Math.round(m.largura * 1.9);
+    const chamaL = Math.round(m.largura * 0.55);
+    const anelD = Math.round(2 * Math.min(m.centroY, m.palco - m.centroY) - 8);
+
+    const ef = useMemo(
+        () =>
+            StyleSheet.create({
+                grupoPos: {
+                    position: 'absolute',
+                    top: m.topo + m.subida,
+                    left: 0,
+                    right: 0,
+                    alignItems: 'center',
+                },
+                grupo: {
+                    width: m.largura,
+                    height: m.corpo,
+                },
+                haloPos: {
+                    position: 'absolute',
+                    top: m.corpo / 2 - haloD / 2,
+                    left: m.largura / 2 - haloD / 2,
+                    width: haloD,
+                    height: haloD,
+                },
+                chama: {
+                    position: 'absolute',
+                    top: Math.round((m.corpo * 66) / 72) - 1,
+                    left: (m.largura - chamaL) / 2,
+                    width: chamaL,
+                    height: m.chama,
+                },
+                anel: {
+                    position: 'absolute',
+                    top: m.centroY - anelD / 2,
+                    left: '50%',
+                    marginLeft: -anelD / 2,
+                    width: anelD,
+                    height: anelD,
+                    borderRadius: anelD / 2,
+                    borderWidth: 1.5,
+                },
+                particula: {
+                    position: 'absolute',
+                    top: 0,
+                    left: '50%',
+                },
+            }),
+        [m, haloD, chamaL, anelD]
+    );
+
+    return (
+        <View
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+        >
+            {/* ---------- anéis de energia (atrás de tudo) ---------- */}
+            <Animated.View
+                style={[
+                    ef.anel,
+                    { borderColor: cor.anel, opacity: anim.anel1Op, transform: [{ scale: anim.anel1Esc }] },
+                ]}
+            />
+            <Animated.View
+                style={[
+                    ef.anel,
+                    { borderColor: cor.anel, opacity: anim.anel2Op, transform: [{ scale: anim.anel2Esc }] },
+                ]}
+            />
+
+            {/* ---------- foguete: halo + chama + corpo ---------- */}
+            <View style={ef.grupoPos}>
+                <Animated.View
+                    style={[
+                        ef.grupo,
+                        { transform: [{ translateY: anim.sobe }, { rotate: anim.inclina }] },
+                    ]}
+                >
+                    {/* brilho radial */}
+                    <View style={ef.haloPos}>
+                        <Animated.View style={{ opacity: anim.haloOp, transform: [{ scale: anim.haloEsc }] }}>
+                            <Animated.View style={{ transform: [{ scale: anim.respira }] }}>
+                                <Svg width={haloD} height={haloD}>
+                                    <Defs>
+                                        <RadialGradient id="fgHalo" cx="50%" cy="50%" rx="50%" ry="50%">
+                                            <Stop offset="0" stopColor={cor.halo} stopOpacity={cor.haloAlfa} />
+                                            <Stop offset="0.5" stopColor={cor.halo} stopOpacity={cor.haloAlfa * 0.4} />
+                                            <Stop offset="1" stopColor={cor.halo} stopOpacity={0} />
+                                        </RadialGradient>
+                                    </Defs>
+                                    <Rect x={0} y={0} width={haloD} height={haloD} fill="url(#fgHalo)" />
+                                </Svg>
+                            </Animated.View>
+                        </Animated.View>
+                    </View>
+
+                    {/* chama da propulsão */}
+                    <Animated.View
+                        style={[
+                            ef.chama,
+                            {
+                                opacity: anim.chamaOp,
+                                transform: [
+                                    { translateY: anim.chamaDesloc },
+                                    { scaleY: anim.chamaEsc },
+                                    { scaleX: anim.cintilaX },
+                                ],
+                            },
+                        ]}
+                    >
+                        <Svg width={chamaL} height={m.chama} viewBox="0 0 30 40" preserveAspectRatio="none">
+                            <Defs>
+                                <LinearGradient id="fgChama" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="40">
+                                    <Stop offset="0" stopColor={cor.chama[0]} stopOpacity={1} />
+                                    <Stop offset="0.5" stopColor={cor.chama[1]} stopOpacity={0.85} />
+                                    <Stop offset="1" stopColor={cor.chama[2]} stopOpacity={0} />
+                                </LinearGradient>
+                            </Defs>
+                            <Path d="M9 0 L21 0 C25 12 22 28 15 40 C8 28 5 12 9 0 Z" fill="url(#fgChama)" />
+                            <Path d="M11 0 L19 0 C21 8 19 18 15 26 C11 18 9 8 11 0 Z" fill={cor.nucleo} opacity={0.9} />
+                        </Svg>
+                    </Animated.View>
+
+                    {/* corpo do foguete (traço luminoso, preenchimento translúcido) */}
+                    <Svg width={m.largura} height={m.corpo} viewBox="0 0 60 72">
+                        <Defs>
+                            <LinearGradient id="fgTraco" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="72">
+                                {cor.traco.map((c, i) => (
+                                    <Stop
+                                        key={i}
+                                        offset={i / (cor.traco.length - 1)}
+                                        stopColor={c}
+                                        stopOpacity={1}
+                                    />
+                                ))}
+                            </LinearGradient>
+                            <LinearGradient id="fgCorpo" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="72">
+                                <Stop offset="0" stopColor={cor.preenche} stopOpacity={0.2} />
+                                <Stop offset="1" stopColor={cor.preenche} stopOpacity={0.05} />
+                            </LinearGradient>
+                        </Defs>
+
+                        {/* aletas */}
+                        <Path
+                            d="M15 40 L5 58 L5 67 L16 61 Z"
+                            fill="url(#fgCorpo)"
+                            stroke="url(#fgTraco)"
+                            strokeWidth={1.6}
+                            strokeLinejoin="round"
+                        />
+                        <Path
+                            d="M45 40 L55 58 L55 67 L44 61 Z"
+                            fill="url(#fgCorpo)"
+                            stroke="url(#fgTraco)"
+                            strokeWidth={1.6}
+                            strokeLinejoin="round"
+                        />
+
+                        {/* bocal */}
+                        <Path
+                            d="M21 56 L39 56 L37 66 L23 66 Z"
+                            fill="url(#fgCorpo)"
+                            stroke="url(#fgTraco)"
+                            strokeWidth={1.6}
+                            strokeLinejoin="round"
+                        />
+
+                        {/* corpo */}
+                        <Path
+                            d="M30 2 C39 11 46 25 46 42 L46 56 L14 56 L14 42 C14 25 21 11 30 2 Z"
+                            fill="url(#fgCorpo)"
+                            stroke="url(#fgTraco)"
+                            strokeWidth={1.6}
+                            strokeLinejoin="round"
+                        />
+
+                        {/* janela */}
+                        <Circle cx={30} cy={30} r={6.5} fill="none" stroke="url(#fgTraco)" strokeWidth={1.6} />
+
+                        {/* faixa central */}
+                        <Rect x={28.6} y={42} width={2.8} height={12} rx={1.4} fill="url(#fgTraco)" opacity={0.8} />
+                    </Svg>
+                </Animated.View>
+            </View>
+
+            {/* ---------- partículas do escapamento ---------- */}
+            {anim.particulas.map((p, i) => (
+                <Animated.View
+                    key={i}
+                    style={[
+                        ef.particula,
+                        {
+                            width: p.s,
+                            height: p.s,
+                            borderRadius: p.s / 2,
+                            marginLeft: -p.s / 2,
+                            backgroundColor: cor.particulas[p.c % cor.particulas.length],
+                            opacity: p.op,
+                            transform: [{ translateX: p.tx }, { translateY: p.ty }],
+                        },
+                    ]}
+                />
+            ))}
+        </View>
+    );
+}
 
 // ============================================================
 // COMPONENTE
@@ -37,6 +880,7 @@ export default function Login() {
     // Não importa LightColors ou DarkColors diretamente.
 
     const {
+        tema,
         Colors,
         carregando,
     } = useTheme();
@@ -46,11 +890,29 @@ export default function Login() {
     // ========================================================
 
     // Sempre que o ThemeContext alterar a paleta,
-    // os estilos desta tela serão reconstruídos.
+    // a aparência desta tela será reconstruída.
+
+    const temaAtivo = validarTema(tema);
+
+    const P = useMemo(
+        () => criarPaleta(Colors, temaAtivo),
+        [Colors, temaAtivo]
+    );
 
     const estilos = useMemo(
-        () => styles(Colors),
-        [Colors]
+        () => criarEstilos(P),
+        [P]
+    );
+
+    // ========================================================
+    // MEDIDAS DO FOGUETE (proporcionais à largura da tela)
+    // ========================================================
+
+    const { width: larguraTela } = useWindowDimensions();
+
+    const medidas = useMemo(
+        () => medidasFoguete(larguraTela),
+        [larguraTela]
     );
 
     // ========================================================
@@ -64,6 +926,9 @@ export default function Login() {
 
     const [mensagem, setMsg] = useState('');
     const [passarPag, setpassarPag] = useState<boolean | null>(null);
+
+    // Apenas visual: destaca a borda do campo que está em foco.
+    const [campoFocado, setCampoFocado] = useState<'email' | 'senha' | null>(null);
 
     // ========================================================
     // ESTADOS DO POPUP
@@ -505,611 +1370,714 @@ export default function Login() {
     // TELA
     // ========================================================
 
+    const corPopup = sucessoMsg ? P.verde : P.vermelho;
+
     return (
 
-        <LinearGradient
-            colors={[
-                Colors.primary,
-                Colors.primaryDark
-            ]}
-            style={estilos.backgroundFundo}
-        >
+        <View style={estilos.container}>
 
-            {/* ==================================================
-                POPUP
-            ================================================== */}
+            <FundoBrilho P={P} />
 
-            {!!mensagemMostrar && popUpMostrar && (
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={estilos.scrollContent}
+            >
 
-                <View
-                    style={
-                        sucessoMsg
-                            ? estilos.divMsgCodeSucess
-                            : estilos.divMsgCodeError
-                    }
-                >
+                {/* ==================================================
+                    POPUP
+                ================================================== */}
 
-                    <Pressable
-                        style={estilos.btnFechar}
-                        onPress={fecharPopup}
+                {!!mensagemMostrar && popUpMostrar && (
+
+                    <View
+                        style={[
+                            estilos.popup,
+                            { borderColor: comAlfa(corPopup, 0.5) },
+                        ]}
+                        accessibilityRole="alert"
                     >
 
-                        <Ionicons
-                            name="close"
-                            size={18}
-                            style={estilos.simbolBtnFechar}
-                        />
-
-                    </Pressable>
-
-                    <Image
-                        style={estilos.imgMsgCode}
-                        source={
-                            sucessoMsg
-                                ? require('../../assets/images/corretoSimbol.png')
-                                : require('../../assets/images/erro.png')
-                        }
-                    />
-
-                    <View style={estilos.linhaVertical} />
-
-                    <View style={estilos.divMsgCodeInterno}>
-
-                        <Text style={estilos.titleMsgCode}>
-                            {titleMostrar}
-                        </Text>
-
-                        <Text style={estilos.subTitleMsgCode}>
-                            {mensagemMostrar}
-                        </Text>
-
-                    </View>
-
-                </View>
-
-            )}
-
-            {/* ==================================================
-                CARD PRINCIPAL
-            ================================================== */}
-
-            <View style={estilos.divPrincipal}>
-
-                <Text style={estilos.title}>
-                    Bem-vindo!
-                </Text>
-
-                <Text style={estilos.subTitle}>
-                    Faça login para acessar sua conta.
-                </Text>
-
-                <View style={estilos.loginContent}>
-
-                    {/* ==================================================
-                        E-MAIL
-                    ================================================== */}
-
-                    <Text style={estilos.textInput}>
-                        E-mail
-                    </Text>
-
-                    <View style={estilos.inputBloco}>
-
-                        <Ionicons
-                            style={estilos.simboloInput}
-                            name="mail-outline"
-                            size={22}
-                        />
-
-                        <TextInput
-                            style={estilos.input}
-                            keyboardType="email-address"
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                            placeholder="seu@gmail.com"
-                            placeholderTextColor={Colors.textSecondary}
-                            value={email}
-                            onChangeText={setEmail}
-                        />
-
-                    </View>
-
-                    {/* ==================================================
-                        SENHA
-                    ================================================== */}
-
-                    <View style={estilos.AlinhaSenhaText}>
-
-                        <Text style={estilos.textInput}>
-                            Senha
-                        </Text>
-
-                        <Pressable
-                            onPress={irRecuperacaoSenha}
-                        >
-
-                            <Text style={estilos.textEsqueceuSenha}>
-                                Esqueceu sua senha?
-                            </Text>
-
-                        </Pressable>
-
-                    </View>
-
-                    <View style={estilos.inputBloco}>
-
-                        <Ionicons
-                            style={estilos.simboloInput}
-                            name="lock-closed-outline"
-                            size={22}
-                        />
-
-                        <TextInput
-                            style={estilos.input}
-                            secureTextEntry={!mostrarSenha}
-                            placeholder="Sua Senha"
-                            placeholderTextColor={Colors.textSecondary}
-                            value={senha}
-                            onChangeText={setSenha}
-                        />
-
-                        <Pressable
-                            onPress={() =>
-                                setSenhaMostrar(!mostrarSenha)
-                            }
+                        <View
+                            style={[
+                                estilos.popupIcone,
+                                { backgroundColor: comAlfa(corPopup, 0.16) },
+                            ]}
                         >
 
                             <Ionicons
-                                style={estilos.buttonEye}
                                 name={
-                                    mostrarSenha
-                                        ? 'eye-off-outline'
-                                        : 'eye-outline'
+                                    sucessoMsg
+                                        ? 'checkmark-circle-outline'
+                                        : 'alert-circle-outline'
                                 }
                                 size={22}
+                                color={corPopup}
+                            />
+
+                        </View>
+
+                        <View style={estilos.popupTextos}>
+
+                            <Text style={estilos.popupTitulo}>
+                                {titleMostrar}
+                            </Text>
+
+                            <Text style={estilos.popupTexto}>
+                                {mensagemMostrar}
+                            </Text>
+
+                        </View>
+
+                        <Pressable
+                            style={estilos.popupFechar}
+                            onPress={fecharPopup}
+                            hitSlop={10}
+                            accessibilityRole="button"
+                            accessibilityLabel="Fechar aviso"
+                        >
+
+                            <Ionicons
+                                name="close"
+                                size={18}
+                                color={P.textoSuave}
                             />
 
                         </Pressable>
 
                     </View>
 
-                    {/* ==================================================
-                        ERRO
-                    ================================================== */}
+                )}
 
-                    {!!mensagem && (
+                {/* ==================================================
+                    CARD PRINCIPAL
+                ================================================== */}
 
-                        <View style={estilos.msgErrorView}>
+                <Cartao estilos={estilos} style={estilos.divPrincipal}>
 
-                            <Text style={estilos.msgError}>
-                                {mensagem}
-                            </Text>
-
+                    {P.colorido && (
+                        <View style={estilos.faixa}>
+                            <Mescla id="faixaLogin" cores={P.mesclaEspectro} direcao="horizontal" />
                         </View>
-
                     )}
 
                     {/* ==================================================
-                        BOTÃO LOGIN
+                        CABEÇALHO: FOGUETE ATRÁS DO TÍTULO
+                        O foguete ocupa o palco inteiro (camada de fundo);
+                        título e subtítulo vêm depois e ficam por cima.
                     ================================================== */}
 
-                    <Pressable
-                        style={({ pressed }) => [
-                            estilos.button,
-                            pressed && estilos.buttonPressed
-                        ]}
-                        onPress={handleLogin}
-                    >
+                    <View style={[estilos.cabecalho, { height: medidas.palco }]}>
 
-                        <Text style={estilos.buttonText}>
-                            Entrar
+                        <FogueteAnimado P={P} m={medidas} />
+
+                        <Text style={estilos.title}>
+                            Bem-vindo!
                         </Text>
 
-                    </Pressable>
-
-                    {/* ==================================================
-                        GOOGLE
-                    ================================================== */}
-
-                    <View style={estilos.OrganizaBloco}>
-
-                        <View style={estilos.line} />
-
-                        <Text style={estilos.TextLine}>
-                            ou continue com
+                        <Text style={estilos.subTitle}>
+                            Faça login para acessar sua conta.
                         </Text>
-
-                        <View style={estilos.line} />
 
                     </View>
 
-                    <Pressable style={estilos.buttonGoogle}>
+                    <View style={estilos.loginContent}>
 
-                        <Image
-                            style={estilos.imgGoolge}
-                            source={require('../../assets/images/google.png')}
-                        />
+                        {/* ==================================================
+                            E-MAIL
+                        ================================================== */}
 
-                        <Text style={estilos.buttonTextGoogle}>
-                            Entrar com Google
+                        <Text style={estilos.textInput}>
+                            E-mail
                         </Text>
 
-                    </Pressable>
+                        <View
+                            style={[
+                                estilos.inputBloco,
+                                campoFocado === 'email' && estilos.inputBlocoFoco,
+                            ]}
+                        >
 
-                    {/* ==================================================
-                        CADASTRO
-                    ================================================== */}
+                            <Ionicons
+                                style={estilos.simboloInput}
+                                name="mail-outline"
+                                size={20}
+                                color={campoFocado === 'email' ? P.primaria : P.textoSuave}
+                            />
 
-                    <View style={estilos.OrganizaBlocoCads}>
+                            <TextInput
+                                style={estilos.input}
+                                keyboardType="email-address"
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                placeholder="seu@gmail.com"
+                                placeholderTextColor={P.textoFraco}
+                                value={email}
+                                onChangeText={setEmail}
+                                onFocus={() => setCampoFocado('email')}
+                                onBlur={() => setCampoFocado(null)}
+                            />
 
-                        <Text style={estilos.TextLine}>
-                            Não tem uma conta?
-                        </Text>
+                        </View>
 
-                        <Pressable onPress={irCadastro}>
+                        {/* ==================================================
+                            SENHA
+                        ================================================== */}
 
-                            <Text style={estilos.TextLine1}>
-                                Cadastre-se
+                        <View style={estilos.AlinhaSenhaText}>
+
+                            <Text style={estilos.textInput}>
+                                Senha
+                            </Text>
+
+                            <Pressable
+                                onPress={irRecuperacaoSenha}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                            >
+
+                                <Text style={estilos.textEsqueceuSenha}>
+                                    Esqueceu sua senha?
+                                </Text>
+
+                            </Pressable>
+
+                        </View>
+
+                        <View
+                            style={[
+                                estilos.inputBloco,
+                                campoFocado === 'senha' && estilos.inputBlocoFoco,
+                            ]}
+                        >
+
+                            <Ionicons
+                                style={estilos.simboloInput}
+                                name="lock-closed-outline"
+                                size={20}
+                                color={campoFocado === 'senha' ? P.primaria : P.textoSuave}
+                            />
+
+                            <TextInput
+                                style={estilos.input}
+                                secureTextEntry={!mostrarSenha}
+                                placeholder="Sua Senha"
+                                placeholderTextColor={P.textoFraco}
+                                value={senha}
+                                onChangeText={setSenha}
+                                onFocus={() => setCampoFocado('senha')}
+                                onBlur={() => setCampoFocado(null)}
+                            />
+
+                            <Pressable
+                                onPress={() =>
+                                    setSenhaMostrar(!mostrarSenha)
+                                }
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel={
+                                    mostrarSenha
+                                        ? 'Ocultar senha'
+                                        : 'Mostrar senha'
+                                }
+                            >
+
+                                <Ionicons
+                                    style={estilos.buttonEye}
+                                    name={
+                                        mostrarSenha
+                                            ? 'eye-off-outline'
+                                            : 'eye-outline'
+                                    }
+                                    size={20}
+                                    color={P.textoSuave}
+                                />
+
+                            </Pressable>
+
+                        </View>
+
+                        {/* ==================================================
+                            ERRO
+                        ================================================== */}
+
+                        {!!mensagem && (
+
+                            <View style={estilos.msgErrorView}>
+
+                                <Ionicons
+                                    name="alert-circle-outline"
+                                    size={18}
+                                    color={P.vermelho}
+                                />
+
+                                <Text style={estilos.msgError}>
+                                    {mensagem}
+                                </Text>
+
+                            </View>
+
+                        )}
+
+                        {/* ==================================================
+                            BOTÃO LOGIN
+                        ================================================== */}
+
+                        <Pressable
+                            style={({ pressed }) => [
+                                estilos.button,
+                                pressed && estilos.buttonPressed
+                            ]}
+                            onPress={handleLogin}
+                            accessibilityRole="button"
+                        >
+
+                            <Text style={estilos.buttonText}>
+                                Entrar
                             </Text>
 
                         </Pressable>
 
+                        {/* ==================================================
+                            GOOGLE
+                        ================================================== */}
+
+                        <View style={estilos.OrganizaBloco}>
+
+                            <View style={estilos.line} />
+
+                            <Text style={estilos.TextLine}>
+                                ou continue com
+                            </Text>
+
+                            <View style={estilos.line} />
+
+                        </View>
+
+                        <Pressable
+                            style={({ pressed }) => [
+                                estilos.buttonGoogle,
+                                pressed && estilos.buttonGooglePressed
+                            ]}
+                            accessibilityRole="button"
+                        >
+
+                            <Image
+                                style={estilos.imgGoolge}
+                                source={require('../../assets/images/google.png')}
+                            />
+
+                            <Text style={estilos.buttonTextGoogle}>
+                                Entrar com Google
+                            </Text>
+
+                        </Pressable>
+
+                        {/* ==================================================
+                            CADASTRO
+                        ================================================== */}
+
+                        <View style={estilos.OrganizaBlocoCads}>
+
+                            <Text style={estilos.TextLine}>
+                                Não tem uma conta?
+                            </Text>
+
+                            <Pressable
+                                onPress={irCadastro}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                            >
+
+                                <Text style={estilos.TextLine1}>
+                                    Cadastre-se
+                                </Text>
+
+                            </Pressable>
+
+                        </View>
+
                     </View>
+
+                </Cartao>
+
+                {/* ==================================================
+                    TEXTO INFERIOR
+                ================================================== */}
+
+                <View style={estilos.textBottomDiv}>
+
+                    <Ionicons
+                        name="shield-checkmark-outline"
+                        size={16}
+                        color={P.textoSuave}
+                    />
+
+                    <Text style={estilos.textBottom}>
+                        Seus dados estão seguros conosco
+                    </Text>
 
                 </View>
 
-            </View>
+            </ScrollView>
 
-            {/* ==================================================
-                TEXTO INFERIOR
-            ================================================== */}
-
-            <View style={estilos.textBottomDiv}>
-
-                <Ionicons
-                    name="shield"
-                    style={estilos.iconBottom}
-                />
-
-                <Text style={estilos.textBottom}>
-                    Seus dados estão seguros conosco
-                </Text>
-
-            </View>
-
-        </LinearGradient>
+        </View>
 
     );
 
 }
 
 // ============================================================
-// ESTILOS DINÂMICOS
+// ESTILOS (gerados a partir da paleta do tema)
 // ============================================================
 
-const styles = (Colors: any) => StyleSheet.create({
+function criarEstilos(P: Paleta) {
+    return StyleSheet.create({
 
-    // ========================================================
-    // FUNDO
-    // ========================================================
+        // ====================================================
+        // FUNDO
+        // ====================================================
 
-    backgroundFundo: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-
-    // ========================================================
-    // CARD
-    // ========================================================
-
-    divPrincipal: {
-        backgroundColor: Colors.background,
-        width: '85%',
-        maxWidth: 400,
-        borderRadius: 10,
-        padding: '5%',
-        boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
-    },
-
-    loginContent: {
-        width: '100%',
-        alignItems: 'flex-start',
-        paddingTop: 10,
-    },
-
-    // ========================================================
-    // TÍTULOS
-    // ========================================================
-
-    title: {
-        textAlign: 'center',
-        color: Colors.text,
-        fontSize: 25,
-        fontFamily: 'PlusJakartaBold',
-    },
-
-    subTitle: {
-        textAlign: 'center',
-        color: Colors.textSecondary,
-        fontSize: 14,
-        fontFamily: 'PlusJakartaMedium',
-    },
-
-    // ========================================================
-    // INPUTS
-    // ========================================================
-
-    textInput: {
-        fontFamily: 'PlusJakartaSemiBold',
-        color: Colors.text,
-        marginTop: 15,
-        marginBottom: 8,
-        fontSize: 12,
-    },
-
-    inputBloco: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        borderColor: Colors.border,
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderRadius: 15,
-        width: '100%',
-        height: 50,
-        paddingHorizontal: 12,
-    },
-
-    input: {
-        flex: 1,
-        color: Colors.text,
-        fontFamily: 'PlusJakartaExtraLight',
-    },
-
-    simboloInput: {
-        width: 30,
-        color: Colors.textSecondary,
-    },
-
-    buttonEye: {
-        width: 30,
-        color: Colors.textSecondary,
-    },
-
-    // ========================================================
-    // SENHA
-    // ========================================================
-
-    AlinhaSenhaText: {
-        flexDirection: 'row',
-        width: '100%',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-    },
-
-    textEsqueceuSenha: {
-        alignSelf: 'flex-end',
-        fontSize: 10,
-        marginTop: 15,
-        marginBottom: 8,
-        color: Colors.primary,
-        fontFamily: 'PlusJakartaSemiBold',
-    },
-
-    // ========================================================
-    // BOTÃO
-    // ========================================================
-
-    button: {
-        backgroundColor: Colors.primary,
-        width: '100%',
-        justifyContent: 'center',
-        height: 45,
-        marginTop: 10,
-        borderRadius: 15,
-    },
-
-    buttonPressed: {
-        backgroundColor: Colors.primaryDark,
-    },
-
-    buttonText: {
-        color: Colors.surface,
-        fontFamily: 'PlusJakartaMedium',
-        textAlign: 'center',
-        fontSize: 13,
-    },
-
-    // ========================================================
-    // GOOGLE
-    // ========================================================
-
-    buttonGoogle: {
-        flexDirection: 'row',
-        backgroundColor: Colors.surface,
-        width: '100%',
-        justifyContent: 'center',
-        alignItems: 'center',
-        height: 45,
-        marginTop: 10,
-        borderRadius: 15,
-        gap: 10,
-        borderWidth: 1,
-        borderColor: Colors.border,
-    },
-
-    buttonTextGoogle: {
-        color: Colors.text,
-        fontFamily: 'PlusJakartaMedium',
-        fontSize: 13,
-    },
-
-    imgGoolge: {
-        width: 20,
-        height: 20,
-    },
-
-    // ========================================================
-    // DIVISORES
-    // ========================================================
-
-    OrganizaBloco: {
-        width: '100%',
-        flexDirection: 'row',
-        justifyContent: 'center',
-        alignItems: 'center',
-        gap: 5,
-        marginTop: 5,
-        marginBottom: 5,
-    },
-
-    line: {
-        marginTop: 10,
-        height: 1,
-        flex: 1,
-        backgroundColor: Colors.border,
-    },
-
-    TextLine: {
-        color: Colors.textSecondary,
-        marginHorizontal: 5,
-        fontFamily: 'PlusJakartaMedium',
-        marginTop: 5,
-    },
-
-    // ========================================================
-    // CADASTRO
-    // ========================================================
-
-    OrganizaBlocoCads: {
-        width: '100%',
-        flexDirection: 'row',
-        justifyContent: 'center',
-        alignItems: 'center',
-        gap: 5,
-        marginTop: 10,
-    },
-
-    TextLine1: {
-        color: Colors.primary,
-        fontFamily: 'PlusJakartaMedium',
-        marginTop: 5,
-    },
-
-    // ========================================================
-    // ERRO
-    // ========================================================
-
-    msgError: {
-        color: Colors.error,
-    },
-
-    msgErrorView: {
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.error,
-        width: '100%',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 10,
-        padding: 10,
-        borderRadius: 10,
-    },
-
-    // ========================================================
-    // POPUP
-    // ========================================================
-
-    divMsgCodeSucess: {
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.success,
-        marginBottom: 20,
-        padding: 10,
-        width: '80%',
-        borderRadius: 10,
-        flexDirection: 'row',
-        alignItems: 'center',
-        boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
-    },
-
-    divMsgCodeError: {
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.error,
-        marginBottom: 20,
-        padding: 10,
-        width: '80%',
-        borderRadius: 10,
-        flexDirection: 'row',
-        alignItems: 'center',
-        boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
-    },
-
-    imgMsgCode: {
-        width: 30,
-        height: 30,
-    },
-
-    linhaVertical: {
-        width: 1,
-        height: 30,
-        backgroundColor: Colors.border,
-        marginHorizontal: 10,
-    },
-
-    divMsgCodeInterno: {
-        width: '80%',
-    },
-
-    titleMsgCode: {
-        fontSize: 14,
-        fontFamily: 'PlusJakartaBold',
-        color: Colors.text,
-    },
-
-    subTitleMsgCode: {
-        fontSize: 10,
-        fontFamily: 'PlusJakartaMedium',
-        color: Colors.textSecondary,
-    },
-
-    btnFechar: {
-        position: 'absolute',
-        right: 5,
-        top: 5,
-    },
-
-    simbolBtnFechar: {
-        color: Colors.textSecondary,
-    },
-
-    // ========================================================
-    // RODAPÉ
-    // ========================================================
-
-    textBottomDiv: {
-        position: 'absolute',
-        bottom: 60,
-        flexDirection: 'row',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-
-    textBottom: {
-        color: Colors.surface,
-        fontFamily: 'PlusJakartaExtraLignItalic',
-        textShadowColor: 'rgb(0, 0, 0)',
-        textShadowOffset: {
-            width: 1,
-            height: 1,
+        container: {
+            flex: 1,
+            backgroundColor: P.fundoBase,
         },
-        textShadowRadius: 3,
-    },
 
-    iconBottom: {
-        color: Colors.surface,
-        marginHorizontal: 5,
-    },
+        scrollContent: {
+            flexGrow: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 22,
+            paddingTop: 58,
+            paddingBottom: 40,
+        },
 
-});
+        // ====================================================
+        // CARD
+        // ====================================================
+
+        cartao: {
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.cartaoFundo,
+            overflow: 'hidden',
+            ...(P.escuro
+                ? {}
+                : { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
+        },
+
+        /* Faixa colorida fina (só no tema colorido) */
+        faixa: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
+
+        divPrincipal: {
+            width: '100%',
+            maxWidth: 400,
+            padding: 24,
+            alignItems: 'center',
+        },
+
+        loginContent: {
+            width: '100%',
+            alignItems: 'flex-start',
+            paddingTop: 10,
+        },
+
+        // ====================================================
+        // CABEÇALHO (palco do foguete + título)
+        // ====================================================
+
+        // A altura é definida na tela (medidas do foguete, proporcionais à largura).
+        cabecalho: {
+            width: '100%',
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+
+        // ====================================================
+        // TÍTULOS
+        // ====================================================
+
+        // O leve contorno (sombra sem deslocamento) mantém o texto legível sobre o foguete.
+        title: {
+            textAlign: 'center',
+            color: P.texto,
+            fontSize: 24,
+            fontFamily: 'PlusJakartaBold',
+            textShadowColor: comAlfa(P.fundoBase, 0.9),
+            textShadowOffset: { width: 0, height: 0 },
+            textShadowRadius: 10,
+        },
+
+        subTitle: {
+            textAlign: 'center',
+            color: P.textoSuave,
+            fontSize: 14,
+            marginTop: 4,
+            fontFamily: 'PlusJakartaMedium',
+            textShadowColor: comAlfa(P.fundoBase, 0.9),
+            textShadowOffset: { width: 0, height: 0 },
+            textShadowRadius: 8,
+        },
+
+        // ====================================================
+        // INPUTS
+        // ====================================================
+
+        textInput: {
+            fontFamily: 'PlusJakartaSemiBold',
+            color: P.texto,
+            marginTop: 16,
+            marginBottom: 8,
+            fontSize: 12,
+        },
+
+        inputBloco: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            borderColor: P.campoBorda,
+            backgroundColor: P.campoFundo,
+            borderWidth: 1,
+            borderRadius: 26,
+            width: '100%',
+            height: 52,
+            paddingHorizontal: 16,
+        },
+
+        inputBlocoFoco: {
+            borderColor: P.primaria,
+            backgroundColor: P.primariaFundo,
+        },
+
+        input: {
+            flex: 1,
+            color: P.texto,
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 14,
+        },
+
+        simboloInput: {
+            width: 30,
+        },
+
+        buttonEye: {
+            width: 30,
+            textAlign: 'right',
+        },
+
+        // ====================================================
+        // SENHA
+        // ====================================================
+
+        AlinhaSenhaText: {
+            flexDirection: 'row',
+            width: '100%',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+        },
+
+        textEsqueceuSenha: {
+            fontSize: 11,
+            marginTop: 16,
+            marginBottom: 8,
+            color: P.primaria,
+            fontFamily: 'PlusJakartaBold',
+        },
+
+        // ====================================================
+        // BOTÃO
+        // ====================================================
+
+        button: {
+            backgroundColor: P.primaria,
+            width: '100%',
+            alignItems: 'center',
+            justifyContent: 'center',
+            height: 54,
+            marginTop: 20,
+            borderRadius: 27,
+        },
+
+        buttonPressed: {
+            opacity: 0.85,
+        },
+
+        buttonText: {
+            color: textoSobre(P.primaria),
+            fontFamily: 'PlusJakartaBold',
+            textAlign: 'center',
+            fontSize: 15,
+        },
+
+        // ====================================================
+        // GOOGLE
+        // ====================================================
+
+        buttonGoogle: {
+            flexDirection: 'row',
+            backgroundColor: P.botaoSuave,
+            width: '100%',
+            justifyContent: 'center',
+            alignItems: 'center',
+            height: 54,
+            marginTop: 10,
+            borderRadius: 27,
+            gap: 10,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+        },
+
+        buttonGooglePressed: {
+            opacity: 0.8,
+        },
+
+        buttonTextGoogle: {
+            color: P.texto,
+            fontFamily: 'PlusJakartaSemiBold',
+            fontSize: 14,
+        },
+
+        imgGoolge: {
+            width: 20,
+            height: 20,
+        },
+
+        // ====================================================
+        // DIVISORES
+        // ====================================================
+
+        OrganizaBloco: {
+            width: '100%',
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 8,
+            marginTop: 18,
+            marginBottom: 8,
+        },
+
+        line: {
+            height: StyleSheet.hairlineWidth,
+            flex: 1,
+            backgroundColor: P.divisor,
+        },
+
+        TextLine: {
+            color: P.textoSuave,
+            fontSize: 12,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+        // ====================================================
+        // CADASTRO
+        // ====================================================
+
+        OrganizaBlocoCads: {
+            width: '100%',
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 6,
+            marginTop: 20,
+        },
+
+        TextLine1: {
+            color: P.primaria,
+            fontSize: 12,
+            fontFamily: 'PlusJakartaBold',
+        },
+
+        // ====================================================
+        // ERRO
+        // ====================================================
+
+        msgError: {
+            flex: 1,
+            color: P.vermelho,
+            fontSize: 12,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+        msgErrorView: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            backgroundColor: P.vermelhoFundo,
+            width: '100%',
+            marginTop: 14,
+            padding: 12,
+            borderRadius: 20,
+        },
+
+        // ====================================================
+        // POPUP
+        // ====================================================
+
+        popup: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            width: '100%',
+            maxWidth: 400,
+            marginBottom: 18,
+            padding: 14,
+            paddingRight: 36,
+            borderRadius: 24,
+            borderWidth: 1,
+            backgroundColor: P.escuro ? P.fundoBase : P.cartaoFundo,
+            overflow: 'hidden',
+        },
+
+        popupIcone: {
+            width: 40,
+            height: 40,
+            borderRadius: 20,
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+
+        popupTextos: {
+            flex: 1,
+            minWidth: 0,
+        },
+
+        popupTitulo: {
+            fontSize: 14,
+            fontFamily: 'PlusJakartaBold',
+            color: P.texto,
+        },
+
+        popupTexto: {
+            fontSize: 12,
+            lineHeight: 17,
+            marginTop: 2,
+            fontFamily: 'PlusJakartaMedium',
+            color: P.textoSuave,
+        },
+
+        popupFechar: {
+            position: 'absolute',
+            right: 12,
+            top: 12,
+        },
+
+        // ====================================================
+        // RODAPÉ
+        // ====================================================
+
+        textBottomDiv: {
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 6,
+            marginTop: 24,
+        },
+
+        textBottom: {
+            color: P.textoSuave,
+            fontSize: 12,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+    });
+}

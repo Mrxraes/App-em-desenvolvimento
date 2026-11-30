@@ -49,7 +49,7 @@ public class Codigo {
             String codigoTable;
             String digitarCod = code;
             perfilAtivo = emailService.getAtivo();
-            codigoTable =  repositorio.pegarCod(codigo, criado.toLocalDate());
+            codigoTable =  repositorio.pegarCod(codigo, criado);
             System.out.println("Codigo da tabela " + codigoTable);
             System.out.println("Codigo do request " + digitarCod);
             System.out.println("Tempo que foi criado " + criado);

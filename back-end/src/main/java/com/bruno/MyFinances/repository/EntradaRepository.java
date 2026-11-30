@@ -91,4 +91,19 @@ public interface EntradaRepository extends JpaRepository<Entrada, Long> {
         @Param("fk_user") Long fk_user,
         @Param("data") LocalDateTime data
     );
+
+        // Todas as entradas entre dataInicial (inclusive) e dataFinal (exclusive)
+    @Query(value = """
+        SELECT *
+        FROM entrada
+        WHERE fk_user = :fk_user
+          AND data_registro >= :dataInicial
+          AND data_registro < :dataFinal
+        ORDER BY data_registro ASC
+        """, nativeQuery = true)
+    List<Entrada> selectEvolucaoMensal(
+        @Param("fk_user") Long fk_user,
+        @Param("dataInicial") LocalDateTime dataInicial,
+        @Param("dataFinal") LocalDateTime dataFinal
+    );
 }

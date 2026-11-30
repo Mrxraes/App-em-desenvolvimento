@@ -8,6 +8,7 @@ export const LightColors = {
     border: '#DDD6FE',         // Bordas sutis em tom lavanda
     success: '#16A34A',        // Confirmação (ex: Training completed)
     error: '#DC2626',          // Alerta/erro
+    warning: '#FBBF24',        // Atenção (ex.: 70% do orçamento usado): amarelo suave e luminoso
 };
 
 export const DarkColors = {
@@ -20,4 +21,28 @@ export const DarkColors = {
     border: '#2E2447',         // Bordas discretas no modo escuro
     success: '#22C55E',        // Verde legível sobre fundo escuro
     error: '#EF4444',          // Vermelho legível sobre fundo escuro
+    warning: '#FBBF24',        // Atenção: amarelo suave e luminoso sobre fundo escuro
+};
+
+export const RainbowColors = {
+    primary: '#7C3AED',        // Roxo vibrante como âncora principal
+    primaryDark: '#5B21B6',    // Roxo fechado para estados ativos/hover
+    background: '#F8F7FC',     // Fundo claro neutro-suave para não brigar com as cores
+    surface: '#FFFFFF',        // Base limpa para destacar elementos coloridos
+    text: '#161326',           // Texto escuro de alto contraste
+    textSecondary: '#5E567A',  // Texto secundário equilibrado
+    border: '#E5E0F5',         // Borda suave e discreta
+
+    // Cores vibrantes harmônicas (espectro colorido controlado)
+    violet: '#8B5CF6',         // Roxo/Violeta
+    cyan: '#06B6D4',           // Ciano vivo
+    emerald: '#10B981',        // Verde esmeralda
+    amber: '#F59E0B',          // Amarelo/Âmbar vibrante
+    coral: '#F43F5E',          // Rosa-coral energético
+    pink: '#EC4899',           // Magenta/Rosa vivo
+
+    // Feedback semântico
+    success: '#16A34A',        // Confirmação clara
+    error: '#DC2626',          // Alerta/erro claro
+    warning: '#FBBF24',        // Atenção: amarelo suave e luminoso
 };

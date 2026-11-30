@@ -1,21 +1,48 @@
-
-import { LightColors } from "@/constants/Colors";
 import { useData } from "@/context/DataContext";
 import { useTheme } from "@/context/ThemeContext";
+import type { Tema } from "@/context/ThemeContext";
+import ChatFinanceiro from "@/components/ChatFinanceiro";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+    ReactNode,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
+import {
+    AccessibilityInfo,
+    ActivityIndicator,
+    Animated,
+    Dimensions,
+    Easing,
+    Pressable,
     ScrollView,
-    View,
+    StyleProp,
     StyleSheet,
     Text,
     TouchableOpacity,
+    View,
+    ViewStyle,
 } from "react-native";
+import Svg, {
+    Circle,
+    Defs,
+    Line,
+    LinearGradient,
+    Path,
+    RadialGradient,
+    Rect,
+    Stop,
+    Text as SvgText,
+} from "react-native-svg";
 import DateTimePicker from "@react-native-community/datetimepicker";
+import { useFonts } from "@expo-google-fonts/poppins";
 import * as SecureStore from "expo-secure-store";
-import GraficoPizza from "../../components/GraficoPizza";
 
+/* ───────────────────────── TIPOS ───────────────────────── */
 type entradasDados = {
     valorTotal: string | number | null;
     valorSalario: string | number | null;
@@ -32,69 +59,1254 @@ type saidasDados = {
     porcentagemDiferenca: string | number | null;
 };
 
+type MovimentoEvolucao = {
+    nome: string;
+    dataRegistro: string | number[];
+    tipo: string;
+    valor: string | number | null;
+    obs: string;
+};
+
+type EvolucaoMensalDados = {
+    entradas: MovimentoEvolucao[];
+    saidas: MovimentoEvolucao[];
+};
+
+type LinhaEvolucao = {
+    mes: string;
+    entradas: number;
+    saidas: number;
+    saldo: number;
+};
+
+type ModoVisao = "tabela" | "linhas" | "barras" | "saldo";
+
+type TomInsight = "bom" | "alerta" | "ruim" | "neutro";
+
+type Insight = {
+    id: string;
+    icone: keyof typeof Ionicons.glyphMap;
+    tom: TomInsight;
+    titulo: string;
+    texto: string;
+    destaque?: string;
+};
+
+type CoresTema = {
+    primary: string;
+    primaryDark: string;
+    background: string;
+    surface: string;
+    text: string;
+    textSecondary: string;
+    border: string;
+    success: string;
+    error: string;
+};
+
+/** Cores extras que só o tema "colorido" (RainbowColors) possui. */
+type Espectro = {
+    violet: string;
+    cyan: string;
+    emerald: string;
+    amber: string;
+    coral: string;
+    pink: string;
+};
+
 const API_URL = "http://192.168.15.6:8080";
 
+const MESES_ABREV = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+const MESES_LONGO = [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+];
+
+const MODOS_VISAO: { id: ModoVisao; rotulo: string; icone: keyof typeof Ionicons.glyphMap }[] = [
+    { id: "tabela", rotulo: "Tabela", icone: "grid-outline" },
+    { id: "linhas", rotulo: "Linhas", icone: "trending-up-outline" },
+    { id: "barras", rotulo: "Barras", icone: "bar-chart-outline" },
+    { id: "saldo", rotulo: "Saldo", icone: "pulse-outline" },
+];
+
+const CHAVE_VISAO = "visaoEvolucao";
+
+/** Mês (0-11) lido direto do texto/array, sem new Date(), para não sofrer deslocamento de fuso. */
+function mesDoRegistro(dataRegistro: string | number[]): number {
+    if (Array.isArray(dataRegistro)) return Number(dataRegistro[1]) - 1;
+    return Number(String(dataRegistro).substring(5, 7)) - 1;
+}
+
+/* ───────────────────────── FORMATAÇÕES ───────────────────────── */
+function formatarData(date: Date): string {
+    const month = date.toLocaleDateString("pt-br", { month: "long" });
+    return month.charAt(0).toUpperCase() + month.slice(1) + " " + date.getFullYear();
+}
+
+function formatarDinheiro(valor: string | number | null | undefined): string {
+    const numero = Number(valor ?? 0);
+    return (Number.isFinite(numero) ? numero : 0).toLocaleString("pt-BR", {
+        style: "currency",
+        currency: "BRL",
+    });
+}
+
+function formatarPorcentagemFormatada(
+    valorTotal: string | number | null | undefined,
+    valorParte: string | number | null | undefined
+): string {
+    const total = Number(valorTotal ?? 0);
+    const parte = Number(valorParte ?? 0);
+    if (total <= 0) return "0%";
+    return `${((parte / total) * 100).toFixed(2)}%`;
+}
+
+/** 1.250 → "1,3 mil" · 2.000.000 → "2 mi" */
+function compacto(n: number): string {
+    const a = Math.abs(n);
+    const sinal = n < 0 ? "-" : "";
+    const limpar = (s: string) => s.replace(",0", "");
+    if (a >= 1_000_000) return `${sinal}${limpar((a / 1_000_000).toFixed(1).replace(".", ","))} mi`;
+    if (a >= 1000) {
+        return `${sinal}${limpar((a / 1000).toFixed(a >= 10000 ? 0 : 1).replace(".", ","))} mil`;
+    }
+    return `${sinal}${Math.round(a)}`;
+}
+
+/** Arredonda para cima até um número "redondo": 1, 2, 2.5, 5 ou 10 × 10^k. */
+function passoBonito(v: number): number {
+    if (v <= 0) return 1;
+    const exp = Math.pow(10, Math.floor(Math.log10(v)));
+    const f = v / exp;
+    const nf = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+    return nf * exp;
+}
+
+/** Curva suave que passa por todos os pontos, sem "estourar" acima ou abaixo deles. */
+function caminhoSuave(pts: { x: number; y: number }[]): string {
+    if (pts.length === 0) return "";
+    let d = `M${pts[0].x},${pts[0].y}`;
+    for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const cx = (a.x + b.x) / 2;
+        d += ` C${cx},${a.y} ${cx},${b.y} ${b.x},${b.y}`;
+    }
+    return d;
+}
+
+/* ───────────────────────── VALIDAÇÃO DO TEMA ───────────────────────── */
+const TEMAS_VALIDOS: Tema[] = ["claro", "escuro", "colorido"];
+
+/** Ausente, nulo ou inválido → "escuro". */
+function validarTema(tema: unknown): Tema {
+    return TEMAS_VALIDOS.includes(tema as Tema) ? (tema as Tema) : "escuro";
+}
+
+/* ───────────────────────── UTILITÁRIOS DE COR ───────────────────────── */
+function paraRgb(cor: string): [number, number, number] | null {
+    const c = (cor ?? "").trim();
+    if (c.startsWith("#")) {
+        let h = c.slice(1);
+        if (h.length === 3 || h.length === 4) {
+            h = h.split("").map((x) => x + x).join("");
+        }
+        if (h.length >= 6) {
+            const n = parseInt(h.slice(0, 6), 16);
+            if (!Number.isNaN(n)) {
+                return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            }
+        }
+        return null;
+    }
+    const m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function comAlfa(cor: string, alfa: number): string {
+    const rgb = paraRgb(cor);
+    return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alfa})` : cor;
+}
+
+function luminanciaRelativa(cor: string): number {
+    const rgb = paraRgb(cor);
+    if (!rgb) return 0;
+    const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contraste(a: string, b: string): number {
+    const la = luminanciaRelativa(a);
+    const lb = luminanciaRelativa(b);
+    const [claro, escuro] = la > lb ? [la, lb] : [lb, la];
+    return (claro + 0.05) / (escuro + 0.05);
+}
+
+function misturar(a: string, b: string, t: number): string {
+    const ra = paraRgb(a);
+    const rb = paraRgb(b);
+    if (!ra || !rb) return a;
+    const m = ra.map((v, i) => Math.round(v + (rb[i] - v) * t));
+    return `rgb(${m[0]},${m[1]},${m[2]})`;
+}
+
+function garantirContraste(
+    cor: string,
+    fundos: string[],
+    minimo: number,
+    referencia: string
+): string {
+    const ok = (c: string) => fundos.every((f) => contraste(c, f) >= minimo);
+    if (ok(cor)) return cor;
+    for (let t = 0.15; t <= 1.0001; t += 0.15) {
+        const candidata = misturar(cor, referencia, t);
+        if (ok(candidata)) return candidata;
+    }
+    return referencia;
+}
+
+/* ───────────────────────── PALETA DERIVADA DO TEMA ───────────────────────── */
+const CORES_PADRAO: CoresTema = {
+    primary: "#6366F1",
+    primaryDark: "#4F46E5",
+    background: "#0B0A1A",
+    surface: "#15132B",
+    text: "#FFFFFF",
+    textSecondary: "#A8A4C8",
+    border: "#2A2745",
+    success: "#34D399",
+    error: "#F87171",
+};
+
+const ESPECTRO_PADRAO: Espectro = {
+    violet: "#8B5CF6",
+    cyan: "#06B6D4",
+    emerald: "#10B981",
+    amber: "#F59E0B",
+    coral: "#F43F5E",
+    pink: "#EC4899",
+};
+
+function normalizarCores(bruto: Partial<CoresTema> | undefined): CoresTema {
+    const resultado: CoresTema = { ...CORES_PADRAO };
+    (Object.keys(CORES_PADRAO) as (keyof CoresTema)[]).forEach((chave) => {
+        const valor = bruto?.[chave];
+        if (typeof valor === "string" && paraRgb(valor)) {
+            resultado[chave] = valor;
+        } else if (__DEV__) {
+            console.warn(
+                `[Relatorios] Cor "${chave}" ausente ou em formato não suportado. Usando valor padrão.`
+            );
+        }
+    });
+    return resultado;
+}
+
+/**
+ * Mesma lógica da Home e de Transações: o NOME do tema decide a identidade
+ * (no 'colorido' entram as cores extras) e a luminância decide a legibilidade.
+ */
+function criarPaleta(bruto: CoresTema & Partial<Espectro> & { warning?: string }, tema: Tema) {
+    const base = normalizarCores(bruto);
+    const fundo = base.background;
+    const escuro = luminanciaRelativa(base.text) > luminanciaRelativa(fundo);
+    const colorido = tema === "colorido";
+
+    const fundosDeTexto = escuro ? [fundo] : [fundo, base.surface];
+
+    const texto =
+        contraste(base.text, fundo) >= 4.5
+            ? base.text
+            : contraste("#FFFFFF", fundo) >= contraste("#000000", fundo)
+              ? "#FFFFFF"
+              : "#000000";
+
+    const textoSuave = garantirContraste(base.textSecondary, fundosDeTexto, 4.5, texto);
+    const textoFraco = garantirContraste(base.textSecondary, fundosDeTexto, 3.2, texto);
+    const primaria = garantirContraste(base.primary, fundosDeTexto, 3, texto);
+    const verde = garantirContraste(base.success, fundosDeTexto, 3, texto);
+    const vermelho = garantirContraste(base.error, fundosDeTexto, 3, texto);
+    // Amarelo de "atenção" vem do tema (Colors.warning) e é usado como está, sem misturar
+    // com o texto (a mistura deixava o tom apagado nos temas claros).
+    const alertaTema = typeof bruto?.warning === "string" && paraRgb(bruto.warning) ? bruto.warning : null;
+    const amarelo = alertaTema ?? "#FBBF24";
+
+    const cores = {} as Espectro;
+    (Object.keys(ESPECTRO_PADRAO) as (keyof Espectro)[]).forEach((chave) => {
+        const valor = bruto?.[chave];
+        const valida = typeof valor === "string" && paraRgb(valor) ? valor : null;
+        if (colorido && !valida && __DEV__) {
+            console.warn(`[Relatorios] Tema colorido sem a cor "${chave}". Usando valor padrão.`);
+        }
+        cores[chave] = garantirContraste(valida ?? ESPECTRO_PADRAO[chave], fundosDeTexto, 2.4, texto);
+    });
+
+    const ajustar = (cor: string) => garantirContraste(cor, fundosDeTexto, 3, texto);
+
+    const corBrilho = contraste(primaria, fundo) >= 1.6 ? primaria : texto;
+
+    const blobs = colorido
+        ? [
+              { cor: cores.violet, cx: "58%", cy: "22%", rx: "80%", ry: "38%", op: 0.26 },
+              { cor: cores.cyan, cx: "0%", cy: "44%", rx: "62%", ry: "28%", op: 0.18 },
+              { cor: cores.pink, cx: "100%", cy: "12%", rx: "58%", ry: "26%", op: 0.18 },
+          ]
+        : [
+              { cor: corBrilho, cx: "58%", cy: "30%", rx: "80%", ry: "46%", op: escuro ? 0.5 : 0.1 },
+              { cor: corBrilho, cx: "8%", cy: "6%", rx: "60%", ry: "28%", op: escuro ? 0.3 : 0.06 },
+          ];
+
+    const bordaClara = contraste(base.border, base.surface) >= 1.1 ? base.border : comAlfa(texto, 0.14);
+
+    const categoriasEntrada = colorido
+        ? [cores.emerald, cores.cyan, cores.violet]
+        : [verde, ajustar("#1476FD"), ajustar("#6C35F3")];
+
+    const categoriasSaida = colorido
+        ? [cores.coral, cores.amber, cores.pink]
+        : [vermelho, ajustar("#FA982F"), ajustar("#7D47D7")];
+
+    return {
+        tema,
+        colorido,
+        escuro,
+        fundoBase: fundo,
+        texto,
+        textoSuave,
+        textoFraco,
+        divisor: comAlfa(texto, escuro ? 0.12 : 0.1),
+        botaoSuave: comAlfa(texto, 0.07),
+        trilho: comAlfa(texto, escuro ? 0.12 : 0.09),
+
+        cartaoFundo: escuro ? comAlfa(texto, 0.06) : base.surface,
+        cartaoBorda: escuro ? comAlfa(texto, 0.12) : bordaClara,
+
+        primaria,
+        primariaFundo: comAlfa(primaria, 0.16),
+
+        verde,
+        vermelho,
+        vermelhoFundo: comAlfa(vermelho, 0.14),
+        amarelo,
+
+        // Cores semânticas usadas na evolução e nos insights.
+        corEntrada: colorido ? cores.emerald : verde,
+        corSaida: colorido ? cores.coral : vermelho,
+        corSaldo: colorido ? cores.violet : primaria,
+        corNeutra: colorido ? cores.cyan : primaria,
+
+        cores,
+        blobs,
+        corBrilho,
+        corPeriodo: colorido ? cores.cyan : primaria,
+
+        categoriasEntrada,
+        categoriasSaida,
+
+        // Degradês discretos usados só no tema colorido.
+        mesclaEspectro: [cores.violet, cores.cyan, cores.emerald, cores.amber, cores.coral, cores.pink],
+        mesclaEntradas: [cores.emerald, cores.cyan, cores.violet],
+        mesclaSaidas: [cores.coral, cores.amber, cores.pink],
+
+        fonteNumero:
+            escuro && contraste(texto, fundo) >= 7 ? "PlusJakartaExtraLight" : "PlusJakartaMedium",
+    };
+}
+
+type Paleta = ReturnType<typeof criarPaleta>;
+type Estilos = ReturnType<typeof criarEstilos>;
+
+/* ───────────────────────── INSIGHTS ───────────────────────── */
+type EntradaInsights = {
+    linhas: LinhaEvolucao[];
+    movSaidas: MovimentoEvolucao[];
+    entradasCat: { salario: number; extra: number; rendimento: number; total: number };
+    saidasCat: { fixo: number; variavel: number; investimento: number; total: number };
+    investimentoAnterior: number;
+};
+
+/**
+ * Gera os insights em ordem de importância. Os do mês usam os dados da evolução
+ * (mês cheio); os de categoria usam o resumo do período selecionado.
+ */
+function gerarInsights(p: EntradaInsights): Insight[] {
+    const lista: Insight[] = [];
+    const { linhas } = p;
+    if (linhas.length === 0) return lista;
+
+    const i = linhas.length - 1;
+    const atual = linhas[i];
+    const anterior = i > 0 ? linhas[i - 1] : null;
+    const mes = MESES_LONGO[i];
+    const mesAnterior = MESES_LONGO[(i + 11) % 12];
+    const temMovimento = (l: LinhaEvolucao) => l.entradas !== 0 || l.saidas !== 0;
+
+    /* 1. Saldo do mês */
+    if (temMovimento(atual)) {
+        if (atual.saldo > 0) {
+            lista.push({
+                id: "saldo",
+                icone: "wallet-outline",
+                tom: "bom",
+                titulo: `${mes} está no azul`,
+                texto: "Você gastou menos do que recebeu neste mês.",
+                destaque: `+ ${formatarDinheiro(atual.saldo)}`,
+            });
+        } else if (atual.saldo < 0) {
+            lista.push({
+                id: "saldo",
+                icone: "alert-circle-outline",
+                tom: "ruim",
+                titulo: `${mes} está no vermelho`,
+                texto: "Você gastou mais do que recebeu neste mês.",
+                destaque: `- ${formatarDinheiro(Math.abs(atual.saldo))}`,
+            });
+        } else {
+            lista.push({
+                id: "saldo",
+                icone: "swap-vertical-outline",
+                tom: "neutro",
+                titulo: "Mês equilibrado",
+                texto: "Você gastou exatamente o que recebeu.",
+            });
+        }
+    }
+
+    /* 2. Quanto da renda foi guardado */
+    if (atual.entradas > 0 && atual.saldo > 0) {
+        const taxa = (atual.saldo / atual.entradas) * 100;
+        lista.push({
+            id: "poupanca",
+            icone: "leaf-outline",
+            tom: taxa >= 20 ? "bom" : "neutro",
+            titulo: taxa >= 20 ? "Ótima taxa de poupança" : "Quanto você guardou",
+            texto:
+                taxa >= 20
+                    ? "Você guardou uma boa parte do que recebeu."
+                    : "Uma meta comum é guardar 20% da renda.",
+            destaque: `${taxa.toFixed(0)}%`,
+        });
+    }
+
+    /* 3. Gastos x mês anterior */
+    if (anterior && anterior.saidas > 0) {
+        const variacao = ((atual.saidas - anterior.saidas) / anterior.saidas) * 100;
+        if (Math.abs(variacao) < 1) {
+            lista.push({
+                id: "gastos-mes",
+                icone: "remove-outline",
+                tom: "neutro",
+                titulo: "Gastos estáveis",
+                texto: `Seus gastos ficaram iguais aos de ${mesAnterior}.`,
+            });
+        } else if (variacao > 0) {
+            lista.push({
+                id: "gastos-mes",
+                icone: "trending-up",
+                tom: "alerta",
+                titulo: "Seus gastos subiram",
+                texto: `Você gastou mais do que em ${mesAnterior}.`,
+                destaque: `+${variacao.toFixed(0)}%`,
+            });
+        } else {
+            lista.push({
+                id: "gastos-mes",
+                icone: "trending-down",
+                tom: "bom",
+                titulo: "Seus gastos diminuíram",
+                texto: `Você gastou menos do que em ${mesAnterior}.`,
+                destaque: `${variacao.toFixed(0)}%`,
+            });
+        }
+    }
+
+    /* 4. Entradas x mês anterior */
+    if (anterior && anterior.entradas > 0) {
+        const variacao = ((atual.entradas - anterior.entradas) / anterior.entradas) * 100;
+        if (Math.abs(variacao) >= 1) {
+            lista.push({
+                id: "entradas-mes",
+                icone: variacao > 0 ? "arrow-up-circle-outline" : "arrow-down-circle-outline",
+                tom: variacao > 0 ? "bom" : "alerta",
+                titulo: variacao > 0 ? "Você recebeu mais" : "Você recebeu menos",
+                texto: `Suas entradas em comparação com ${mesAnterior}.`,
+                destaque: `${variacao > 0 ? "+" : ""}${variacao.toFixed(0)}%`,
+            });
+        }
+    }
+
+    /* 5. Gastos x média dos meses anteriores */
+    const anteriores = linhas.slice(0, i).filter((l) => l.saidas > 0);
+    if (anteriores.length >= 2 && atual.saidas > 0) {
+        const media = anteriores.reduce((s, l) => s + l.saidas, 0) / anteriores.length;
+        const dif = ((atual.saidas - media) / media) * 100;
+        if (dif >= 10) {
+            lista.push({
+                id: "media",
+                icone: "speedometer-outline",
+                tom: "alerta",
+                titulo: "Gastos acima da sua média",
+                texto: `Você costuma gastar ${formatarDinheiro(media)} por mês.`,
+                destaque: `+${dif.toFixed(0)}%`,
+            });
+        } else if (dif <= -10) {
+            lista.push({
+                id: "media",
+                icone: "speedometer-outline",
+                tom: "bom",
+                titulo: "Gastos abaixo da sua média",
+                texto: `Você costuma gastar ${formatarDinheiro(media)} por mês.`,
+                destaque: `${dif.toFixed(0)}%`,
+            });
+        }
+    }
+
+    /* 6. Maior gasto do mês */
+    const gastosDoMes = p.movSaidas.filter(
+        (m) => mesDoRegistro(m.dataRegistro) === i && Number(m.valor ?? 0) > 0
+    );
+    if (gastosDoMes.length > 0 && atual.saidas > 0) {
+        const maior = gastosDoMes.reduce((a, b) => (Number(b.valor) > Number(a.valor) ? b : a));
+        const parte = (Number(maior.valor) / atual.saidas) * 100;
+        lista.push({
+            id: "maior-gasto",
+            icone: "receipt-outline",
+            tom: "neutro",
+            titulo: `Maior gasto: ${maior.nome || "Saída"}`,
+            texto: `Representa ${parte.toFixed(0)}% das suas saídas do mês.`,
+            destaque: formatarDinheiro(maior.valor),
+        });
+    }
+
+    /* 7. Melhor mês do ano */
+    const comMovimento = linhas.map((l, idx) => ({ l, idx })).filter((x) => temMovimento(x.l));
+    if (comMovimento.length >= 2) {
+        const melhor = comMovimento.reduce((a, b) => (b.l.saldo > a.l.saldo ? b : a));
+        if (melhor.l.saldo > 0) {
+            if (melhor.idx === i) {
+                lista.push({
+                    id: "melhor-mes",
+                    icone: "medal-outline",
+                    tom: "bom",
+                    titulo: "Seu melhor mês do ano",
+                    texto: "Nenhum outro mês teve saldo maior até agora.",
+                    destaque: formatarDinheiro(melhor.l.saldo),
+                });
+            } else {
+                lista.push({
+                    id: "melhor-mes",
+                    icone: "medal-outline",
+                    tom: "neutro",
+                    titulo: `Seu melhor mês foi ${MESES_LONGO[melhor.idx]}`,
+                    texto: "É o mês com o maior saldo do ano até agora.",
+                    destaque: formatarDinheiro(melhor.l.saldo),
+                });
+            }
+        }
+    }
+
+    /* 8. Sequência no azul */
+    let sequencia = 0;
+    for (let k = i; k >= 0; k--) {
+        if (temMovimento(linhas[k]) && linhas[k].saldo > 0) sequencia += 1;
+        else break;
+    }
+    if (sequencia >= 2) {
+        lista.push({
+            id: "sequencia",
+            icone: "flame-outline",
+            tom: "bom",
+            titulo: `${sequencia} meses seguidos no azul`,
+            texto: `De ${MESES_LONGO[i - sequencia + 1]} a ${mes} você gastou menos do que recebeu.`,
+        });
+    }
+
+    /* 9. Principal fonte de renda */
+    const ec = p.entradasCat;
+    if (ec.total > 0) {
+        const fontes = [
+            { nome: "Salário", valor: ec.salario },
+            { nome: "Extra", valor: ec.extra },
+            { nome: "Rendimento", valor: ec.rendimento },
+        ];
+        const maior = fontes.reduce((a, b) => (b.valor > a.valor ? b : a));
+        if (maior.valor > 0) {
+            lista.push({
+                id: "fonte-renda",
+                icone: "cash-outline",
+                tom: "neutro",
+                titulo: `Principal fonte de renda: ${maior.nome}`,
+                texto: "É quem mais pesa nas suas entradas deste período.",
+                destaque: `${((maior.valor / ec.total) * 100).toFixed(0)}%`,
+            });
+        }
+    }
+
+    /* 10. Maior categoria de gasto */
+    const sc = p.saidasCat;
+    if (sc.total > 0) {
+        const cats = [
+            { nome: "Fixo", valor: sc.fixo },
+            { nome: "Variável", valor: sc.variavel },
+            { nome: "Investimento", valor: sc.investimento },
+        ];
+        const maior = cats.reduce((a, b) => (b.valor > a.valor ? b : a));
+        if (maior.valor > 0) {
+            lista.push({
+                id: "cat-gasto",
+                icone: "pie-chart-outline",
+                tom: "neutro",
+                titulo: `Maior categoria de gasto: ${maior.nome}`,
+                texto: "É a que mais pesa nas suas saídas deste período.",
+                destaque: `${((maior.valor / sc.total) * 100).toFixed(0)}%`,
+            });
+        }
+    }
+
+    /* 11. Investimentos x mês anterior */
+    const investAtual = sc.investimento;
+    const investAnt = p.investimentoAnterior;
+    if (investAtual === 0 && investAnt > 0) {
+        lista.push({
+            id: "invest",
+            icone: "analytics-outline",
+            tom: "alerta",
+            titulo: "Você não investiu neste período",
+            texto: `Em ${mesAnterior} você destinou ${formatarDinheiro(investAnt)} para investimentos.`,
+        });
+    } else if (investAnt === 0 && investAtual > 0) {
+        lista.push({
+            id: "invest",
+            icone: "analytics-outline",
+            tom: "bom",
+            titulo: "Você começou a investir",
+            texto: `Você destinou ${formatarDinheiro(investAtual)} para investimentos.`,
+        });
+    } else if (investAtual > 0 && investAnt > 0) {
+        const dif = ((investAtual - investAnt) / investAnt) * 100;
+        lista.push({
+            id: "invest",
+            icone: "analytics-outline",
+            tom: dif > 0 ? "bom" : dif < 0 ? "alerta" : "neutro",
+            titulo:
+                dif > 0
+                    ? "Seus investimentos aumentaram"
+                    : dif < 0
+                      ? "Seus investimentos diminuíram"
+                      : "Seus investimentos se mantiveram",
+            texto: `Em comparação com ${mesAnterior}.`,
+            destaque: dif === 0 ? undefined : `${dif > 0 ? "+" : ""}${dif.toFixed(0)}%`,
+        });
+    }
+
+    return lista;
+}
+
+/* ───────────────────────── COMPONENTES VISUAIS ───────────────────────── */
+function FundoBrilho({ P }: { P: Paleta }) {
+    const { width } = Dimensions.get("window");
+    const respiro = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(respiro, { toValue: 1, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+                Animated.timing(respiro, { toValue: 0, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            ])
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [respiro]);
+
+    const opacidade = respiro.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] });
+
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Animated.View style={{ opacity: opacidade }}>
+                <Svg width={width} height={640}>
+                    <Defs>
+                        {P.blobs.map((b, i) => (
+                            <RadialGradient key={i} id={`brilhoR${i}`} cx={b.cx} cy={b.cy} rx={b.rx} ry={b.ry}>
+                                <Stop offset="0" stopColor={b.cor} stopOpacity={b.op} />
+                                <Stop offset="0.55" stopColor={b.cor} stopOpacity={b.op * 0.35} />
+                                <Stop offset="1" stopColor={P.fundoBase} stopOpacity="0" />
+                            </RadialGradient>
+                        ))}
+                    </Defs>
+                    {P.blobs.map((_, i) => (
+                        <Rect key={i} x={0} y={0} width={width} height={640} fill={`url(#brilhoR${i})`} />
+                    ))}
+                </Svg>
+            </Animated.View>
+        </View>
+    );
+}
+
+function Cartao({
+    children,
+    style,
+    estilos,
+}: {
+    children: ReactNode;
+    style?: StyleProp<ViewStyle>;
+    estilos: Estilos;
+}) {
+    return <View style={[estilos.cartao, style]}>{children}</View>;
+}
+
+/**
+ * Degradê que preenche o elemento pai (que deve ter overflow: 'hidden' e borderRadius).
+ * Só use quando P.colorido for verdadeiro. O `id` precisa ser único para cada degradê na tela.
+ */
+function Mescla({
+    id,
+    cores,
+    opacidade = 1,
+    direcao = "diagonal",
+}: {
+    id: string;
+    cores: string[];
+    opacidade?: number;
+    direcao?: "horizontal" | "diagonal";
+}) {
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Svg width="100%" height="100%">
+                <Defs>
+                    <LinearGradient id={id} x1="0" y1="0" x2="1" y2={direcao === "diagonal" ? "1" : "0"}>
+                        {cores.map((cor, i) => (
+                            <Stop
+                                key={i}
+                                offset={cores.length > 1 ? i / (cores.length - 1) : 0}
+                                stopColor={cor}
+                                stopOpacity={opacidade}
+                            />
+                        ))}
+                    </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+            </Svg>
+        </View>
+    );
+}
+
+/* ───────────────────────── ANEL DE LUZ POR CATEGORIAS ───────────────────────── */
+const CirculoAnimado = Animated.createAnimatedComponent(Circle);
+
+type Segmento = { nome: string; valor: number; cor: string };
+
+/**
+ * Mesmo anel luminoso da Home, mas dividido em trechos: um por categoria.
+ * Na entrada (e a cada mudança de dados) uma faísca percorre o anel e desenha cada trecho.
+ */
+function AnelCategorias({
+    segmentos,
+    total,
+    P,
+    estilos,
+    tamanho = 214,
+    espessura = 14,
+}: {
+    segmentos: Segmento[];
+    total: number;
+    P: Paleta;
+    estilos: Estilos;
+    tamanho?: number;
+    espessura?: number;
+}) {
+    const progresso = useRef(new Animated.Value(0)).current;
+
+    const centro = tamanho / 2;
+    const raio = (tamanho - espessura - 22) / 2; // sobra espaço para o brilho
+    const circunferencia = 2 * Math.PI * raio;
+
+    const validos = total > 0 ? segmentos.filter((s) => s.valor > 0) : [];
+    const brutas = validos.map((s) => s.valor / total);
+    const somaBruta = brutas.reduce((a, b) => a + b, 0);
+    const fator = somaBruta > 1 ? 1 / somaBruta : 1; // nunca passa de uma volta
+    const fracoes = brutas.map((f) => f * fator);
+    const somaFr = fracoes.reduce((a, b) => a + b, 0);
+    const temArco = somaFr > 0.001;
+
+    // Com mais de um trecho, deixa uma frestinha visível entre eles.
+    const folga = validos.length > 1 ? espessura + 3 : 0;
+
+    let acumulado = 0;
+    const pecas = validos.map((s, i) => {
+        const inicioFr = acumulado;
+        acumulado += fracoes[i];
+        const comprimentoTotal = fracoes[i] * circunferencia;
+        const comprimento = Math.max(comprimentoTotal - folga, 0.5);
+        return {
+            cor: s.cor,
+            i,
+            ini: somaFr > 0 ? inicioFr / somaFr : 0,
+            fim: somaFr > 0 ? acumulado / somaFr : 1,
+            comprimento,
+            rotacao: -90 + inicioFr * 360 + ((folga / 2) / circunferencia) * 360,
+        };
+    });
+
+    const corPonto = pecas.length > 0 ? pecas[pecas.length - 1].cor : P.primaria;
+    const assinatura = pecas.map((p) => `${p.cor}:${p.comprimento.toFixed(1)}`).join("|");
+
+    useEffect(() => {
+        let ativo = true;
+
+        AccessibilityInfo.isReduceMotionEnabled().then((reduzir) => {
+            if (!ativo) return;
+            progresso.stopAnimation();
+            if (reduzir || !temArco) {
+                progresso.setValue(1);
+                return;
+            }
+            progresso.setValue(0);
+            Animated.timing(progresso, {
+                toValue: 1,
+                duration: 1000,
+                easing: Easing.bezier(0.2, 0.9, 0.1, 1),
+                useNativeDriver: false, // strokeDashoffset não roda no driver nativo
+            }).start();
+        });
+
+        return () => {
+            ativo = false;
+            progresso.stopAnimation();
+        };
+    }, [assinatura, temArco, progresso]);
+
+    const deslocamento = (p: (typeof pecas)[number]) =>
+        progresso.interpolate({
+            inputRange: [p.ini, Math.max(p.fim, p.ini + 0.001)],
+            outputRange: [p.comprimento, 0],
+            extrapolate: "clamp",
+        });
+    const visivel = (p: (typeof pecas)[number]) =>
+        progresso.interpolate({
+            inputRange: [p.ini, p.ini + 0.01],
+            outputRange: [0, 1],
+            extrapolate: "clamp",
+        });
+
+    const giro = progresso.interpolate({ inputRange: [0, 1], outputRange: ["0deg", `${somaFr * 360}deg`] });
+    const opacidadePonto = progresso.interpolate({
+        inputRange: [0, 0.02, 0.85, 1],
+        outputRange: [0, 1, 1, 0],
+        extrapolate: "clamp",
+    });
+    const opacidadeBrilho = progresso.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 0.75] });
+    const opacidadeCentro = progresso.interpolate({
+        inputRange: [0.3, 0.9],
+        outputRange: [0, 1],
+        extrapolate: "clamp",
+    });
+
+    const intensidadeBrilho = P.escuro ? 0.3 : 0.16;
+
+    // Texto do centro: a categoria que mais pesa.
+    const maior = validos.length > 0 ? validos.reduce((a, b) => (b.valor > a.valor ? b : a)) : null;
+    const pctMaior = maior ? (maior.valor / total) * 100 : 0;
+    const titulo = maior ? (pctMaior > 0 && pctMaior < 1 ? "<1%" : `${Math.round(pctMaior)}%`) : "—";
+    const texto = maior ? maior.nome : "sem dados";
+
+    return (
+        <View
+            style={{ width: tamanho, height: tamanho, alignItems: "center", justifyContent: "center" }}
+            accessible
+            accessibilityLabel={
+                maior
+                    ? validos
+                          .map((s) => `${s.nome} ${Math.round((s.valor / total) * 100)}%`)
+                          .join(", ")
+                    : "Sem dados neste período"
+            }
+        >
+            {temArco && (
+                <Animated.View style={[StyleSheet.absoluteFill, { opacity: opacidadeBrilho }]}>
+                    <Svg width={tamanho} height={tamanho}>
+                        {pecas.map((p) => (
+                            <CirculoAnimado
+                                key={`brilho-${p.i}`}
+                                cx={centro}
+                                cy={centro}
+                                r={raio}
+                                stroke={p.cor}
+                                strokeWidth={espessura + 16}
+                                strokeLinecap="round"
+                                fill="none"
+                                opacity={intensidadeBrilho}
+                                strokeDasharray={`${p.comprimento} ${circunferencia}`}
+                                strokeDashoffset={deslocamento(p)}
+                                rotation={p.rotacao}
+                                origin={`${centro}, ${centro}`}
+                            />
+                        ))}
+                    </Svg>
+                </Animated.View>
+            )}
+
+            <Svg width={tamanho} height={tamanho}>
+                <Circle cx={centro} cy={centro} r={raio} stroke={P.trilho} strokeWidth={espessura} fill="none" />
+                {temArco &&
+                    pecas.map((p) => (
+                        <CirculoAnimado
+                            key={`peca-${p.i}`}
+                            cx={centro}
+                            cy={centro}
+                            r={raio}
+                            stroke={p.cor}
+                            strokeWidth={espessura}
+                            strokeLinecap="round"
+                            fill="none"
+                            opacity={visivel(p)}
+                            strokeDasharray={`${p.comprimento} ${circunferencia}`}
+                            strokeDashoffset={deslocamento(p)}
+                            rotation={p.rotacao}
+                            origin={`${centro}, ${centro}`}
+                        />
+                    ))}
+            </Svg>
+
+            {/* ponto de luz: percorre o anel e some ao terminar */}
+            {temArco && (
+                <Animated.View
+                    pointerEvents="none"
+                    style={[StyleSheet.absoluteFill, { opacity: opacidadePonto, transform: [{ rotate: giro }] }]}
+                >
+                    <Svg width={tamanho} height={tamanho}>
+                        <Circle cx={centro} cy={centro - raio} r={17} fill={corPonto} opacity={P.escuro ? 0.3 : 0.2} />
+                        <Circle cx={centro} cy={centro - raio} r={8} fill="#FFFFFF" stroke={corPonto} strokeWidth={3} />
+                    </Svg>
+                </Animated.View>
+            )}
+
+            <Animated.View style={[estilos.anelCentro, { opacity: temArco ? opacidadeCentro : 1 }]}>
+                <Text style={estilos.anelTitulo}>{titulo}</Text>
+                <Text style={estilos.anelTexto} numberOfLines={1}>{texto}</Text>
+            </Animated.View>
+        </View>
+    );
+}
+
+/* ───────────────────────── GRÁFICOS DA EVOLUÇÃO MENSAL ───────────────────────── */
+function GraficoEvolucao({
+    linhas,
+    modo,
+    selecionado,
+    onSelecionar,
+    P,
+}: {
+    linhas: LinhaEvolucao[];
+    modo: Exclude<ModoVisao, "tabela">;
+    selecionado: number;
+    onSelecionar: (indice: number) => void;
+    P: Paleta;
+}) {
+    const [largura, setLargura] = useState(0);
+
+    const altura = 214;
+    const pad = { t: 14, r: 8, b: 28, l: 46 };
+    const n = linhas.length;
+
+    const series =
+        modo === "saldo"
+            ? [{ chave: "saldo" as const, cor: P.corSaldo }]
+            : [
+                  { chave: "entradas" as const, cor: P.corEntrada },
+                  { chave: "saidas" as const, cor: P.corSaida },
+              ];
+
+    // Escala vertical com números "redondos".
+    const valores = series.flatMap((s) => linhas.map((l) => l[s.chave]));
+    const maxV = Math.max(0, ...valores);
+    const minV = Math.min(0, ...valores);
+    let passo = passoBonito((maxV - minV) / 4);
+    let hi = Math.ceil(maxV / passo) * passo;
+    let lo = Math.floor(minV / passo) * passo;
+    if (hi === lo) {
+        hi = 1;
+        lo = 0;
+        passo = 1;
+    }
+    const quantidadeTicks = Math.round((hi - lo) / passo);
+    const ticks = Array.from({ length: quantidadeTicks + 1 }, (_, k) => lo + k * passo);
+
+    const innerW = Math.max(largura - pad.l - pad.r, 1);
+    const innerH = altura - pad.t - pad.b;
+    const slot = innerW / n;
+    const xCentro = (i: number) => pad.l + slot * (i + 0.5);
+    const y = (v: number) => pad.t + ((hi - v) / (hi - lo)) * innerH;
+    const yZero = y(0);
+
+    const fonteMes = n > 8 ? 9 : 10;
+    const larguraBarra = Math.min(slot * 0.3, 14);
+
+    return (
+        <View
+            style={{ height: altura }}
+            onLayout={(e) => setLargura(e.nativeEvent.layout.width)}
+            accessible
+            accessibilityLabel={`Gráfico de ${modo} da evolução mensal`}
+        >
+            {largura > 0 && (
+                <Svg width={largura} height={altura}>
+                    <Defs>
+                        <LinearGradient id="areaEntradas" x1="0" y1="0" x2="0" y2="1">
+                            <Stop offset="0" stopColor={P.corEntrada} stopOpacity={0.26} />
+                            <Stop offset="1" stopColor={P.corEntrada} stopOpacity={0} />
+                        </LinearGradient>
+                        <LinearGradient id="areaSaidas" x1="0" y1="0" x2="0" y2="1">
+                            <Stop offset="0" stopColor={P.corSaida} stopOpacity={0.22} />
+                            <Stop offset="1" stopColor={P.corSaida} stopOpacity={0} />
+                        </LinearGradient>
+                    </Defs>
+
+                    {/* mês selecionado */}
+                    <Rect
+                        x={pad.l + slot * selecionado + 1}
+                        y={pad.t - 6}
+                        width={Math.max(slot - 2, 1)}
+                        height={innerH + 12}
+                        rx={10}
+                        fill={comAlfa(P.texto, 0.07)}
+                    />
+
+                    {/* grade e valores do eixo */}
+                    {ticks.map((t, k) => (
+                        <Line
+                            key={`g${k}`}
+                            x1={pad.l}
+                            x2={largura - pad.r}
+                            y1={y(t)}
+                            y2={y(t)}
+                            stroke={P.divisor}
+                            strokeWidth={StyleSheet.hairlineWidth}
+                        />
+                    ))}
+                    {ticks.map((t, k) => (
+                        <SvgText
+                            key={`l${k}`}
+                            x={pad.l - 7}
+                            y={y(t) + 3}
+                            fontSize={9}
+                            fontFamily="PlusJakartaMedium"
+                            fill={P.textoFraco}
+                            textAnchor="end"
+                        >
+                            {compacto(t)}
+                        </SvgText>
+                    ))}
+
+                    {lo < 0 && (
+                        <Line
+                            x1={pad.l}
+                            x2={largura - pad.r}
+                            y1={yZero}
+                            y2={yZero}
+                            stroke={P.textoFraco}
+                            strokeWidth={1}
+                            opacity={0.6}
+                        />
+                    )}
+
+                    {/* BARRAS */}
+                    {modo === "barras" &&
+                        linhas.map((l, i) => {
+                            const barras = [
+                                { v: l.entradas, cor: P.corEntrada, dx: -larguraBarra - 1 },
+                                { v: l.saidas, cor: P.corSaida, dx: 1 },
+                            ];
+                            return barras.map((b, k) => {
+                                if (b.v === 0) return null;
+                                const yv = y(b.v);
+                                const h = Math.max(Math.abs(yZero - yv), 2);
+                                return (
+                                    <Rect
+                                        key={`b${i}-${k}`}
+                                        x={xCentro(i) + b.dx}
+                                        y={b.v >= 0 ? yZero - h : yZero}
+                                        width={larguraBarra}
+                                        height={h}
+                                        rx={4}
+                                        fill={b.cor}
+                                        opacity={i === selecionado ? 1 : 0.75}
+                                    />
+                                );
+                            });
+                        })}
+
+                    {/* LINHAS (entradas e saídas) */}
+                    {modo === "linhas" &&
+                        series.map((s) => {
+                            const pts = linhas.map((l, i) => ({ x: xCentro(i), y: y(l[s.chave]) }));
+                            return (
+                                <Path
+                                    key={`a-${s.chave}`}
+                                    d={
+                                        pts.length > 1
+                                            ? `${caminhoSuave(pts)} L${pts[pts.length - 1].x},${yZero} L${pts[0].x},${yZero} Z`
+                                            : ""
+                                    }
+                                    fill={s.chave === "entradas" ? "url(#areaEntradas)" : "url(#areaSaidas)"}
+                                />
+                            );
+                        })}
+                    {modo === "linhas" &&
+                        series.map((s) => {
+                            const pts = linhas.map((l, i) => ({ x: xCentro(i), y: y(l[s.chave]) }));
+                            return (
+                                <Path
+                                    key={`p-${s.chave}`}
+                                    d={pts.length > 1 ? caminhoSuave(pts) : ""}
+                                    stroke={s.cor}
+                                    strokeWidth={2.5}
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    fill="none"
+                                />
+                            );
+                        })}
+                    {modo === "linhas" &&
+                        series.map((s) =>
+                            linhas.map((l, i) => (
+                                <Circle
+                                    key={`d-${s.chave}-${i}`}
+                                    cx={xCentro(i)}
+                                    cy={y(l[s.chave])}
+                                    r={i === selecionado ? 5 : 3}
+                                    fill={s.cor}
+                                    stroke={i === selecionado ? P.fundoBase : "none"}
+                                    strokeWidth={2}
+                                />
+                            ))
+                        )}
+
+                    {/* SALDO */}
+                    {modo === "saldo" && (() => {
+                        const pts = linhas.map((l, i) => ({ x: xCentro(i), y: y(l.saldo) }));
+                        return (
+                            <>
+                                {pts.length > 1 && (
+                                    <Path
+                                        d={`${caminhoSuave(pts)} L${pts[pts.length - 1].x},${yZero} L${pts[0].x},${yZero} Z`}
+                                        fill={comAlfa(P.corSaldo, 0.14)}
+                                    />
+                                )}
+                                {pts.length > 1 && (
+                                    <Path
+                                        d={caminhoSuave(pts)}
+                                        stroke={P.corSaldo}
+                                        strokeWidth={2.5}
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        fill="none"
+                                    />
+                                )}
+                                {linhas.map((l, i) => (
+                                    <Circle
+                                        key={`s${i}`}
+                                        cx={pts[i].x}
+                                        cy={pts[i].y}
+                                        r={i === selecionado ? 5.5 : 3.5}
+                                        fill={l.saldo >= 0 ? P.corEntrada : P.corSaida}
+                                        stroke={i === selecionado ? P.fundoBase : "none"}
+                                        strokeWidth={2}
+                                    />
+                                ))}
+                            </>
+                        );
+                    })()}
+
+                    {/* meses */}
+                    {linhas.map((l, i) => (
+                        <SvgText
+                            key={`m${i}`}
+                            x={xCentro(i)}
+                            y={altura - 9}
+                            fontSize={fonteMes}
+                            fontFamily={i === selecionado ? "PlusJakartaBold" : "PlusJakartaMedium"}
+                            fill={i === selecionado ? P.texto : P.textoSuave}
+                            textAnchor="middle"
+                        >
+                            {l.mes}
+                        </SvgText>
+                    ))}
+
+                    {/* toque: escolhe o mês */}
+                    {linhas.map((_, i) => (
+                        <Rect
+                            key={`t${i}`}
+                            x={pad.l + slot * i}
+                            y={0}
+                            width={slot}
+                            height={altura}
+                            fill="transparent"
+                            onPress={() => onSelecionar(i)}
+                        />
+                    ))}
+                </Svg>
+            )}
+        </View>
+    );
+}
+
+/* ───────────────────────── TELA ───────────────────────── */
 export default function Relatorios() {
 
-    const { Colors } = useTheme();
+    // O contexto entrega o nome do tema e a paleta; a tela valida o nome
+    // e deriva toda a aparência dele. Mudou o tema → useMemo recalcula tudo.
+    const { tema, Colors, carregando: carregandoTema } = useTheme();
+    const temaAtivo = validarTema(tema);
 
-    const styles = useMemo(
-        () => criarStyles(Colors),
-        [Colors]
-    );
+    const P = useMemo(() => criarPaleta(Colors, temaAtivo), [Colors, temaAtivo]);
+    const styles = useMemo(() => criarEstilos(P), [P]);
+
+    const [fontsLoaded] = useFonts({
+        PlusJakartaExtraLight: require("../../assets/fonts/PlusJakartaSans-ExtraLight.ttf"),
+        PlusJakartaMedium: require("../../assets/fonts/PlusJakartaSans-Medium.ttf"),
+        PlusJakartaBold: require("../../assets/fonts/PlusJakartaSans-Bold.ttf"),
+        PlusJakartaSemiBold: require("../../assets/fonts/PlusJakartaSans-SemiBold.ttf"),
+    });
 
     //////////////////
     // ESTADOS
     //////////////////
 
     const [token, setToken] = useState("");
+    const [chatAberto, setChatAberto] = useState(false);
     const [erro, setErro] = useState("");
     const [carregando, setCarregando] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
     const requestId = useRef(0);
 
-    //////////////////
-    // ESTADOS ENTRADAS
-    //////////////////
-
+    // Entradas do período
     const [valorTotalEntrada, setValorTotalEntrada] = useState("");
     const [valorSalario, setValorSalario] = useState("");
     const [valorExtra, setValorExtra] = useState("");
     const [valorRendimento, setValorRendimento] = useState("");
 
-    const [mostrarMsgEntrada, setMostrarMsgEntrada] = useState(false);
-    const [titleEntrada, setTitleEntrada] = useState("");
-    const [msgEntrada, setMsgEntrada] = useState("");
-
-    //////////////////
-    // ESTADOS SAÍDAS
-    //////////////////
-
+    // Saídas do período
     const [valorTotalSaida, setValorTotalSaida] = useState("");
     const [valorFixo, setValorFixo] = useState("");
     const [valorVariavel, setValorVariavel] = useState("");
     const [valorInvestimento, setValorInvestimento] = useState("");
 
-    const [mostrarMsgSaida, setMostrarMsgSaida] = useState(false);
-    const [titleGasto, setTitleGasto] = useState("");
-    const [msgSaida, setMsgSaida] = useState("");
+    // Investimento do mês anterior (usado nos insights)
+    const [investimentoAnterior, setInvestimentoAnterior] = useState(0);
 
-    //////////////////
-    // ESTADOS INVESTIMENTO
-    //////////////////
+    // Evolução mensal
+    const [evolucaoEntradas, setEvolucaoEntradas] = useState<MovimentoEvolucao[]>([]);
+    const [evolucaoSaidas, setEvolucaoSaidas] = useState<MovimentoEvolucao[]>([]);
+    const [erroEvolucao, setErroEvolucao] = useState("");
+    const requestIdEvolucao = useRef(0);
+    const [modoVisao, setModoVisao] = useState<ModoVisao>("linhas");
+    const [mesSelecionado, setMesSelecionado] = useState<number | null>(null);
 
-    const [mostrarMsgInvestimentos, setMostrarMsgInvestimentos] = useState(false);
-    const [titleInvestimentos, setTitleInvestimentos] = useState("");
-    const [msgInvestimentos, setMsgInvestimentos] = useState("");
-
-    //////////////////
-    // SALDO DO MÊS
-    //////////////////
-
-    const [mostrarMsgSaldo, setMostrarMsgSaldo] = useState(false);
-    const [titleSaldo, setTitleSaldo] = useState("");
-    const [msgSaldo, setMsgSaldo] = useState("");
-    const [tipoSaldo, setTipoSaldo] = useState(false);
+    // Insights
+    const [verTodosInsights, setVerTodosInsights] = useState(false);
 
     const { data, setData } = useData();
 
@@ -107,58 +1319,6 @@ export default function Relatorios() {
     );
 
     const [mostrarPicker, setMostrarPicker] = useState(false);
-
-    //////////////////
-    // DADOS DOS GRÁFICOS
-    //////////////////
-
-    const dadosEntradas = [
-        {
-            nome: "Salário",
-            porcentagem: Number(
-                formatarPorcentagem(valorTotalEntrada, valorSalario)
-            ),
-            cor: Colors.success,
-        },
-        {
-            nome: "Extra",
-            porcentagem: Number(
-                formatarPorcentagem(valorTotalEntrada, valorExtra)
-            ),
-            cor: "#1476FD",
-        },
-        {
-            nome: "Rendimento",
-            porcentagem: Number(
-                formatarPorcentagem(valorTotalEntrada, valorRendimento)
-            ),
-            cor: "#6C35F3",
-        },
-    ];
-
-    const dadosSaidas = [
-        {
-            nome: "Fixo",
-            porcentagem: Number(
-                formatarPorcentagem(valorTotalSaida, valorFixo)
-            ),
-            cor: Colors.error,
-        },
-        {
-            nome: "Variável",
-            porcentagem: Number(
-                formatarPorcentagem(valorTotalSaida, valorVariavel)
-            ),
-            cor: "#FA982F",
-        },
-        {
-            nome: "Investimento",
-            porcentagem: Number(
-                formatarPorcentagem(valorTotalSaida, valorInvestimento)
-            ),
-            cor: "#7D47D7",
-        },
-    ];
 
     //////////////////
     // REQUISIÇÕES
@@ -213,208 +1373,49 @@ export default function Relatorios() {
             // Ignora respostas antigas caso o período tenha sido alterado.
             if (idAtual !== requestId.current) return;
 
-            //////////////////
-            // ENTRADAS
-            //////////////////
-
             setValorTotalEntrada(String(entradas.valorTotal ?? 0));
             setValorSalario(String(entradas.valorSalario ?? 0));
             setValorExtra(String(entradas.valorExtra ?? 0));
             setValorRendimento(String(entradas.valorRendimento ?? 0));
 
-            const salario = Number(entradas.valorSalario ?? 0);
-            const extra = Number(entradas.valorExtra ?? 0);
-            const rendimento = Number(entradas.valorRendimento ?? 0);
-            const totalEntradas = Number(entradas.valorTotal ?? 0);
-
-            if (totalEntradas <= 0) {
-                setMostrarMsgEntrada(false);
-            } else if (
-                salario >= extra &&
-                salario >= rendimento
-            ) {
-                setMostrarMsgEntrada(true);
-                setTitleEntrada("Sua principal fonte de renda é o salário.");
-                setMsgEntrada(
-                    `O salário representa ${formatarPorcentagemFormatada(
-                        totalEntradas,
-                        salario
-                    )} das suas entradas neste mês.`
-                );
-            } else if (
-                extra >= salario &&
-                extra >= rendimento
-            ) {
-                setMostrarMsgEntrada(true);
-                setTitleEntrada(
-                    "Você recebe mais dinheiro de serviços extras."
-                );
-                setMsgEntrada(
-                    `Os extras representam ${formatarPorcentagemFormatada(
-                        totalEntradas,
-                        extra
-                    )} das suas entradas neste mês.`
-                );
-            } else {
-                setMostrarMsgEntrada(true);
-                setTitleEntrada(
-                    "Você recebe mais dinheiro de rendimentos."
-                );
-                setMsgEntrada(
-                    `Os rendimentos representam ${formatarPorcentagemFormatada(
-                        totalEntradas,
-                        rendimento
-                    )} das suas entradas neste mês.`
-                );
-            }
-
-            //////////////////
-            // SAÍDAS
-            //////////////////
-
             setValorTotalSaida(String(saidas.valorTotal ?? 0));
             setValorFixo(String(saidas.valorFixo ?? 0));
             setValorVariavel(String(saidas.valorVariavel ?? 0));
-            setValorInvestimento(
-                String(saidas.valorInvestimentos ?? 0)
-            );
+            setValorInvestimento(String(saidas.valorInvestimentos ?? 0));
 
-            const fixo = Number(saidas.valorFixo ?? 0);
-            const variavel = Number(saidas.valorVariavel ?? 0);
-            const investimentoAtual = Number(
-                saidas.valorInvestimentos ?? 0
-            );
-            const totalSaidas = Number(saidas.valorTotal ?? 0);
-
-            if (totalSaidas <= 0) {
-                setMostrarMsgSaida(false);
-            } else if (
-                fixo >= variavel &&
-                fixo >= investimentoAtual
-            ) {
-                setMostrarMsgSaida(true);
-                setTitleGasto("Sua maior categoria de gastos é a fixa.");
-                setMsgSaida(
-                    `Os gastos fixos representam ${formatarPorcentagemFormatada(
-                        totalSaidas,
-                        fixo
-                    )} das suas saídas neste mês.`
-                );
-            } else if (
-                variavel >= fixo &&
-                variavel >= investimentoAtual
-            ) {
-                setMostrarMsgSaida(true);
-                setTitleGasto(
-                    "Você gasta mais com valores variáveis."
-                );
-                setMsgSaida(
-                    `Os gastos variáveis representam ${formatarPorcentagemFormatada(
-                        totalSaidas,
-                        variavel
-                    )} das suas saídas neste mês.`
-                );
-            } else {
-                setMostrarMsgSaida(true);
-                setTitleGasto(
-                    "Você gasta mais com investimentos."
-                );
-                setMsgSaida(
-                    `Os investimentos representam ${formatarPorcentagemFormatada(
-                        totalSaidas,
-                        investimentoAtual
-                    )} das suas saídas neste mês.`
-                );
-            }
-
-            //////////////////
-            // COMPARAÇÃO DE INVESTIMENTOS
-            //////////////////
-
-            const investimentoAnterior = Number(
-                investimento.valorInvestimentos ?? 0
-            );
-
-            const atual = Number(
-                saidas.valorInvestimentos ?? 0
-            );
-
-            if (atual === 0 && investimentoAnterior === 0) {
-                setMostrarMsgInvestimentos(false);
-                setTitleInvestimentos("");
-                setMsgInvestimentos("");
-            } else if (atual === 0 && investimentoAnterior > 0) {
-                setMostrarMsgInvestimentos(true);
-                setTitleInvestimentos("Você não investiu neste mês.");
-                setMsgInvestimentos(
-                    `No mês anterior, você destinou ${formatarDinheiro(
-                        investimentoAnterior
-                    )} para investimentos.`
-                );
-            } else if (investimentoAnterior === 0 && atual > 0) {
-                setMostrarMsgInvestimentos(true);
-                setTitleInvestimentos(
-                    "Você começou a investir neste período."
-                );
-                setMsgInvestimentos(
-                    `Você destinou ${formatarDinheiro(
-                        atual
-                    )} para investimentos. Como o mês anterior não teve investimentos, não há uma porcentagem de aumento a calcular.`
-                );
-            } else {
-                const diferencaValue =
-                    ((atual - investimentoAnterior) /
-                        investimentoAnterior) *
-                    100;
-
-                const percentual = Math.abs(diferencaValue)
-                    .toFixed(2)
-                    .replace(".", ",");
-
-                setMostrarMsgInvestimentos(true);
-
-                if (diferencaValue > 0) {
-                    setTitleInvestimentos(
-                        "Seus investimentos aumentaram."
-                    );
-                    setMsgInvestimentos(
-                        `Você destinou ${percentual}% a mais para investimentos em comparação com ${formatarMes(
-                            dataReferencia
-                        )}.`
-                    );
-                } else if (diferencaValue < 0) {
-                    setTitleInvestimentos(
-                        "Seus investimentos diminuíram."
-                    );
-                    setMsgInvestimentos(
-                        `Você destinou ${percentual}% a menos para investimentos em comparação com ${formatarMes(
-                            dataReferencia
-                        )}.`
-                    );
-                } else {
-                    setTitleInvestimentos(
-                        "Seus investimentos se mantiveram."
-                    );
-                    setMsgInvestimentos(
-                        `Você destinou o mesmo valor para investimentos que em ${formatarMes(
-                            dataReferencia
-                        )}.`
-                    );
-                }
-            }
+            setInvestimentoAnterior(Number(investimento.valorInvestimentos ?? 0));
         } catch (error) {
             if (idAtual === requestId.current) {
                 console.error("Erro ao carregar relatório:", error);
-                setErro(
-                    "Não foi possível atualizar os dados financeiros."
-                );
+                setErro("Não foi possível atualizar os dados financeiros.");
             }
         } finally {
             if (idAtual === requestId.current) {
                 setCarregando(false);
             }
         }
-    }, [token, requisicaoPost, dataReferencia]);
+    }, [token, requisicaoPost]);
+
+    const carregarEvolucao = useCallback(async () => {
+        if (!token) return;
+
+        const idAtual = ++requestIdEvolucao.current;
+        setErroEvolucao("");
+
+        try {
+            const resposta = await requisicaoPost<EvolucaoMensalDados>("/api/evolucaoMensal");
+
+            if (idAtual !== requestIdEvolucao.current) return;
+
+            setEvolucaoEntradas(resposta.entradas ?? []);
+            setEvolucaoSaidas(resposta.saidas ?? []);
+        } catch (error) {
+            if (idAtual === requestIdEvolucao.current) {
+                console.error("Erro ao carregar evolução mensal:", error);
+                setErroEvolucao("Não foi possível carregar a evolução mensal.");
+            }
+        }
+    }, [token, requisicaoPost]);
 
     //////////////////
     // RECUPERAR TOKEN
@@ -462,8 +1463,126 @@ export default function Relatorios() {
     }, [token, dataReferencia, refreshKey, carregarDashboard]);
 
     useEffect(() => {
-        saldoMes();
-    }, [valorTotalEntrada, valorTotalSaida]);
+        if (token) {
+            carregarEvolucao();
+        }
+    }, [token, dataReferencia, refreshKey, carregarEvolucao]);
+
+    // Ao trocar o período, volta a destacar o último mês da tabela/gráfico.
+    useEffect(() => {
+        setMesSelecionado(null);
+    }, [dataReferencia]);
+
+    // Lembra qual visão da evolução o usuário prefere.
+    useEffect(() => {
+        SecureStore.getItemAsync(CHAVE_VISAO)
+            .then((salvo) => {
+                if (salvo && MODOS_VISAO.some((m) => m.id === salvo)) {
+                    setModoVisao(salvo as ModoVisao);
+                }
+            })
+            .catch(() => {});
+    }, []);
+
+    function escolherVisao(modo: ModoVisao) {
+        setModoVisao(modo);
+        SecureStore.setItemAsync(CHAVE_VISAO, modo).catch(() => {});
+    }
+
+    //////////////////
+    // EVOLUÇÃO: UMA LINHA POR MÊS (JANEIRO ATÉ O MÊS SELECIONADO)
+    //////////////////
+
+    const linhasEvolucao = useMemo<LinhaEvolucao[]>(() => {
+        const ultimoMes = dataReferencia.getMonth();
+        const somar = (lista: MovimentoEvolucao[]) => {
+            const totais = new Array(12).fill(0);
+            lista.forEach((m) => {
+                const mes = mesDoRegistro(m.dataRegistro);
+                if (mes >= 0 && mes < 12) totais[mes] += Number(m.valor ?? 0);
+            });
+            return totais;
+        };
+        const ent = somar(evolucaoEntradas);
+        const sai = somar(evolucaoSaidas);
+
+        return Array.from({ length: ultimoMes + 1 }, (_, i) => ({
+            mes: MESES_ABREV[i],
+            entradas: ent[i],
+            saidas: sai[i],
+            saldo: ent[i] - sai[i],
+        }));
+    }, [evolucaoEntradas, evolucaoSaidas, dataReferencia]);
+
+    const semMovimentoNoAno = linhasEvolucao.every((l) => l.entradas === 0 && l.saidas === 0);
+
+    const indiceSelecionado =
+        mesSelecionado !== null && mesSelecionado < linhasEvolucao.length
+            ? mesSelecionado
+            : linhasEvolucao.length - 1;
+    const linhaSelecionada = linhasEvolucao[indiceSelecionado];
+
+    const totalAno = useMemo(
+        () =>
+            linhasEvolucao.reduce(
+                (acc, l) => ({
+                    entradas: acc.entradas + l.entradas,
+                    saidas: acc.saidas + l.saidas,
+                    saldo: acc.saldo + l.saldo,
+                }),
+                { entradas: 0, saidas: 0, saldo: 0 }
+            ),
+        [linhasEvolucao]
+    );
+
+    //////////////////
+    // INSIGHTS
+    //////////////////
+
+    const insights = useMemo(
+        () =>
+            gerarInsights({
+                linhas: linhasEvolucao,
+                movSaidas: evolucaoSaidas,
+                entradasCat: {
+                    salario: Number(valorSalario) || 0,
+                    extra: Number(valorExtra) || 0,
+                    rendimento: Number(valorRendimento) || 0,
+                    total: Number(valorTotalEntrada) || 0,
+                },
+                saidasCat: {
+                    fixo: Number(valorFixo) || 0,
+                    variavel: Number(valorVariavel) || 0,
+                    investimento: Number(valorInvestimento) || 0,
+                    total: Number(valorTotalSaida) || 0,
+                },
+                investimentoAnterior,
+            }),
+        [
+            linhasEvolucao,
+            evolucaoSaidas,
+            valorSalario,
+            valorExtra,
+            valorRendimento,
+            valorTotalEntrada,
+            valorFixo,
+            valorVariavel,
+            valorInvestimento,
+            valorTotalSaida,
+            investimentoAnterior,
+        ]
+    );
+
+    const insightsVisiveis = verTodosInsights ? insights : insights.slice(0, 4);
+
+    function corDoTom(tom: TomInsight): string {
+        switch (tom) {
+            case "bom": return P.corEntrada;
+            case "ruim": return P.corSaida;
+            case "alerta": return P.amarelo;
+            default: return P.corNeutra;
+        }
+    }
 
     //////////////////
     // SELEÇÃO DE DATA
@@ -508,122 +1627,6 @@ export default function Relatorios() {
         );
 
     //////////////////
-    // FORMATAÇÕES
-    //////////////////
-
-    function formatarData(date: Date): string {
-        const month = date.toLocaleDateString("pt-br", {
-            month: "long",
-        });
-
-        const year = date.getFullYear();
-
-        return (
-            month.charAt(0).toUpperCase() +
-            month.slice(1) +
-            " " +
-            year
-        );
-    }
-
-    function formatarMes(data: Date): string {
-        const numberMonth = data.getMonth();
-
-        const nomeMonth = new Date(
-            data.getFullYear(),
-            numberMonth - 1
-        ).toLocaleDateString("pt-br", {
-            month: "long",
-        });
-
-        return nomeMonth;
-    }
-
-    function formatarDinheiro(
-        valor: string | number | null | undefined
-    ): string {
-        const numero = Number(valor ?? 0);
-
-        return (Number.isFinite(numero) ? numero : 0).toLocaleString(
-            "pt-BR",
-            {
-                style: "currency",
-                currency: "BRL",
-            }
-        );
-    }
-
-    function formatarPorcentagem(
-        valorTotal: string | number | null | undefined,
-        valorParte: string | number | null | undefined
-    ): string {
-        const numeroValorTotal = Number(valorTotal ?? 0);
-        const numeroValorParte = Number(valorParte ?? 0);
-
-        if (numeroValorTotal <= 0) return "0";
-
-        const percentual =
-            Number((numeroValorParte / numeroValorTotal) * 100);
-
-        return String(percentual);
-    }
-
-    function formatarPorcentagemFormatada(
-        valorTotal: string | number | null | undefined,
-        valorParte: string | number | null | undefined
-    ): string {
-        const numeroValorTotal = Number(valorTotal ?? 0);
-        const numeroValorParte = Number(valorParte ?? 0);
-
-        if (numeroValorTotal <= 0) return "0%";
-
-        const percentual = (
-            (numeroValorParte / numeroValorTotal) *
-            100
-        ).toFixed(2);
-
-        return `${percentual}%`;
-    }
-
-    //////////////////
-    // ANÁLISE DO SALDO
-    //////////////////
-
-    function saldoMes() {
-        const diferenca =
-            Number(valorTotalEntrada) - Number(valorTotalSaida);
-
-        if (diferenca > 0) {
-            setMostrarMsgSaldo(true);
-            setTitleSaldo("Você teve um bom mês!");
-            setMsgSaldo(
-                `Seu saldo positivo foi de ${formatarDinheiro(diferenca)}`
-            );
-            setTipoSaldo(true);
-        } else if (
-            diferenca === 0 &&
-            Number(valorTotalEntrada) !== 0 &&
-            Number(valorTotalSaida) !== 0
-        ) {
-            setMostrarMsgSaldo(true);
-            setTitleSaldo("Você teve um mês neutro.");
-            setMsgSaldo("Você gastou aquilo que ganhou.");
-            setTipoSaldo(true);
-        } else if (diferenca < 0) {
-            setMostrarMsgSaldo(true);
-            setTitleSaldo("Você teve um mau mês.");
-            setMsgSaldo(
-                `Seu saldo negativo foi de ${formatarDinheiro(
-                    Math.abs(diferenca)
-                )}`
-            );
-            setTipoSaldo(false);
-        } else {
-            setMostrarMsgSaldo(false);
-        }
-    }
-
-    //////////////////
     // RENDERIZAR CATEGORIA
     //////////////////
 
@@ -663,38 +1666,110 @@ export default function Relatorios() {
         </View>
     );
 
+    /** Cabeçalho de seção: ícone circular + títulos + total. */
+    const renderizarCabecalhoSecao = (
+        id: string,
+        icone: keyof typeof Ionicons.glyphMap,
+        cor: string,
+        titulo: string,
+        subtitulo: string,
+        total: string
+    ) => (
+        <View style={styles.sectionHeader}>
+            <View style={styles.sectionTitleGroup}>
+                <View style={[styles.sectionIcon, { backgroundColor: comAlfa(cor, 0.14) }]}>
+                    {P.colorido && (
+                        <Mescla id={id} cores={[cor, P.cores.pink]} opacidade={0.22} />
+                    )}
+                    <Ionicons name={icone} size={20} color={cor} />
+                </View>
+
+                <View style={styles.sectionTitleTexts}>
+                    <Text style={styles.sectionTitle}>{titulo}</Text>
+                    <Text style={styles.sectionSubtitle}>{subtitulo}</Text>
+                </View>
+            </View>
+
+            <View style={styles.totalContainer}>
+                <Text style={styles.totalCaption}>TOTAL</Text>
+                <Text style={[styles.sectionTotal, { color: cor }]}>
+                    {formatarDinheiro(total)}
+                </Text>
+            </View>
+        </View>
+    );
+
+    //////////////////
+    // CARREGAMENTO DE FONTES / TEMA
+    //////////////////
+
+    if (!fontsLoaded || carregandoTema) {
+        return (
+            <View style={[styles.container, styles.loadingScreen]}>
+                <ActivityIndicator size="large" color={P.primaria} />
+            </View>
+        );
+    }
+
     //////////////////
     // TELA
     //////////////////
 
     return (
         <View style={styles.container}>
+            <FundoBrilho P={P} />
+
             <ScrollView
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
             >
+                {/* CONSULTOR FINANCEIRO (abre o chat) */}
+
+                <Pressable
+                    style={styles.botaoConsultor}
+                    onPress={() => setChatAberto(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Conversar com o consultor financeiro"
+                >
+                    {P.colorido && (
+                        <Mescla
+                            id="botaoConsultor"
+                            cores={[P.cores.violet, P.cores.pink]}
+                            opacidade={0.12}
+                            direcao="horizontal"
+                        />
+                    )}
+                    <View style={styles.botaoConsultorIcone}>
+                        <Ionicons name="sparkles" size={18} color={P.primaria} />
+                    </View>
+                    <Text style={styles.botaoConsultorTexto} numberOfLines={1}>
+                        Converse com seu consultor financeiro
+                    </Text>
+                    <Ionicons name="chevron-forward" size={18} color={P.textoSuave} />
+                </Pressable>
+
                 {/* CABEÇALHO */}
 
-                <View style={[styles.headerTop, { marginTop: 20 }]}>
-                    <View style={styles.headerTitles}>
-                        <Text style={styles.headerTextTitle}>
-                            Relatórios
+                <View style={styles.topo}>
+                    <View style={styles.topoTextos}>
+                        <Text style={styles.subtituloTopo}>
+                            Acompanhe sua vida financeira
                         </Text>
 
-                        <Text style={styles.headerTextSubTitle}>
-                            Acompanhe sua vida financeira
+                        <Text style={styles.titulo} numberOfLines={1}>
+                            Relatórios
                         </Text>
                     </View>
                 </View>
 
                 {/* SELEÇÃO DO PERÍODO */}
 
-                <View style={styles.selectDate}>
+                <Cartao estilos={styles} style={styles.selectDate}>
                     <View style={styles.dateIcon}>
                         <Ionicons
                             name="calendar-outline"
                             size={18}
-                            color={Colors.primary}
+                            color={P.corPeriodo}
                         />
                     </View>
 
@@ -724,7 +1799,7 @@ export default function Relatorios() {
                         <Ionicons
                             name="chevron-back"
                             size={19}
-                            color={Colors.text}
+                            color={P.corPeriodo}
                         />
                     </TouchableOpacity>
 
@@ -744,60 +1819,23 @@ export default function Relatorios() {
                             size={19}
                             color={
                                 podeAvancarMes
-                                    ? Colors.text
-                                    : Colors.border
+                                    ? P.corPeriodo
+                                    : P.textoFraco
                             }
                         />
                     </TouchableOpacity>
-                </View>
+                </Cartao>
 
                 {mostrarPicker && (
                     <DateTimePicker
                         value={dataReferencia}
                         mode="date"
                         display="default"
+                        themeVariant={P.escuro ? "dark" : "light"}
                         onChange={selecionarData}
                         maximumDate={new Date()}
                     />
                 )}
-
-                {/* RESUMO */}
-
-                <View style={styles.summaryCards}>
-                    <View style={styles.summaryCard}>
-                        <Text style={styles.summaryLabel}>
-                            Total de entradas
-                        </Text>
-
-                        <Text
-                            style={[
-                                styles.summaryValue,
-                                { color: Colors.success },
-                            ]}
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                        >
-                            {formatarDinheiro(valorTotalEntrada)}
-                        </Text>
-                    </View>
-
-                    <View style={styles.summaryCard}>
-                        <Text style={styles.summaryLabel}>
-                            Total de saídas
-                        </Text>
-
-                        <Text
-                            style={[
-                                styles.summaryValue,
-                                { color: Colors.error },
-                            ]}
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                        >
-                            {formatarDinheiro(valorTotalSaida)}
-                        </Text>
-                    </View>
-                </View>
 
                 {/* ERRO */}
 
@@ -806,7 +1844,7 @@ export default function Relatorios() {
                         <Ionicons
                             name="alert-circle-outline"
                             size={18}
-                            color={Colors.error}
+                            color={P.vermelho}
                         />
 
                         <Text style={styles.errorText}>
@@ -814,7 +1852,10 @@ export default function Relatorios() {
                         </Text>
 
                         <TouchableOpacity
-                            onPress={carregarDashboard}
+                            onPress={() => {
+                                carregarDashboard();
+                                carregarEvolucao();
+                            }}
                             accessibilityRole="button"
                         >
                             <Text style={styles.retryText}>
@@ -831,7 +1872,7 @@ export default function Relatorios() {
                         <Ionicons
                             name="sync-outline"
                             size={15}
-                            color={Colors.primary}
+                            color={P.primaria}
                         />
 
                         <Text style={styles.loadingText}>
@@ -842,51 +1883,225 @@ export default function Relatorios() {
                     </View>
                 ) : null}
 
-                {/* ENTRADAS */}
+                {/* EVOLUÇÃO MENSAL */}
 
-                <View style={styles.sectionCard}>
-                    <View style={styles.sectionHeader}>
-                        <View style={styles.sectionTitleGroup}>
-                            <View style={styles.sectionIcon}>
-                                <Ionicons
-                                    name="trending-up"
-                                    size={20}
-                                    color={Colors.success}
-                                />
-                            </View>
+                <Cartao estilos={styles} style={styles.sectionCard}>
+                    {P.colorido && (
+                        <View style={styles.faixa}>
+                            <Mescla id="faixaEvolucao" cores={P.mesclaEspectro} direcao="horizontal" />
+                        </View>
+                    )}
 
-                            <View style={styles.sectionTitleTexts}>
-                                <Text style={styles.sectionTitle}>
-                                    Entradas
-                                </Text>
-
-                                <Text style={styles.sectionSubtitle}>
-                                    De onde vem seu dinheiro
-                                </Text>
-                            </View>
+                    <View style={styles.insightsCabecalho}>
+                        <View style={styles.insightsIconeTitulo}>
+                            <Ionicons name="stats-chart-outline" size={22} color={P.primaria} />
                         </View>
 
-                        <View style={styles.totalContainer}>
-                            <Text style={styles.totalCaption}>
-                                TOTAL
-                            </Text>
-
-                            <Text
-                                style={[
-                                    styles.sectionTotal,
-                                    { color: Colors.success },
-                                ]}
-                            >
-                                {formatarDinheiro(valorTotalEntrada)}
+                        <View style={styles.sectionTitleTexts}>
+                            <Text style={styles.sectionTitle}>Evolução mensal</Text>
+                            <Text style={styles.sectionSubtitle}>
+                                De janeiro até {formatarData(dataReferencia)}
                             </Text>
                         </View>
                     </View>
 
+                    {/* Escolha da visão */}
+                    <View style={styles.visaoSeletor} accessibilityRole="tablist">
+                        {MODOS_VISAO.map((m) => {
+                            const ativo = m.id === modoVisao;
+                            return (
+                                <TouchableOpacity
+                                    key={m.id}
+                                    style={[styles.visaoBotao, ativo && styles.visaoBotaoAtivo]}
+                                    onPress={() => escolherVisao(m.id)}
+                                    accessibilityRole="tab"
+                                    accessibilityState={{ selected: ativo }}
+                                    accessibilityLabel={`Ver como ${m.rotulo.toLowerCase()}`}
+                                >
+                                    <Ionicons
+                                        name={m.icone}
+                                        size={17}
+                                        color={ativo ? P.primaria : P.textoSuave}
+                                    />
+                                    <Text style={[styles.visaoTexto, ativo && styles.visaoTextoAtivo]}>
+                                        {m.rotulo}
+                                    </Text>
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </View>
+
+                    {erroEvolucao ? (
+                        <Text style={[styles.errorText, { marginBottom: 12 }]}>{erroEvolucao}</Text>
+                    ) : null}
+
+                    {semMovimentoNoAno ? (
+                        <View style={styles.estadoContainer}>
+                            <Ionicons name="stats-chart-outline" size={30} color={P.textoSuave} />
+                            <Text style={styles.estadoTitulo}>Sem movimentações em {dataReferencia.getFullYear()}</Text>
+                            <Text style={styles.estadoTexto}>
+                                Registre entradas ou saídas para ver a evolução mês a mês.
+                            </Text>
+                        </View>
+                    ) : modoVisao === "tabela" ? (
+                        <>
+                            <View style={styles.categoryHeader}>
+                                <Text style={styles.categoryHeaderLabel}>MÊS</Text>
+                                <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>ENTRADAS</Text>
+                                <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>SAÍDAS</Text>
+                                <Text style={[styles.categoryHeaderLabel, { textAlign: "right" }]}>SALDO</Text>
+                            </View>
+
+                            {linhasEvolucao.map((linha, i) => (
+                                <View
+                                    key={linha.mes}
+                                    style={[
+                                        styles.categoryRow,
+                                        i === linhasEvolucao.length - 1 && styles.tabelaLinhaAtual,
+                                    ]}
+                                >
+                                    <Text style={[styles.categoryLabel, { flex: 1 }]}>{linha.mes}</Text>
+
+                                    <Text style={[styles.categoryValue, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
+                                        {formatarDinheiro(linha.entradas)}
+                                    </Text>
+
+                                    <Text style={[styles.categoryValue, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
+                                        {formatarDinheiro(linha.saidas)}
+                                    </Text>
+
+                                    <Text
+                                        style={[styles.categoryValue, { textAlign: "right", color: linha.saldo < 0 ? P.corSaida : P.texto }]}
+                                        numberOfLines={1}
+                                        adjustsFontSizeToFit
+                                    >
+                                        {formatarDinheiro(linha.saldo)}
+                                    </Text>
+                                </View>
+                            ))}
+
+                            <View style={[styles.categoryRow, styles.tabelaTotal]}>
+                                <Text style={[styles.categoryLabel, styles.tabelaTotalTexto, { flex: 1 }]}>Total</Text>
+
+                                <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarDinheiro(totalAno.entradas)}
+                                </Text>
+
+                                <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarDinheiro(totalAno.saidas)}
+                                </Text>
+
+                                <Text
+                                    style={[styles.categoryValue, styles.tabelaTotalTexto, { textAlign: "right", color: totalAno.saldo < 0 ? P.corSaida : P.texto }]}
+                                    numberOfLines={1}
+                                    adjustsFontSizeToFit
+                                >
+                                    {formatarDinheiro(totalAno.saldo)}
+                                </Text>
+                            </View>
+                        </>
+                    ) : (
+                        <>
+                            {/* Legenda */}
+                            <View style={styles.legendaLinha}>
+                                {modoVisao === "saldo" ? (
+                                    <>
+                                        <View style={styles.legendaItem}>
+                                            <View style={[styles.legendaPonto, { backgroundColor: P.corEntrada }]} />
+                                            <Text style={styles.legendaTexto}>Mês no azul</Text>
+                                        </View>
+                                        <View style={styles.legendaItem}>
+                                            <View style={[styles.legendaPonto, { backgroundColor: P.corSaida }]} />
+                                            <Text style={styles.legendaTexto}>Mês no vermelho</Text>
+                                        </View>
+                                    </>
+                                ) : (
+                                    <>
+                                        <View style={styles.legendaItem}>
+                                            <View style={[styles.legendaPonto, { backgroundColor: P.corEntrada }]} />
+                                            <Text style={styles.legendaTexto}>Entradas</Text>
+                                        </View>
+                                        <View style={styles.legendaItem}>
+                                            <View style={[styles.legendaPonto, { backgroundColor: P.corSaida }]} />
+                                            <Text style={styles.legendaTexto}>Saídas</Text>
+                                        </View>
+                                    </>
+                                )}
+                            </View>
+
+                            <GraficoEvolucao
+                                linhas={linhasEvolucao}
+                                modo={modoVisao}
+                                selecionado={indiceSelecionado}
+                                onSelecionar={setMesSelecionado}
+                                P={P}
+                            />
+
+                            {/* Detalhe do mês tocado */}
+                            {linhaSelecionada ? (
+                                <View style={styles.detalheMes}>
+                                    <Text style={styles.detalheTitulo}>{MESES_LONGO[indiceSelecionado]}</Text>
+
+                                    <View style={styles.detalheLinha}>
+                                        <View style={styles.detalheItem}>
+                                            <Text style={styles.detalheRotulo}>Entradas</Text>
+                                            <Text style={[styles.detalheValor, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
+                                                {formatarDinheiro(linhaSelecionada.entradas)}
+                                            </Text>
+                                        </View>
+
+                                        <View style={styles.detalheItem}>
+                                            <Text style={styles.detalheRotulo}>Saídas</Text>
+                                            <Text style={[styles.detalheValor, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
+                                                {formatarDinheiro(linhaSelecionada.saidas)}
+                                            </Text>
+                                        </View>
+
+                                        <View style={styles.detalheItem}>
+                                            <Text style={styles.detalheRotulo}>Saldo</Text>
+                                            <Text
+                                                style={[styles.detalheValor, { color: linhaSelecionada.saldo < 0 ? P.corSaida : P.texto }]}
+                                                numberOfLines={1}
+                                                adjustsFontSizeToFit
+                                            >
+                                                {formatarDinheiro(linhaSelecionada.saldo)}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                </View>
+                            ) : null}
+                        </>
+                    )}
+                </Cartao>
+
+                {/* ENTRADAS */}
+
+                <Cartao estilos={styles} style={styles.sectionCard}>
+                    {P.colorido && (
+                        <View style={styles.faixa}>
+                            <Mescla id="faixaEntradas" cores={P.mesclaEntradas} direcao="horizontal" />
+                        </View>
+                    )}
+
+                    {renderizarCabecalhoSecao(
+                        "iconeEntradas",
+                        "trending-up",
+                        P.verde,
+                        "Entradas",
+                        "De onde vem seu dinheiro",
+                        valorTotalEntrada
+                    )}
+
                     <View style={styles.chartContainer}>
-                        <GraficoPizza
-                            dados={dadosEntradas}
-                            tamanho={142}
-                            espessura={25}
+                        <AnelCategorias
+                            segmentos={[
+                                { nome: "Salário", valor: Number(valorSalario) || 0, cor: P.categoriasEntrada[0] },
+                                { nome: "Extra", valor: Number(valorExtra) || 0, cor: P.categoriasEntrada[1] },
+                                { nome: "Rendimento", valor: Number(valorRendimento) || 0, cor: P.categoriasEntrada[2] },
+                            ]}
+                            total={Number(valorTotalEntrada) || 0}
+                            P={P}
+                            estilos={styles}
                         />
                     </View>
 
@@ -918,70 +2133,53 @@ export default function Relatorios() {
                         "Salário",
                         valorSalario,
                         valorTotalEntrada,
-                        Colors.success
+                        P.categoriasEntrada[0]
                     )}
 
                     {renderizarCategoria(
                         "Extra",
                         valorExtra,
                         valorTotalEntrada,
-                        "#1476FD"
+                        P.categoriasEntrada[1]
                     )}
 
                     {renderizarCategoria(
                         "Rendimento",
                         valorRendimento,
                         valorTotalEntrada,
-                        "#6C35F3",
+                        P.categoriasEntrada[2],
                         true
                     )}
-                </View>
+                </Cartao>
 
                 {/* SAÍDAS */}
 
-                <View style={styles.sectionCard}>
-                    <View style={styles.sectionHeader}>
-                        <View style={styles.sectionTitleGroup}>
-                            <View style={styles.sectionIcon}>
-                                <Ionicons
-                                    name="trending-down"
-                                    size={20}
-                                    color={Colors.error}
-                                />
-                            </View>
-
-                            <View style={styles.sectionTitleTexts}>
-                                <Text style={styles.sectionTitle}>
-                                    Saídas
-                                </Text>
-
-                                <Text style={styles.sectionSubtitle}>
-                                    Para onde vai seu dinheiro
-                                </Text>
-                            </View>
+                <Cartao estilos={styles} style={styles.sectionCard}>
+                    {P.colorido && (
+                        <View style={styles.faixa}>
+                            <Mescla id="faixaSaidas" cores={P.mesclaSaidas} direcao="horizontal" />
                         </View>
+                    )}
 
-                        <View style={styles.totalContainer}>
-                            <Text style={styles.totalCaption}>
-                                TOTAL
-                            </Text>
-
-                            <Text
-                                style={[
-                                    styles.sectionTotal,
-                                    { color: Colors.error },
-                                ]}
-                            >
-                                {formatarDinheiro(valorTotalSaida)}
-                            </Text>
-                        </View>
-                    </View>
+                    {renderizarCabecalhoSecao(
+                        "iconeSaidas",
+                        "trending-down",
+                        P.vermelho,
+                        "Saídas",
+                        "Para onde vai seu dinheiro",
+                        valorTotalSaida
+                    )}
 
                     <View style={styles.chartContainer}>
-                        <GraficoPizza
-                            dados={dadosSaidas}
-                            tamanho={142}
-                            espessura={20}
+                        <AnelCategorias
+                            segmentos={[
+                                { nome: "Fixo", valor: Number(valorFixo) || 0, cor: P.categoriasSaida[0] },
+                                { nome: "Variável", valor: Number(valorVariavel) || 0, cor: P.categoriasSaida[1] },
+                                { nome: "Investimento", valor: Number(valorInvestimento) || 0, cor: P.categoriasSaida[2] },
+                            ]}
+                            total={Number(valorTotalSaida) || 0}
+                            P={P}
+                            estilos={styles}
                         />
                     </View>
 
@@ -1013,656 +2211,421 @@ export default function Relatorios() {
                         "Fixo",
                         valorFixo,
                         valorTotalSaida,
-                        Colors.error
+                        P.categoriasSaida[0]
                     )}
 
                     {renderizarCategoria(
                         "Variável",
                         valorVariavel,
                         valorTotalSaida,
-                        "#FA982F"
+                        P.categoriasSaida[1]
                     )}
 
                     {renderizarCategoria(
                         "Investimento",
                         valorInvestimento,
                         valorTotalSaida,
-                        "#7D47D7",
+                        P.categoriasSaida[2],
                         true
                     )}
-                </View>
+                </Cartao>
 
                 {/* INSIGHTS */}
 
-                <View style={styles.sectionCard}>
-                    <View style={styles.headerTop}>
-                        <View style={styles.backgroundIoniconLamp}>
+                <Cartao estilos={styles} style={styles.sectionCard}>
+                    {P.colorido && (
+                        <View style={styles.faixa}>
+                            <Mescla id="faixaInsights" cores={P.mesclaEspectro} direcao="horizontal" />
+                        </View>
+                    )}
+
+                    <View style={styles.insightsCabecalho}>
+                        <View style={styles.insightsIconeTitulo}>
                             <Ionicons
                                 name="bulb-outline"
-                                size={24}
-                                color={Colors.primary}
+                                size={22}
+                                color={P.primaria}
                             />
                         </View>
 
-                        <View style={styles.headerTitles}>
+                        <View style={styles.sectionTitleTexts}>
                             <Text style={styles.sectionTitle}>
                                 Insights
                             </Text>
 
                             <Text style={styles.sectionSubtitle}>
-                                Análises rápidas sobre seu comportamento
-                                financeiro.
+                                O que seus números estão dizendo
                             </Text>
                         </View>
                     </View>
 
-                    {mostrarMsgEntrada && (
-                        <View style={styles.containerInsight}>
-                            <View
-                                style={[
-                                    styles.backgroundIoniconLamp,
-                                    { backgroundColor: Colors.success },
-                                ]}
-                            >
-                                <Ionicons
-                                    name="arrow-up-outline"
-                                    style={{
-                                        transform: [{ rotate: "45deg" }],
-                                        color: "#FFFFFF",
-                                    }}
-                                    size={20}
-                                />
-                            </View>
+                    {insightsVisiveis.map((insight) => {
+                        const cor = corDoTom(insight.tom);
+                        return (
+                            <View key={insight.id} style={styles.insightCard}>
+                                <View style={[styles.insightIconeCirculo, { backgroundColor: comAlfa(cor, 0.16) }]}>
+                                    <Ionicons name={insight.icone} size={20} color={cor} />
+                                </View>
 
-                            <View style={styles.containerTextInsight}>
-                                <Text style={styles.textTitleInsight}>
-                                    {titleEntrada}
-                                </Text>
+                                <View style={styles.insightTextos}>
+                                    <Text style={styles.insightTitulo}>{insight.titulo}</Text>
+                                    <Text style={styles.insightTexto}>{insight.texto}</Text>
+                                </View>
 
-                                <Text style={styles.textTextInsight}>
-                                    {msgEntrada}
-                                </Text>
+                                {insight.destaque ? (
+                                    <View style={[styles.insightPill, { backgroundColor: comAlfa(cor, 0.16) }]}>
+                                        <Text
+                                            style={[styles.insightPillTexto, { color: cor }]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                        >
+                                            {insight.destaque}
+                                        </Text>
+                                    </View>
+                                ) : null}
                             </View>
+                        );
+                    })}
+
+                    {insights.length > 4 ? (
+                        <TouchableOpacity
+                            style={styles.verMais}
+                            onPress={() => setVerTodosInsights((v) => !v)}
+                            accessibilityRole="button"
+                        >
+                            <Text style={styles.verMaisTexto}>
+                                {verTodosInsights ? "Mostrar menos" : `Ver todos (${insights.length})`}
+                            </Text>
+                            <Ionicons
+                                name={verTodosInsights ? "chevron-up" : "chevron-down"}
+                                size={15}
+                                color={P.primaria}
+                            />
+                        </TouchableOpacity>
+                    ) : null}
+
+                    {insights.length === 0 && (
+                        <View style={styles.estadoContainer}>
+                            <Ionicons name="cloud-offline" size={32} color={P.textoSuave} />
+
+                            <Text style={styles.estadoTitulo}>
+                                Nenhuma movimentação neste período.
+                            </Text>
+
+                            <Text style={styles.estadoTexto}>
+                                Registre entradas ou saídas para acompanhar sua vida financeira.
+                            </Text>
                         </View>
                     )}
-
-                    {mostrarMsgSaida && (
-                        <View style={styles.containerInsight}>
-                            <View
-                                style={[
-                                    styles.backgroundIoniconLamp,
-                                    { backgroundColor: Colors.error },
-                                ]}
-                            >
-                                <Ionicons
-                                    name="arrow-up-outline"
-                                    style={{
-                                        transform: [{ rotate: "90deg" }],
-                                        color: "#FFFFFF",
-                                    }}
-                                    size={20}
-                                />
-                            </View>
-
-                            <View style={styles.containerTextInsight}>
-                                <Text style={styles.textTitleInsight}>
-                                    {titleGasto}
-                                </Text>
-
-                                <Text style={styles.textTextInsight}>
-                                    {msgSaida}
-                                </Text>
-                            </View>
-                        </View>
-                    )}
-
-                    {mostrarMsgInvestimentos && (
-                        <View style={styles.containerInsight}>
-                            <View
-                                style={[
-                                    styles.backgroundIoniconLamp,
-                                    { backgroundColor: "#2482FF" },
-                                ]}
-                            >
-                                <Ionicons
-                                    name="bar-chart-outline"
-                                    style={{ color: "#FFFFFF" }}
-                                    size={20}
-                                />
-                            </View>
-
-                            <View style={styles.containerTextInsight}>
-                                <Text style={styles.textTitleInsight}>
-                                    {titleInvestimentos}
-                                </Text>
-
-                                <Text style={styles.textTextInsight}>
-                                    {msgInvestimentos}
-                                </Text>
-                            </View>
-                        </View>
-                    )}
-
-                    {mostrarMsgSaldo && (
-                        <View style={styles.containerInsight}>
-                            <View
-                                style={[
-                                    styles.backgroundIoniconLamp,
-                                    {
-                                        backgroundColor: tipoSaldo
-                                            ? "#7C40F5"
-                                            : Colors.error,
-                                    },
-                                ]}
-                            >
-                                <Ionicons
-                                    name="star"
-                                    style={{ color: "#FFFFFF" }}
-                                    size={20}
-                                />
-                            </View>
-
-                            <View style={styles.containerTextInsight}>
-                                <Text style={styles.textTitleInsight}>
-                                    {titleSaldo}
-                                </Text>
-
-                                <Text style={styles.textTextInsight}>
-                                    {msgSaldo}
-                                </Text>
-                            </View>
-                        </View>
-                    )}
-
-                    {!mostrarMsgEntrada &&
-                        !mostrarMsgSaida &&
-                        !mostrarMsgInvestimentos &&
-                        !mostrarMsgSaldo && (
-                            <View style={styles.estadoContainer}>
-                                {Number(valorTotalEntrada) === 0 &&
-                                Number(valorTotalSaida) === 0 ? (
-                                    <>
-                                        <Ionicons
-                                            name="cloud-offline"
-                                            size={32}
-                                            color={Colors.textSecondary}
-                                        />
-
-                                        <Text style={styles.estadoTitulo}>
-                                            Nenhuma movimentação neste
-                                            período.
-                                        </Text>
-
-                                        <Text style={styles.estadoTexto}>
-                                            Registre entradas ou saídas para
-                                            acompanhar sua vida financeira.
-                                        </Text>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Ionicons
-                                            name="bulb-outline"
-                                            size={32}
-                                            color={Colors.textSecondary}
-                                        />
-
-                                        <Text style={styles.estadoTitulo}>
-                                            Sem novas análises.
-                                        </Text>
-
-                                        <Text style={styles.estadoTexto}>
-                                            Há movimentações neste período,
-                                            mas ainda não temos outros
-                                            insights para mostrar.
-                                        </Text>
-                                    </>
-                                )}
-                            </View>
-                        )}
-                </View>
+                </Cartao>
 
                 <Text style={styles.footerNote}>
                     Os valores são referentes ao período selecionado.
                 </Text>
             </ScrollView>
+
+            <ChatFinanceiro
+                visivel={chatAberto}
+                aoFechar={() => setChatAberto(false)}
+                P={P}
+                apiUrl={API_URL}
+                token={token || undefined}
+                dataReferencia={dataReferencia}
+                pagina="relatorios"
+            />
         </View>
     );
 }
 
-//////////////////
-// ESTILOS DINÂMICOS
-//////////////////
+/* ───────────────────────── ESTILOS (gerados a partir da paleta do tema) ───────────────────────── */
+function criarEstilos(P: Paleta) {
+    return StyleSheet.create({
+        container: { flex: 1, backgroundColor: P.fundoBase },
+        loadingScreen: { alignItems: "center", justifyContent: "center" },
+        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48 },
 
-const criarStyles = (Colors: typeof LightColors) =>
-    StyleSheet.create({
-
-        container: {
-            flex: 1,
-            backgroundColor: Colors.background,
-            paddingTop: 25,
-        },
-
-        scrollContent: {
-            flexGrow: 1,
-            paddingHorizontal: 18,
-        },
-
-        headerTop: {
+        /* Botão do consultor financeiro (chat) — igual ao da Home */
+        botaoConsultor: {
             flexDirection: "row",
             alignItems: "center",
-            marginBottom: 20,
-            gap: 12,
+            gap: 10,
+            minHeight: 52,
+            paddingLeft: 8,
+            paddingRight: 16,
+            marginBottom: 22,
+            borderRadius: 26,
+            backgroundColor: P.cartaoFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            overflow: "hidden",
+        },
+        botaoConsultorIcone: {
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: P.primariaFundo,
+        },
+        botaoConsultorTexto: { flex: 1, fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.textoSuave },
+
+        cartao: {
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.cartaoFundo,
+            overflow: "hidden",
+            ...(P.escuro
+                ? {}
+                : { shadowColor: "#000000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
         },
 
-        headerTitles: {
-            flex: 1,
-        },
+        /* Faixa colorida fina (só no tema colorido) */
+        faixa: { position: "absolute", top: 0, left: 0, right: 0, height: 3 },
 
-        headerTextTitle: {
-            fontFamily: "PlusJakartaBold",
-            color: Colors.text,
-            fontSize: 24,
-            letterSpacing: -0.5,
-        },
+        /* Topo */
+        topo: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+        topoTextos: { flex: 1, minWidth: 0 },
+        subtituloTopo: { fontFamily: "PlusJakartaMedium", fontSize: 14, color: P.textoSuave },
+        titulo: { fontFamily: "PlusJakartaBold", fontSize: 22, color: P.texto, marginTop: 2 },
 
-        headerTextSubTitle: {
-            fontFamily: "PlusJakartaMedium",
-            color: Colors.textSecondary,
-            fontSize: 12,
-            marginTop: 3,
-        },
-
-        //////////////////
-        // DATA
-        //////////////////
-
+        /* Período */
         selectDate: {
             flexDirection: "row",
             alignItems: "center",
-            gap: 12,
+            gap: 10,
+            marginTop: 24,
             paddingHorizontal: 14,
             paddingVertical: 12,
-            borderWidth: 1,
-            borderColor: Colors.border,
-            borderRadius: 16,
-            backgroundColor: Colors.surface,
-            marginBottom: 18,
         },
-
         dateIcon: {
-            width: 38,
-            height: 38,
-            borderRadius: 12,
+            width: 40,
+            height: 40,
+            borderRadius: 20,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: Colors.background,
+            backgroundColor: P.botaoSuave,
         },
-
-        dateTextContainer: {
-            flex: 1,
-            minWidth: 0,
-        },
-
-        dateNavigationButton: {
-            width: 30,
-            height: 34,
-            borderRadius: 10,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: Colors.background,
-        },
-
-        dateNavigationDisabled: {
-            opacity: 0.45,
-        },
-
+        dateTextContainer: { flex: 1, minWidth: 0 },
         dateCaption: {
             fontFamily: "PlusJakartaBold",
             fontSize: 9,
             letterSpacing: 0.8,
-            color: Colors.textSecondary,
+            color: P.textoSuave,
             marginBottom: 3,
         },
-
         textDate: {
-            fontFamily: "PlusJakartaBold",
-            color: Colors.text,
-            fontSize: 14,
+            fontFamily: "PlusJakartaSemiBold",
+            color: P.texto,
+            fontSize: 15,
             textTransform: "capitalize",
         },
-
-        //////////////////
-        // RESUMO
-        //////////////////
-
-        summaryCards: {
-            flexDirection: "row",
-            gap: 12,
-            marginBottom: 22,
-        },
-
-        summaryCard: {
-            flex: 1,
-            minWidth: 0,
-            minHeight: 92,
+        dateNavigationButton: {
+            width: 38,
+            height: 38,
+            borderRadius: 19,
+            alignItems: "center",
             justifyContent: "center",
-            paddingHorizontal: 14,
-            paddingVertical: 16,
-            borderRadius: 22,
-            backgroundColor: Colors.surface,
-            borderWidth: 1,
-            borderColor: Colors.border,
+            backgroundColor: P.botaoSuave,
         },
+        dateNavigationDisabled: { opacity: 0.45 },
 
-        summaryLabel: {
-            fontFamily: "PlusJakartaMedium",
-            color: Colors.textSecondary,
-            fontSize: 11,
-            marginBottom: 9,
-        },
-
-        summaryValue: {
-            fontFamily: "PlusJakartaBold",
-            color: Colors.text,
-            fontSize: 18,
-            letterSpacing: -0.4,
-        },
-
-        //////////////////
-        // AVISOS
-        //////////////////
-
+        /* Avisos */
         errorNotice: {
             flexDirection: "row",
             flexWrap: "wrap",
             alignItems: "center",
             gap: 8,
-            padding: 12,
-            borderRadius: 12,
-            backgroundColor: Colors.surface,
-            borderWidth: 1,
-            borderColor: Colors.border,
-            marginBottom: 16,
+            padding: 14,
+            marginTop: 16,
+            borderRadius: 22,
+            backgroundColor: P.vermelhoFundo,
         },
-
-        errorText: {
-            flex: 1,
-            fontFamily: "PlusJakartaMedium",
-            color: Colors.error,
-            fontSize: 12,
-        },
-
-        retryText: {
-            fontFamily: "PlusJakartaBold",
-            color: Colors.primary,
-            fontSize: 12,
-        },
-
+        errorText: { flex: 1, fontFamily: "PlusJakartaMedium", color: P.vermelho, fontSize: 12 },
+        retryText: { fontFamily: "PlusJakartaBold", color: P.primaria, fontSize: 12 },
         loadingNotice: {
             flexDirection: "row",
             gap: 8,
-            padding: 10,
-            marginBottom: 10,
+            padding: 12,
+            marginTop: 16,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: Colors.surface,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: Colors.border,
-        },
-
-        loadingText: {
-            fontFamily: "PlusJakartaMedium",
-            color: Colors.textSecondary,
-            fontSize: 12,
-        },
-
-        //////////////////
-        // CARDS
-        //////////////////
-
-        sectionCard: {
-            backgroundColor: Colors.surface,
+            backgroundColor: P.botaoSuave,
             borderRadius: 22,
-            padding: 16,
-            marginBottom: 18,
-            borderWidth: 1,
-            borderColor: Colors.border,
-            shadowColor: "#0F172A",
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.04,
-            shadowRadius: 12,
-            elevation: 2,
         },
+        loadingText: { fontFamily: "PlusJakartaMedium", color: P.textoSuave, fontSize: 12 },
 
-        sectionHeader: {
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-        },
-
-        sectionTitleGroup: {
-            flex: 1,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            minWidth: 0,
-        },
-
+        /* Seções */
+        sectionCard: { marginTop: 20, padding: 18 },
+        sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+        sectionTitleGroup: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, minWidth: 0 },
         sectionIcon: {
             width: 42,
             height: 42,
-            borderRadius: 14,
+            borderRadius: 21,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: Colors.background,
+            overflow: "hidden",
         },
+        sectionTitleTexts: { flex: 1, minWidth: 0 },
+        sectionTitle: { fontFamily: "PlusJakartaBold", color: P.texto, fontSize: 17 },
+        sectionSubtitle: { fontFamily: "PlusJakartaMedium", color: P.textoSuave, fontSize: 11, marginTop: 3 },
+        totalContainer: { alignItems: "flex-end", flexShrink: 0 },
+        totalCaption: { fontFamily: "PlusJakartaBold", fontSize: 9, color: P.textoSuave, letterSpacing: 0.8, marginBottom: 3 },
+        sectionTotal: { fontFamily: "PlusJakartaBold", fontSize: 16 },
 
-        sectionTitleTexts: {
-            flex: 1,
-            minWidth: 0,
-        },
+        /* Anéis */
+        chartContainer: { alignItems: "center", justifyContent: "center", paddingVertical: 14 },
+        anelCentro: { position: "absolute", alignItems: "center", justifyContent: "center", width: 130 },
+        anelTitulo: { fontFamily: P.fonteNumero, fontSize: 40, color: P.texto },
+        anelTexto: { fontFamily: "PlusJakartaMedium", fontSize: 13, color: P.textoSuave, marginTop: 2 },
 
-        sectionTitle: {
-            fontFamily: "PlusJakartaBold",
-            color: Colors.text,
-            fontSize: 16,
-        },
-
-        sectionSubtitle: {
-            fontFamily: "PlusJakartaMedium",
-            color: Colors.textSecondary,
-            fontSize: 10,
-            marginTop: 3,
-        },
-
-        totalContainer: {
-            alignItems: "flex-end",
-            flexShrink: 0,
-        },
-
-        totalCaption: {
-            fontFamily: "PlusJakartaBold",
-            fontSize: 9,
-            color: Colors.textSecondary,
-            letterSpacing: 0.8,
-            marginBottom: 3,
-        },
-
-        sectionTotal: {
-            fontFamily: "PlusJakartaBold",
-            fontSize: 16,
-        },
-
-        //////////////////
-        // GRÁFICOS
-        //////////////////
-
-        chartContainer: {
-            alignItems: "center",
-            justifyContent: "center",
-            paddingVertical: 18,
-        },
-
-        //////////////////
-        // CATEGORIAS
-        //////////////////
-
+        /* Categorias e tabela */
         categoryHeader: {
             flexDirection: "row",
             alignItems: "center",
             paddingBottom: 9,
-            borderBottomWidth: 1,
-            borderBottomColor: Colors.border,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: P.divisor,
             gap: 10,
         },
-
         categoryHeaderLabel: {
             flex: 1,
             fontFamily: "PlusJakartaBold",
             fontSize: 9,
-            color: Colors.textSecondary,
+            color: P.textoSuave,
             letterSpacing: 0.7,
         },
-
-        percentageHeader: {
-            flex: 0,
-            width: 42,
-            textAlign: "right",
-        },
-
+        percentageHeader: { flex: 0, width: 46, textAlign: "right" },
         categoryRow: {
-            minHeight: 48,
+            minHeight: 50,
             flexDirection: "row",
             alignItems: "center",
-            borderBottomWidth: 1,
-            borderBottomColor: Colors.border,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: P.divisor,
             gap: 8,
         },
+        lastCategoryRow: { borderBottomWidth: 0 },
+        categoryName: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 9 },
+        categoryDot: { width: 10, height: 10, borderRadius: 5 },
+        categoryLabel: { flexShrink: 1, fontFamily: "PlusJakartaMedium", color: P.texto, fontSize: 13 },
+        categoryValue: { flex: 1, textAlign: "center", fontFamily: "PlusJakartaSemiBold", color: P.texto, fontSize: 13 },
+        categoryPercentage: { width: 46, textAlign: "right", fontFamily: "PlusJakartaMedium", color: P.textoSuave, fontSize: 12 },
 
-        lastCategoryRow: {
+        tabelaLinhaAtual: {
+            backgroundColor: P.primariaFundo,
+            borderRadius: 14,
             borderBottomWidth: 0,
+            paddingHorizontal: 8,
+            marginHorizontal: -8,
         },
+        tabelaTotal: { borderBottomWidth: 0, borderTopWidth: 1, borderTopColor: P.divisor, marginTop: 4 },
+        tabelaTotalTexto: { fontFamily: "PlusJakartaBold" },
 
-        categoryName: {
-            flex: 1,
-            minWidth: 0,
+        /* Evolução: seletor de visão */
+        visaoSeletor: {
             flexDirection: "row",
-            alignItems: "center",
-            gap: 9,
+            gap: 8,
+            marginBottom: 18,
         },
-
-        categoryDot: {
-            width: 9,
-            height: 9,
-            borderRadius: 5,
-        },
-
-        categoryLabel: {
-            flexShrink: 1,
-            fontFamily: "PlusJakartaMedium",
-            color: Colors.text,
-            fontSize: 12,
-        },
-
-        categoryValue: {
+        visaoBotao: {
             flex: 1,
-            textAlign: "center",
-            fontFamily: "PlusJakartaBold",
-            color: Colors.text,
-            fontSize: 12,
-        },
-
-        categoryPercentage: {
-            width: 42,
-            textAlign: "right",
-            fontFamily: "PlusJakartaMedium",
-            color: Colors.textSecondary,
-            fontSize: 11,
-        },
-
-        //////////////////
-        // INSIGHTS
-        //////////////////
-
-        backgroundIoniconLamp: {
-            backgroundColor: Colors.background,
-            width: 40,
-            height: 40,
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: 20,
+            gap: 4,
+            minHeight: 54,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: "transparent",
+            backgroundColor: P.botaoSuave,
         },
+        visaoBotaoAtivo: {
+            backgroundColor: P.primariaFundo,
+            borderColor: P.primaria,
+        },
+        visaoTexto: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoSuave },
+        visaoTextoAtivo: { fontFamily: "PlusJakartaBold", color: P.primaria },
 
-        containerInsight: {
+        /* Evolução: legenda e detalhe */
+        legendaLinha: { flexDirection: "row", alignItems: "center", gap: 18, marginBottom: 10 },
+        legendaItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+        legendaPonto: { width: 9, height: 9, borderRadius: 5 },
+        legendaTexto: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoSuave },
+
+        detalheMes: {
+            marginTop: 14,
+            padding: 14,
+            borderRadius: 22,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+        },
+        detalheTitulo: { fontFamily: "PlusJakartaBold", fontSize: 14, color: P.texto, marginBottom: 10 },
+        detalheLinha: { flexDirection: "row", gap: 10 },
+        detalheItem: { flex: 1, minWidth: 0 },
+        detalheRotulo: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoSuave, marginBottom: 3 },
+        detalheValor: { fontFamily: "PlusJakartaBold", fontSize: 14, color: P.texto },
+
+        /* Insights */
+        insightsCabecalho: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 16 },
+        insightsIconeTitulo: {
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: P.primariaFundo,
+        },
+        insightCard: {
             flexDirection: "row",
             gap: 12,
             alignItems: "center",
-            justifyContent: "flex-start",
             borderWidth: 1,
-            borderColor: Colors.border,
-            backgroundColor: Colors.background,
-            padding: 12,
-            borderRadius: 14,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+            padding: 14,
+            borderRadius: 22,
             marginBottom: 10,
         },
-
-        containerTextInsight: {
-            flex: 1,
-        },
-
-        textTitleInsight: {
-            fontFamily: "PlusJakartaBold",
-            fontSize: 13,
-            lineHeight: 19,
-            color: Colors.text,
-            marginBottom: 3,
-        },
-
-        textTextInsight: {
-            fontFamily: "PlusJakartaMedium",
-            fontSize: 11,
-            lineHeight: 17,
-            color: Colors.textSecondary,
-        },
-
-        //////////////////
-        // ESTADO VAZIO
-        //////////////////
-
-        estadoContainer: {
-            minHeight: 130,
+        insightIconeCirculo: {
+            width: 40,
+            height: 40,
+            borderRadius: 20,
             alignItems: "center",
             justifyContent: "center",
-            paddingVertical: 20,
-            gap: 8,
         },
-
-        estadoTitulo: {
-            fontFamily: "PlusJakartaBold",
-            color: Colors.text,
-            fontSize: 13,
-            textAlign: "center",
+        insightTextos: { flex: 1, minWidth: 0 },
+        insightTitulo: { fontFamily: "PlusJakartaBold", fontSize: 13, lineHeight: 19, color: P.texto, marginBottom: 2 },
+        insightTexto: { fontFamily: "PlusJakartaMedium", fontSize: 12, lineHeight: 18, color: P.textoSuave },
+        insightPill: {
+            maxWidth: "36%",
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 14,
         },
-
-        estadoTexto: {
-            fontFamily: "PlusJakartaMedium",
-            color: Colors.textSecondary,
-            fontSize: 11,
-            textAlign: "center",
+        insightPillTexto: { fontFamily: "PlusJakartaBold", fontSize: 12 },
+        verMais: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 4,
+            minHeight: 40,
+            marginTop: 2,
         },
+        verMaisTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 13, color: P.primaria },
 
-        //////////////////
-        // RODAPÉ
-        //////////////////
+        /* Estado vazio */
+        estadoContainer: { minHeight: 130, alignItems: "center", justifyContent: "center", paddingVertical: 20, gap: 8 },
+        estadoTitulo: { fontFamily: "PlusJakartaBold", color: P.texto, fontSize: 14, textAlign: "center" },
+        estadoTexto: { fontFamily: "PlusJakartaMedium", color: P.textoSuave, fontSize: 12, textAlign: "center", paddingHorizontal: 12 },
 
+        /* Rodapé */
         footerNote: {
             fontFamily: "PlusJakartaMedium",
-            fontSize: 10,
-            color: Colors.textSecondary,
+            fontSize: 11,
+            color: P.textoFraco,
             textAlign: "center",
-            marginTop: 2,
-            marginBottom: 8,
+            marginTop: 18,
         },
     });
+}

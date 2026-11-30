@@ -1,27 +1,43 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+    ReactNode,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 
 import {
     ActivityIndicator,
-    FlatList,
+    Animated,
+    Dimensions,
+    Easing,
     KeyboardAvoidingView,
     Modal,
     Platform,
     Pressable,
     ScrollView,
+    StyleProp,
     StyleSheet,
     Text,
     TextInput,
     View,
+    ViewStyle,
 } from "react-native";
 
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
+import { useFonts } from "@expo-google-fonts/poppins";
 import * as SecureStore from "expo-secure-store";
-import { useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useTheme } from "@/context/ThemeContext";
+import type { Tema } from "@/context/ThemeContext";
+import NumeroAnimado from "@/components/NumeroAnimado";
 
 const API_URL = "http://192.168.15.6:8080/api";
 
+/* ───────────────────────── TIPOS ───────────────────────── */
 type Movimentacao = {
     id: number;
     nome: string;
@@ -39,6 +55,28 @@ type RespostaOperacao = {
     mensagem: string;
 };
 
+type CoresTema = {
+    primary: string;
+    primaryDark: string;
+    background: string;
+    surface: string;
+    text: string;
+    textSecondary: string;
+    border: string;
+    success: string;
+    error: string;
+};
+
+/** Cores extras que só o tema "colorido" (RainbowColors) possui. */
+type Espectro = {
+    violet: string;
+    cyan: string;
+    emerald: string;
+    amber: string;
+    coral: string;
+    pink: string;
+};
+
 const TIPOS_ENTRADA = [
     { label: "Salário", value: "SALARIO" },
     { label: "Extra", value: "EXTRA" },
@@ -51,30 +89,273 @@ const TIPOS_SAIDA = [
     { label: "Investimentos", value: "INVESTIMENTOS" },
 ];
 
+/* ───────────────────────── VALIDAÇÃO DO TEMA ───────────────────────── */
+const TEMAS_VALIDOS: Tema[] = ["claro", "escuro", "colorido"];
+
+/** Ausente, nulo ou inválido → "escuro". */
+function validarTema(tema: unknown): Tema {
+    return TEMAS_VALIDOS.includes(tema as Tema) ? (tema as Tema) : "escuro";
+}
+
+/* ───────────────────────── UTILITÁRIOS DE COR ───────────────────────── */
+function paraRgb(cor: string): [number, number, number] | null {
+    const c = (cor ?? "").trim();
+    if (c.startsWith("#")) {
+        let h = c.slice(1);
+        if (h.length === 3 || h.length === 4) {
+            h = h.split("").map((x) => x + x).join("");
+        }
+        if (h.length >= 6) {
+            const n = parseInt(h.slice(0, 6), 16);
+            if (!Number.isNaN(n)) {
+                return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            }
+        }
+        return null;
+    }
+    const m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function comAlfa(cor: string, alfa: number): string {
+    const rgb = paraRgb(cor);
+    return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alfa})` : cor;
+}
+
+function luminanciaRelativa(cor: string): number {
+    const rgb = paraRgb(cor);
+    if (!rgb) return 0;
+    const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contraste(a: string, b: string): number {
+    const la = luminanciaRelativa(a);
+    const lb = luminanciaRelativa(b);
+    const [claro, escuro] = la > lb ? [la, lb] : [lb, la];
+    return (claro + 0.05) / (escuro + 0.05);
+}
+
+function misturar(a: string, b: string, t: number): string {
+    const ra = paraRgb(a);
+    const rb = paraRgb(b);
+    if (!ra || !rb) return a;
+    const m = ra.map((v, i) => Math.round(v + (rb[i] - v) * t));
+    return `rgb(${m[0]},${m[1]},${m[2]})`;
+}
+
+function garantirContraste(
+    cor: string,
+    fundos: string[],
+    minimo: number,
+    referencia: string
+): string {
+    const ok = (c: string) => fundos.every((f) => contraste(c, f) >= minimo);
+    if (ok(cor)) return cor;
+    for (let t = 0.15; t <= 1.0001; t += 0.15) {
+        const candidata = misturar(cor, referencia, t);
+        if (ok(candidata)) return candidata;
+    }
+    return referencia;
+}
+
+/** Cor de texto (branco ou preto) que fica legível sobre `fundo`. */
+function textoSobre(fundo: string): string {
+    return contraste("#FFFFFF", fundo) >= contraste("#000000", fundo)
+        ? "#FFFFFF"
+        : "#000000";
+}
+
+/* ───────────────────────── PALETA DERIVADA DO TEMA ───────────────────────── */
+const CORES_PADRAO: CoresTema = {
+    primary: "#6366F1",
+    primaryDark: "#4F46E5",
+    background: "#0B0A1A",
+    surface: "#15132B",
+    text: "#FFFFFF",
+    textSecondary: "#A8A4C8",
+    border: "#2A2745",
+    success: "#34D399",
+    error: "#F87171",
+};
+
+const ESPECTRO_PADRAO: Espectro = {
+    violet: "#8B5CF6",
+    cyan: "#06B6D4",
+    emerald: "#10B981",
+    amber: "#F59E0B",
+    coral: "#F43F5E",
+    pink: "#EC4899",
+};
+
+function normalizarCores(bruto: Partial<CoresTema> | undefined): CoresTema {
+    const resultado: CoresTema = { ...CORES_PADRAO };
+    (Object.keys(CORES_PADRAO) as (keyof CoresTema)[]).forEach((chave) => {
+        const valor = bruto?.[chave];
+        if (typeof valor === "string" && paraRgb(valor)) {
+            resultado[chave] = valor;
+        } else if (__DEV__) {
+            console.warn(
+                `[Transacoes] Cor "${chave}" ausente ou em formato não suportado. Usando valor padrão.`
+            );
+        }
+    });
+    return resultado;
+}
+
+/**
+ * Mesma lógica da HomeScreen: o NOME do tema decide a identidade
+ * (no 'colorido' entram as cores extras) e a luminância decide a legibilidade.
+ */
+function criarPaleta(bruto: CoresTema & Partial<Espectro>, tema: Tema) {
+    const base = normalizarCores(bruto);
+    const fundo = base.background;
+    const escuro = luminanciaRelativa(base.text) > luminanciaRelativa(fundo);
+    const colorido = tema === "colorido";
+
+    const fundosDeTexto = escuro ? [fundo] : [fundo, base.surface];
+
+    const texto =
+        contraste(base.text, fundo) >= 4.5
+            ? base.text
+            : contraste("#FFFFFF", fundo) >= contraste("#000000", fundo)
+              ? "#FFFFFF"
+              : "#000000";
+
+    const textoSuave = garantirContraste(base.textSecondary, fundosDeTexto, 4.5, texto);
+    const textoFraco = garantirContraste(base.textSecondary, fundosDeTexto, 3.2, texto);
+    const primaria = garantirContraste(base.primary, fundosDeTexto, 3, texto);
+    const verde = garantirContraste(base.success, fundosDeTexto, 3, texto);
+    const vermelho = garantirContraste(base.error, fundosDeTexto, 3, texto);
+
+    const cores = {} as Espectro;
+    (Object.keys(ESPECTRO_PADRAO) as (keyof Espectro)[]).forEach((chave) => {
+        const valor = bruto?.[chave];
+        const valida = typeof valor === "string" && paraRgb(valor) ? valor : null;
+        if (colorido && !valida && __DEV__) {
+            console.warn(`[Transacoes] Tema colorido sem a cor "${chave}". Usando valor padrão.`);
+        }
+        cores[chave] = garantirContraste(valida ?? ESPECTRO_PADRAO[chave], fundosDeTexto, 2.4, texto);
+    });
+
+    const corBrilho = contraste(primaria, fundo) >= 1.6 ? primaria : texto;
+
+    const blobs = colorido
+        ? [
+              { cor: cores.violet, cx: "58%", cy: "22%", rx: "80%", ry: "38%", op: 0.26 },
+              { cor: cores.cyan, cx: "0%", cy: "44%", rx: "62%", ry: "28%", op: 0.18 },
+              { cor: cores.pink, cx: "100%", cy: "12%", rx: "58%", ry: "26%", op: 0.18 },
+          ]
+        : [
+              { cor: corBrilho, cx: "58%", cy: "30%", rx: "80%", ry: "46%", op: escuro ? 0.5 : 0.1 },
+              { cor: corBrilho, cx: "8%", cy: "6%", rx: "60%", ry: "28%", op: escuro ? 0.3 : 0.06 },
+          ];
+
+    const bordaClara = contraste(base.border, base.surface) >= 1.1 ? base.border : comAlfa(texto, 0.14);
+
+    return {
+        tema,
+        colorido,
+        escuro,
+        fundoBase: fundo,
+        superficie: base.surface, // fundo sólido (usado nos modais)
+        texto,
+        textoSuave,
+        textoFraco,
+        divisor: comAlfa(texto, escuro ? 0.12 : 0.1),
+        botaoSuave: comAlfa(texto, 0.07),
+
+        cartaoFundo: escuro ? comAlfa(texto, 0.06) : base.surface,
+        cartaoBorda: escuro ? comAlfa(texto, 0.12) : bordaClara,
+
+        primaria,
+        primariaFundo: comAlfa(primaria, 0.16),
+        // No colorido, o texto sobre os botões ativos precisa ser legível sobre a mescla violeta → rosa.
+        sobrePrimaria: colorido
+            ? textoSobre(misturar(cores.violet, cores.pink, 0.5))
+            : textoSobre(primaria),
+
+        verde,
+        verdeFundo: comAlfa(verde, 0.14),
+        sobreVerde: textoSobre(verde),
+        vermelho,
+        vermelhoFundo: comAlfa(vermelho, 0.14),
+        sobreVermelho: textoSobre(vermelho),
+
+        cores,
+        blobs,
+        corBrilho,
+        corMes: colorido ? cores.cyan : primaria,
+        corGerenciar: colorido ? cores.violet : primaria,
+
+        // Degradês usados só no tema colorido.
+        mesclaPrimaria: [cores.violet, cores.pink],
+        mesclaEspectro: [cores.violet, cores.cyan, cores.emerald, cores.amber, cores.coral, cores.pink],
+         // Arco-íris: vermelho → amarelo → verde → azul → violeta → rosa
+        mesclaArcoIris: [cores.coral, cores.amber, cores.emerald, cores.cyan, cores.violet, cores.pink],
+
+        overlay: comAlfa("#000000", escuro ? 0.65 : 0.5),
+    };
+}
+
+type Paleta = ReturnType<typeof criarPaleta>;
+
+/** Cor do ícone de cada movimentação. No tema colorido cada categoria ganha uma cor do espectro. */
+function corCategoria(movimento: Movimentacao, P: Paleta): string {
+    const semantica = movimento.tabela === "entrada" ? P.verde : P.vermelho;
+    if (!P.colorido) return semantica;
+    switch (movimento.tipo.toUpperCase()) {
+        case "SALARIO": return P.cores.emerald;
+        case "EXTRA": return P.cores.cyan;
+        case "RENDIMENTO":
+        case "RENDIMENTOS":
+        case "INVESTIMENTO":
+        case "INVESTIMENTOS": return P.cores.violet;
+        case "FIXO":
+        case "FIXA": return P.cores.coral;
+        case "VARIAVEL": return P.cores.amber;
+        default: return semantica;
+    }
+}
+
+function obterIconeMovimentacao(movimento: Movimentacao): keyof typeof Ionicons.glyphMap {
+    const tipo = movimento.tipo.toUpperCase();
+    if (movimento.tabela === "entrada") {
+        switch (tipo) {
+            case "SALARIO": return "briefcase-outline";
+            case "EXTRA": return "cash-outline";
+            case "RENDIMENTO":
+            case "RENDIMENTOS": return "trending-up-outline";
+            default: return "add-circle-outline";
+        }
+    }
+    switch (tipo) {
+        case "FIXO":
+        case "FIXA": return "home-outline";
+        case "VARIAVEL": return "cart-outline";
+        case "INVESTIMENTO":
+        case "INVESTIMENTOS": return "trending-up-outline";
+        default: return "remove-circle-outline";
+    }
+}
+
+/* ───────────────────────── FUNÇÕES DE DATA / VALOR ───────────────────────── */
 function converterData(data: string): Date {
     if (!data) {
         return new Date(NaN);
     }
 
-    const dataNormalizada = data.includes("T")
-        ? data
-        : data.replace(" ", "T");
+    const dataNormalizada = data.includes("T") ? data : data.replace(" ", "T");
 
     const correspondencia = dataNormalizada.match(
         /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/
     );
 
     if (correspondencia) {
-        const [
-            ,
-            ano,
-            mes,
-            dia,
-            hora,
-            minuto,
-            segundo = "0",
-            milissegundos = "0",
-        ] = correspondencia;
+        const [, ano, mes, dia, hora, minuto, segundo = "0", milissegundos = "0"] = correspondencia;
 
         const resultado = new Date(
             Number(ano),
@@ -108,13 +389,7 @@ function formatarData(data: string): string {
     }
 
     const hoje = new Date();
-
-    const inicioHoje = new Date(
-        hoje.getFullYear(),
-        hoje.getMonth(),
-        hoje.getDate()
-    );
-
+    const inicioHoje = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
     const inicioDataMovimentacao = new Date(
         dataConvertida.getFullYear(),
         dataConvertida.getMonth(),
@@ -122,8 +397,7 @@ function formatarData(data: string): string {
     );
 
     const diferencaEmDias = Math.round(
-        (inicioHoje.getTime() - inicioDataMovimentacao.getTime()) /
-            (24 * 60 * 60 * 1000)
+        (inicioHoje.getTime() - inicioDataMovimentacao.getTime()) / (24 * 60 * 60 * 1000)
     );
 
     if (diferencaEmDias === 0) return "Hoje";
@@ -168,13 +442,10 @@ function formatarMes(data: Date): string {
 function formatarMoeda(valor: string | number): string {
     const numero = Number(valor);
 
-    return (Number.isFinite(numero) ? numero : 0).toLocaleString(
-        "pt-BR",
-        {
-            style: "currency",
-            currency: "BRL",
-        }
-    );
+    return (Number.isFinite(numero) ? numero : 0).toLocaleString("pt-BR", {
+        style: "currency",
+        currency: "BRL",
+    });
 }
 
 function converterValor(valor: string): number {
@@ -207,6 +478,129 @@ function obterNomeTipo(tipo: string): string {
     return nomes[tipo.toUpperCase()] ?? tipo;
 }
 
+/* ───────────────────────── COMPONENTES VISUAIS ───────────────────────── */
+type Estilos = ReturnType<typeof criarEstilos>;
+
+function FundoBrilho({ P }: { P: Paleta }) {
+    const { width } = Dimensions.get("window");
+    const respiro = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(respiro, { toValue: 1, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+                Animated.timing(respiro, { toValue: 0, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            ])
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [respiro]);
+
+    const opacidade = respiro.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] });
+
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Animated.View style={{ opacity: opacidade }}>
+                <Svg width={width} height={640}>
+                    <Defs>
+                        {P.blobs.map((b, i) => (
+                            <RadialGradient key={i} id={`brilhoT${i}`} cx={b.cx} cy={b.cy} rx={b.rx} ry={b.ry}>
+                                <Stop offset="0" stopColor={b.cor} stopOpacity={b.op} />
+                                <Stop offset="0.55" stopColor={b.cor} stopOpacity={b.op * 0.35} />
+                                <Stop offset="1" stopColor={P.fundoBase} stopOpacity="0" />
+                            </RadialGradient>
+                        ))}
+                    </Defs>
+                    {P.blobs.map((_, i) => (
+                        <Rect key={i} x={0} y={0} width={width} height={640} fill={`url(#brilhoT${i})`} />
+                    ))}
+                </Svg>
+            </Animated.View>
+        </View>
+    );
+}
+
+function Cartao({
+    children,
+    style,
+    estilos,
+}: {
+    children: ReactNode;
+    style?: StyleProp<ViewStyle>;
+    estilos: Estilos;
+}) {
+    return <View style={[estilos.cartao, style]}>{children}</View>;
+}
+
+/**
+ * Degradê que preenche o elemento pai (que deve ter overflow: 'hidden' e borderRadius).
+ * Só use quando P.colorido for verdadeiro.
+ */
+function Mescla({
+    id,
+    cores,
+    opacidade = 1,
+    direcao = "diagonal",
+}: {
+    id: string; // precisa ser único para cada degradê na tela
+    cores: string[];
+    opacidade?: number;
+    direcao?: "horizontal" | "diagonal";
+}) {
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Svg width="100%" height="100%">
+                <Defs>
+                    <LinearGradient
+                        id={id}
+                        x1="0"
+                        y1="0"
+                        x2="1"
+                        y2={direcao === "diagonal" ? "1" : "0"}
+                    >
+                        {cores.map((cor, i) => (
+                            <Stop
+                                key={i}
+                                offset={cores.length > 1 ? i / (cores.length - 1) : 0}
+                                stopColor={cor}
+                                stopOpacity={opacidade}
+                            />
+                        ))}
+                    </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+            </Svg>
+        </View>
+    );
+}
+
+function LinhaDetalhe({
+    icone,
+    titulo,
+    valor,
+    P,
+    estilos,
+}: {
+    icone: React.ComponentProps<typeof Ionicons>["name"];
+    titulo: string;
+    valor: string;
+    P: Paleta;
+    estilos: Estilos;
+}) {
+    return (
+        <View style={estilos.linhaDetalhe}>
+            <View style={estilos.linhaDetalheEsquerda}>
+                <View style={estilos.linhaDetalheIcone}>
+                    <Ionicons name={icone} size={18} color={P.textoSuave} />
+                </View>
+                <Text style={estilos.linhaDetalheTitulo}>{titulo}</Text>
+            </View>
+            <Text style={estilos.linhaDetalheValor}>{valor}</Text>
+        </View>
+    );
+}
+
+/* ───────────────────────── TELA ───────────────────────── */
 export default function Transacoes() {
     const {
         token: tokenParametro,
@@ -216,9 +610,20 @@ export default function Transacoes() {
         modoGerenciamento?: string;
     }>();
 
-    const { Colors } = useTheme();
+    // O contexto entrega o nome do tema e a paleta correspondente; a tela valida o nome
+    // e deriva toda a aparência dele. Mudou o tema no contexto → useMemo recalcula tudo.
+    const { tema, Colors, carregando: carregandoTema } = useTheme();
+    const temaAtivo = validarTema(tema);
 
-    const estilos = useMemo(() => styles(Colors), [Colors]);
+    const P = useMemo(() => criarPaleta(Colors, temaAtivo), [Colors, temaAtivo]);
+    const estilos = useMemo(() => criarEstilos(P), [P]);
+
+    const [fontsLoaded] = useFonts({
+        PlusJakartaExtraLight: require("../../assets/fonts/PlusJakartaSans-ExtraLight.ttf"),
+        PlusJakartaMedium: require("../../assets/fonts/PlusJakartaSans-Medium.ttf"),
+        PlusJakartaBold: require("../../assets/fonts/PlusJakartaSans-Bold.ttf"),
+        PlusJakartaSemiBold: require("../../assets/fonts/PlusJakartaSans-SemiBold.ttf"),
+    });
 
     const [token, setToken] = useState<string | null>(null);
 
@@ -226,9 +631,7 @@ export default function Transacoes() {
 
     const [dataSelecionada, setDataSelecionada] = useState(new Date());
 
-    const [filtro, setFiltro] = useState<
-        "TODAS" | "ENTRADAS" | "SAIDAS"
-    >("TODAS");
+    const [filtro, setFiltro] = useState<"TODAS" | "ENTRADAS" | "SAIDAS">("TODAS");
 
     const [modoGerenciamento, setModoGerenciamento] = useState(false);
 
@@ -247,19 +650,14 @@ export default function Transacoes() {
     const [popupTitulo, setPopupTitulo] = useState("");
     const [popupSubtitulo, setPopupSubtitulo] = useState("");
 
-    const exibirPopup = (
-        sucesso: boolean,
-        titulo: string,
-        subtitulo: string
-    ) => {
+    const exibirPopup = (sucesso: boolean, titulo: string, subtitulo: string) => {
         setPopupSucesso(sucesso);
         setPopupTitulo(titulo);
         setPopupSubtitulo(subtitulo);
         setPopupVisivelMsg(true);
     };
 
-    const [tipoPopup, setTipoPopup] =
-        useState<TipoPopup>("visualizar");
+    const [tipoPopup, setTipoPopup] = useState<TipoPopup>("visualizar");
 
     const [movimentacaoSelecionada, setMovimentacaoSelecionada] =
         useState<Movimentacao | null>(null);
@@ -281,9 +679,7 @@ export default function Transacoes() {
             }
 
             try {
-                const tokenSalvo =
-                    await SecureStore.getItemAsync("tokenLogin");
-
+                const tokenSalvo = await SecureStore.getItemAsync("tokenLogin");
                 setToken(tokenSalvo);
             } catch (erro) {
                 console.error("Erro ao recuperar token:", erro);
@@ -303,19 +699,16 @@ export default function Transacoes() {
         setCarregando(true);
 
         try {
-            const response = await fetch(
-                `${API_URL}/allMovimentacoes`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        token,
-                        data: formatarDataHora(dataSelecionada),
-                    }),
-                }
-            );
+            const response = await fetch(`${API_URL}/allMovimentacoes`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    token,
+                    data: formatarDataHora(dataSelecionada),
+                }),
+            });
 
             if (!response.ok) {
                 throw new Error(
@@ -360,43 +753,23 @@ export default function Transacoes() {
         setarModoGerenciamento();
     }, [buscarMovimentacoes, modoGerenciamentoParametro]);
 
+    useFocusEffect(
+        useCallback(() => {
+            buscarMovimentacoes();
+        }, [])
+    );
+    
     const movimentacoesFiltradas = useMemo(() => {
         if (filtro === "ENTRADAS") {
-            return movimentacoes.filter(
-                (movimento) => movimento.tabela === "entrada"
-            );
+            return movimentacoes.filter((movimento) => movimento.tabela === "entrada");
         }
 
         if (filtro === "SAIDAS") {
-            return movimentacoes.filter(
-                (movimento) => movimento.tabela === "saida"
-            );
+            return movimentacoes.filter((movimento) => movimento.tabela === "saida");
         }
 
         return movimentacoes;
     }, [movimentacoes, filtro]);
-
-    const totalEntradas = useMemo(() => {
-        return movimentacoes
-            .filter((movimento) => movimento.tabela === "entrada")
-            .reduce(
-                (total, movimento) =>
-                    total + (Number(movimento.valor) || 0),
-                0
-            );
-    }, [movimentacoes]);
-
-    const totalSaidas = useMemo(() => {
-        return movimentacoes
-            .filter((movimento) => movimento.tabela === "saida")
-            .reduce(
-                (total, movimento) =>
-                    total + (Number(movimento.valor) || 0),
-                0
-            );
-    }, [movimentacoes]);
-
-    const saldo = totalEntradas - totalSaidas;
 
     function mudarMes(diferenca: number) {
         setDataSelecionada((dataAtual) => {
@@ -454,34 +827,19 @@ export default function Transacoes() {
         }
 
         if (!novoNome.trim()) {
-            exibirPopup(
-                false,
-                "Campo obrigatório.",
-                "Informe o nome da movimentação."
-            );
-
+            exibirPopup(false, "Campo obrigatório.", "Informe o nome da movimentação.");
             return false;
         }
 
         const valorNumerico = converterValor(novoValor);
 
         if (!Number.isFinite(valorNumerico) || valorNumerico <= 0) {
-            exibirPopup(
-                false,
-                "Valor inválido",
-                "Informe um valor numérico maior que zero."
-            );
-
+            exibirPopup(false, "Valor inválido", "Informe um valor numérico maior que zero.");
             return false;
         }
 
         if (!novoTipo.trim()) {
-            exibirPopup(
-                false,
-                "Campo obrigatório",
-                "Selecione uma categoria para a movimentação."
-            );
-
+            exibirPopup(false, "Campo obrigatório", "Selecione uma categoria para a movimentação.");
             return false;
         }
 
@@ -490,12 +848,7 @@ export default function Transacoes() {
 
     async function salvarAlteracao() {
         if (!token || !movimentacaoSelecionada) {
-            exibirPopup(
-                false,
-                "Erro",
-                "Não foi possível identificar a movimentação."
-            );
-
+            exibirPopup(false, "Erro", "Não foi possível identificar a movimentação.");
             return;
         }
 
@@ -527,16 +880,13 @@ export default function Transacoes() {
         setSalvando(true);
 
         try {
-            const response = await fetch(
-                `${API_URL}/alterarMovimentacao`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify(corpo),
-                }
-            );
+            const response = await fetch(`${API_URL}/alterarMovimentacao`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify(corpo),
+            });
 
             const resultado: RespostaOperacao = await response.json();
 
@@ -544,8 +894,7 @@ export default function Transacoes() {
                 exibirPopup(
                     false,
                     "Não foi possível alterar",
-                    resultado.mensagem ??
-                        "Confira os dados e tente novamente."
+                    resultado.mensagem ?? "Confira os dados e tente novamente."
                 );
 
                 return;
@@ -555,19 +904,11 @@ export default function Transacoes() {
 
             await buscarMovimentacoes();
 
-            exibirPopup(
-                true,
-                "Sucesso",
-                resultado.mensagem || "Movimentação alterada com sucesso."
-            );
+            exibirPopup(true, "Sucesso", resultado.mensagem || "Movimentação alterada com sucesso.");
         } catch (erro) {
             console.error("Erro ao alterar movimentação:", erro);
 
-            exibirPopup(
-                false,
-                "Erro",
-                "Não foi possível salvar a alteração. Verifique sua conexão."
-            );
+            exibirPopup(false, "Erro", "Não foi possível salvar a alteração. Verifique sua conexão.");
         } finally {
             setSalvando(false);
         }
@@ -575,12 +916,7 @@ export default function Transacoes() {
 
     async function confirmarExclusao() {
         if (!token || !movimentacaoSelecionada) {
-            exibirPopup(
-                false,
-                "Erro",
-                "Não foi possível identificar a movimentação."
-            );
-
+            exibirPopup(false, "Erro", "Não foi possível identificar a movimentação.");
             return;
         }
 
@@ -601,16 +937,13 @@ export default function Transacoes() {
         setSalvando(true);
 
         try {
-            const response = await fetch(
-                `${API_URL}/removerMovimentacao`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify(corpo),
-                }
-            );
+            const response = await fetch(`${API_URL}/removerMovimentacao`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify(corpo),
+            });
 
             const resultado: RespostaOperacao = await response.json();
 
@@ -618,8 +951,7 @@ export default function Transacoes() {
                 exibirPopup(
                     false,
                     "Não foi possível excluir",
-                    resultado.mensagem ??
-                        "Atualize a lista e tente novamente."
+                    resultado.mensagem ?? "Atualize a lista e tente novamente."
                 );
 
                 return;
@@ -629,19 +961,11 @@ export default function Transacoes() {
 
             await buscarMovimentacoes();
 
-            exibirPopup(
-                true,
-                "Sucesso",
-                resultado.mensagem || "Movimentação excluída com sucesso."
-            );
+            exibirPopup(true, "Sucesso", resultado.mensagem || "Movimentação excluída com sucesso.");
         } catch (erro) {
             console.error("Erro ao excluir movimentação:", erro);
 
-            exibirPopup(
-                false,
-                "Erro",
-                "Não foi possível excluir a movimentação. Verifique sua conexão."
-            );
+            exibirPopup(false, "Erro", "Não foi possível excluir a movimentação. Verifique sua conexão.");
         } finally {
             setSalvando(false);
         }
@@ -653,13 +977,7 @@ export default function Transacoes() {
         if (data) {
             setNovaData((atual) => {
                 const nova = new Date(atual);
-
-                nova.setFullYear(
-                    data.getFullYear(),
-                    data.getMonth(),
-                    data.getDate()
-                );
-
+                nova.setFullYear(data.getFullYear(), data.getMonth(), data.getDate());
                 return nova;
             });
         }
@@ -671,24 +989,16 @@ export default function Transacoes() {
         if (data) {
             setNovaData((atual) => {
                 const nova = new Date(atual);
-
-                nova.setHours(
-                    data.getHours(),
-                    data.getMinutes(),
-                    0,
-                    0
-                );
-
+                nova.setHours(data.getHours(), data.getMinutes(), 0, 0);
                 return nova;
             });
         }
     }
 
     const tiposDisponiveis =
-        movimentacaoSelecionada?.tabela === "entrada"
-            ? TIPOS_ENTRADA
-            : TIPOS_SAIDA;
+        movimentacaoSelecionada?.tabela === "entrada" ? TIPOS_ENTRADA : TIPOS_SAIDA;
 
+    /* ───── Renderizadores do modal ───── */
     function renderizarCampo(
         titulo: string,
         valor: string,
@@ -705,14 +1015,13 @@ export default function Transacoes() {
                 <TextInput
                     value={valor}
                     onChangeText={alterar}
-                    style={[
-                        estilos.input,
-                        opcoes.multiline && estilos.inputMultiline,
-                    ]}
+                    style={[estilos.input, opcoes.multiline && estilos.inputMultiline]}
                     keyboardType={opcoes.teclado ?? "default"}
                     multiline={opcoes.multiline ?? false}
                     textAlignVertical={opcoes.multiline ? "top" : "center"}
-                    placeholderTextColor={Colors.textSecondary}
+                    placeholderTextColor={P.textoFraco}
+                    selectionColor={P.primaria}
+                    keyboardAppearance={P.escuro ? "dark" : "light"}
                 />
             </View>
         );
@@ -725,126 +1034,57 @@ export default function Transacoes() {
 
         const movimento = movimentacaoSelecionada;
         const ehEntrada = movimento.tabela === "entrada";
+        const corIcone = corCategoria(movimento, P);
+        const corValor = ehEntrada ? P.verde : P.vermelho;
 
         return (
             <View>
                 <View style={estilos.detalheDestaque}>
-                    <View
-                        style={[
-                            estilos.iconeGrande,
-                            {
-                                backgroundColor: ehEntrada
-                                    ? "#DCFCE7"
-                                    : "#FEE2E2",
-                            },
-                        ]}
-                    >
-                        <Ionicons
-                            name={ehEntrada ? "arrow-down" : "arrow-up"}
-                            size={28}
-                            color={ehEntrada ? Colors.success : Colors.error}
-                        />
+                    <View style={[estilos.iconeGrande, { backgroundColor: comAlfa(corIcone, 0.14) }]}>
+                        <Ionicons name={obterIconeMovimentacao(movimento)} size={28} color={corIcone} />
                     </View>
 
-                    <Text style={estilos.detalheNome}>
-                        {movimento.nome}
+                    <Text style={estilos.detalheNome}>{movimento.nome}</Text>
+
+                    <Text style={[estilos.detalheValor, { color: corValor }]}>
+                        {ehEntrada ? "+ " : "- "}
+                        <NumeroAnimado valor={movimento.valor} formatar={formatarMoeda} />
                     </Text>
 
-                    <Text
-                        style={[
-                            estilos.detalheValor,
-                            {
-                                color: ehEntrada
-                                    ? Colors.success
-                                    : Colors.error,
-                            },
-                        ]}
-                    >
-                        {ehEntrada ? "+" : "-"}
-                        {formatarMoeda(movimento.valor)}
-                    </Text>
-
-                    <Text style={estilos.detalheSubtitulo}>
-                        {ehEntrada ? "Entrada" : "Saída"}
-                    </Text>
+                    <Text style={estilos.detalheSubtitulo}>{ehEntrada ? "Entrada" : "Saída"}</Text>
                 </View>
 
                 <View style={estilos.detalhesLista}>
+                    <LinhaDetalhe P={P} estilos={estilos} icone="pricetag-outline" titulo="Categoria" valor={obterNomeTipo(movimento.tipo)} />
+                    <LinhaDetalhe P={P} estilos={estilos} icone="calendar-outline" titulo="Data" valor={formatarData(movimento.dataRegistro)} />
+                    <LinhaDetalhe P={P} estilos={estilos} icone="time-outline" titulo="Horário" valor={formatarHorario(movimento.dataRegistro)} />
                     <LinhaDetalhe
-                        icone="pricetag-outline"
-                        titulo="Categoria"
-                        valor={obterNomeTipo(movimento.tipo)}
-                    />
-
-                    <LinhaDetalhe
-                        icone="calendar-outline"
-                        titulo="Data"
-                        valor={formatarData(movimento.dataRegistro)}
-                    />
-
-                    <LinhaDetalhe
-                        icone="time-outline"
-                        titulo="Horário"
-                        valor={formatarHorario(movimento.dataRegistro)}
-                    />
-
-                    <LinhaDetalhe
+                        P={P}
+                        estilos={estilos}
                         icone="document-text-outline"
                         titulo="Observações"
-                        valor={
-                            movimento.obs?.trim()
-                                ? movimento.obs
-                                : "Nenhuma observação"
-                        }
+                        valor={movimento.obs?.trim() ? movimento.obs : "Nenhuma observação"}
                     />
-
+                    <LinhaDetalhe P={P} estilos={estilos} icone="finger-print-outline" titulo="Identificador" valor={String(movimento.id)} />
                     <LinhaDetalhe
-                        icone="finger-print-outline"
-                        titulo="Identificador"
-                        valor={String(movimento.id)}
-                    />
-
-                    <LinhaDetalhe
+                        P={P}
+                        estilos={estilos}
                         icone="server-outline"
                         titulo="Origem"
-                        valor={
-                            ehEntrada
-                                ? "Tabela de entradas"
-                                : "Tabela de saídas"
-                        }
+                        valor={ehEntrada ? "Tabela de entradas" : "Tabela de saídas"}
                     />
                 </View>
 
                 {modoGerenciamento && (
                     <View style={estilos.acoesDetalhes}>
-                        <Pressable
-                            style={estilos.botaoSecundario}
-                            onPress={() => abrirEdicao(movimento)}
-                        >
-                            <Ionicons
-                                name="create-outline"
-                                size={19}
-                                color={Colors.primary}
-                            />
-
-                            <Text style={estilos.textoBotaoSecundario}>
-                                Editar
-                            </Text>
+                        <Pressable style={estilos.botaoSecundario} onPress={() => abrirEdicao(movimento)}>
+                            <Ionicons name="create-outline" size={19} color={P.primaria} />
+                            <Text style={estilos.textoBotaoSecundario}>Editar</Text>
                         </Pressable>
 
-                        <Pressable
-                            style={estilos.botaoExcluir}
-                            onPress={() => abrirExclusao(movimento)}
-                        >
-                            <Ionicons
-                                name="trash-outline"
-                                size={19}
-                                color={Colors.error}
-                            />
-
-                            <Text style={estilos.textoBotaoExcluir}>
-                                Excluir
-                            </Text>
+                        <Pressable style={estilos.botaoExcluir} onPress={() => abrirExclusao(movimento)}>
+                            <Ionicons name="trash-outline" size={19} color={P.vermelho} />
+                            <Text style={estilos.textoBotaoExcluir}>Excluir</Text>
                         </Pressable>
                     </View>
                 )}
@@ -859,31 +1099,16 @@ export default function Transacoes() {
 
         return (
             <View>
-                <View style={estilos.avisoEdicao}>
-                    <Ionicons
-                        name="information-circle-outline"
-                        size={21}
-                        color={Colors.primary}
-                    />
-
-                    <Text style={estilos.avisoEdicaoTexto}>
-                        Modifique os campos desejados. Os dados originais
-                        serão conferidos antes de salvar.
+                <View style={estilos.aviso}>
+                    <Ionicons name="information-circle-outline" size={21} color={P.primaria} />
+                    <Text style={estilos.avisoTexto}>
+                        Modifique os campos desejados. Os dados originais serão conferidos antes de salvar.
                     </Text>
                 </View>
 
-                {renderizarCampo(
-                    "Nome da movimentação",
-                    novoNome,
-                    setNovoNome
-                )}
+                {renderizarCampo("Nome da movimentação", novoNome, setNovoNome)}
 
-                {renderizarCampo(
-                    "Valor (R$)",
-                    novoValor,
-                    setNovoValor,
-                    { teclado: "decimal-pad" }
-                )}
+                {renderizarCampo("Valor (R$)", novoValor, setNovoValor, { teclado: "decimal-pad" })}
 
                 <View style={estilos.campoContainer}>
                     <Text style={estilos.label}>Categoria</Text>
@@ -896,17 +1121,12 @@ export default function Transacoes() {
                                 <Pressable
                                     key={tipo.value}
                                     onPress={() => setNovoTipo(tipo.value)}
-                                    style={[
-                                        estilos.opcaoTipo,
-                                        selecionado &&
-                                            estilos.opcaoTipoSelecionada,
-                                    ]}
+                                    style={[estilos.opcaoTipo, selecionado && estilos.opcaoTipoSelecionada]}
                                 >
                                     <Text
                                         style={[
                                             estilos.textoOpcaoTipo,
-                                            selecionado &&
-                                                estilos.textoOpcaoTipoSelecionada,
+                                            selecionado && estilos.textoOpcaoTipoSelecionada,
                                         ]}
                                     >
                                         {tipo.label}
@@ -920,41 +1140,23 @@ export default function Transacoes() {
                 <View style={estilos.campoContainer}>
                     <Text style={estilos.label}>Data</Text>
 
-                    <Pressable
-                        style={estilos.campoData}
-                        onPress={() => setMostrarSeletorData(true)}
-                    >
-                        <Text style={estilos.campoDataTexto}>
-                            {novaData.toLocaleDateString("pt-BR")}
-                        </Text>
-
-                        <Ionicons
-                            name="calendar-outline"
-                            size={20}
-                            color={Colors.textSecondary}
-                        />
+                    <Pressable style={estilos.campoData} onPress={() => setMostrarSeletorData(true)}>
+                        <Text style={estilos.campoDataTexto}>{novaData.toLocaleDateString("pt-BR")}</Text>
+                        <Ionicons name="calendar-outline" size={20} color={P.textoSuave} />
                     </Pressable>
                 </View>
 
                 <View style={estilos.campoContainer}>
                     <Text style={estilos.label}>Horário</Text>
 
-                    <Pressable
-                        style={estilos.campoData}
-                        onPress={() => setMostrarSeletorHora(true)}
-                    >
+                    <Pressable style={estilos.campoData} onPress={() => setMostrarSeletorHora(true)}>
                         <Text style={estilos.campoDataTexto}>
                             {novaData.toLocaleTimeString("pt-BR", {
                                 hour: "2-digit",
                                 minute: "2-digit",
                             })}
                         </Text>
-
-                        <Ionicons
-                            name="time-outline"
-                            size={20}
-                            color={Colors.textSecondary}
-                        />
+                        <Ionicons name="time-outline" size={20} color={P.textoSuave} />
                     </Pressable>
                 </View>
 
@@ -962,9 +1164,8 @@ export default function Transacoes() {
                     <DateTimePicker
                         value={novaData}
                         mode="date"
-                        display={
-                            Platform.OS === "ios" ? "spinner" : "default"
-                        }
+                        display={Platform.OS === "ios" ? "spinner" : "default"}
+                        themeVariant={P.escuro ? "dark" : "light"}
                         onChange={alterarDataSelecionada}
                     />
                 )}
@@ -974,49 +1175,27 @@ export default function Transacoes() {
                         value={novaData}
                         mode="time"
                         is24Hour
-                        display={
-                            Platform.OS === "ios" ? "spinner" : "default"
-                        }
+                        display={Platform.OS === "ios" ? "spinner" : "default"}
+                        themeVariant={P.escuro ? "dark" : "light"}
                         onChange={alterarHoraSelecionada}
                     />
                 )}
 
-                {renderizarCampo(
-                    "Observações",
-                    novaObservacao,
-                    setNovaObservacao,
-                    { multiline: true }
-                )}
+                {renderizarCampo("Observações", novaObservacao, setNovaObservacao, { multiline: true })}
 
                 <View style={estilos.botoesRodape}>
-                    <Pressable
-                        style={estilos.botaoCancelar}
-                        onPress={fecharPopup}
-                        disabled={salvando}
-                    >
-                        <Text style={estilos.textoBotaoCancelar}>
-                            Cancelar
-                        </Text>
+                    <Pressable style={estilos.botaoCancelar} onPress={fecharPopup} disabled={salvando}>
+                        <Text style={estilos.textoBotaoCancelar}>Cancelar</Text>
                     </Pressable>
 
-                    <Pressable
-                        style={estilos.botaoPrincipal}
-                        onPress={salvarAlteracao}
-                        disabled={salvando}
-                    >
+                    <Pressable style={estilos.botaoPrincipal} onPress={salvarAlteracao} disabled={salvando}>
+                        {P.colorido && <Mescla id="botaoSalvar" cores={P.mesclaPrimaria} />}
                         {salvando ? (
-                            <ActivityIndicator color="#FFFFFF" />
+                            <ActivityIndicator color={P.sobrePrimaria} />
                         ) : (
                             <>
-                                <Ionicons
-                                    name="checkmark-circle-outline"
-                                    size={20}
-                                    color="#FFFFFF"
-                                />
-
-                                <Text style={estilos.textoBotaoPrincipal}>
-                                    Salvar alterações
-                                </Text>
+                                <Ionicons name="checkmark-circle-outline" size={20} color={P.sobrePrimaria} />
+                                <Text style={estilos.textoBotaoPrincipal}>Salvar alterações</Text>
                             </>
                         )}
                     </Pressable>
@@ -1033,62 +1212,31 @@ export default function Transacoes() {
         return (
             <View style={estilos.confirmacaoContainer}>
                 <View style={estilos.iconeExclusao}>
-                    <Ionicons
-                        name="trash-outline"
-                        size={30}
-                        color={Colors.error}
-                    />
+                    <Ionicons name="trash-outline" size={30} color={P.vermelho} />
                 </View>
 
-                <Text style={estilos.confirmacaoTitulo}>
-                    Excluir movimentação?
-                </Text>
+                <Text style={estilos.confirmacaoTitulo}>Excluir movimentação?</Text>
 
                 <Text style={estilos.confirmacaoTexto}>
                     Você está prestes a excluir{" "}
-                    <Text style={estilos.textoNegrito}>
-                        {movimentacaoSelecionada.nome}
-                    </Text>
-                    , no valor de{" "}
-                    <Text style={estilos.textoNegrito}>
-                        {formatarMoeda(movimentacaoSelecionada.valor)}
-                    </Text>
-                    .
+                    <Text style={estilos.textoNegrito}>{movimentacaoSelecionada.nome}</Text>, no valor de{" "}
+                    <Text style={estilos.textoNegrito}>{formatarMoeda(movimentacaoSelecionada.valor)}</Text>.
                 </Text>
 
-                <Text style={estilos.confirmacaoAviso}>
-                    Essa operação não poderá ser desfeita.
-                </Text>
+                <Text style={estilos.confirmacaoAviso}>Essa operação não poderá ser desfeita.</Text>
 
                 <View style={estilos.botoesRodape}>
-                    <Pressable
-                        style={estilos.botaoCancelar}
-                        onPress={fecharPopup}
-                        disabled={salvando}
-                    >
-                        <Text style={estilos.textoBotaoCancelar}>
-                            Cancelar
-                        </Text>
+                    <Pressable style={estilos.botaoCancelar} onPress={fecharPopup} disabled={salvando}>
+                        <Text style={estilos.textoBotaoCancelar}>Cancelar</Text>
                     </Pressable>
 
-                    <Pressable
-                        style={estilos.botaoExcluirConfirmacao}
-                        onPress={confirmarExclusao}
-                        disabled={salvando}
-                    >
+                    <Pressable style={estilos.botaoExcluirConfirmacao} onPress={confirmarExclusao} disabled={salvando}>
                         {salvando ? (
-                            <ActivityIndicator color="#FFFFFF" />
+                            <ActivityIndicator color={P.sobreVermelho} />
                         ) : (
                             <>
-                                <Ionicons
-                                    name="trash-outline"
-                                    size={18}
-                                    color="#FFFFFF"
-                                />
-
-                                <Text style={estilos.textoBotaoPrincipal}>
-                                    Excluir
-                                </Text>
+                                <Ionicons name="trash-outline" size={18} color={P.sobreVermelho} />
+                                <Text style={estilos.textoBotaoExcluirConfirmacao}>Excluir</Text>
                             </>
                         )}
                     </Pressable>
@@ -1097,104 +1245,66 @@ export default function Transacoes() {
         );
     }
 
-    function renderizarMovimentacao({
-        item,
-    }: {
-        item: Movimentacao;
-    }) {
+    function renderizarMovimentacao(item: Movimentacao, index: number, lista: Movimentacao[]) {
         const ehEntrada = item.tabela === "entrada";
+        const corIcone = corCategoria(item, P);
+        const corValor = ehEntrada ? P.verde : P.vermelho;
 
         return (
-            <View style={estilos.movimentacaoCard}>
-                <View
-                    style={[
-                        estilos.iconeMovimentacao,
-                        {
-                            backgroundColor: ehEntrada
-                                ? "#DCFCE7"
-                                : "#FEE2E2",
-                        },
-                    ]}
-                >
-                    <Ionicons
-                        name={ehEntrada ? "arrow-down" : "arrow-up"}
-                        size={21}
-                        color={ehEntrada ? Colors.success : Colors.error}
-                    />
+            <View
+                key={`${item.tabela}-${item.id}`}
+                style={[estilos.linhaMov, index < lista.length - 1 && estilos.linhaMovBorda]}
+            >
+                <View style={[estilos.movIcone, { backgroundColor: comAlfa(corIcone, 0.14) }]}>
+                    {P.colorido && (
+                        <Mescla id={`icone${item.tabela}${item.id}`} cores={[corIcone, P.cores.pink]} opacidade={0.22} />
+                    )}
+                    <Ionicons name={obterIconeMovimentacao(item)} size={20} color={corIcone} />
                 </View>
 
-                <Pressable
-                    style={estilos.movimentacaoConteudo}
-                    onPress={() => abrirVisualizacao(item)}
-                >
-                    <Text
-                        style={estilos.movimentacaoNome}
-                        numberOfLines={1}
-                    >
+                <Pressable style={estilos.movInfo} onPress={() => abrirVisualizacao(item)}>
+                    <Text style={estilos.movNome} numberOfLines={1}>
                         {item.nome}
                     </Text>
 
-                    <Text style={estilos.movimentacaoDescricao}>
-                        {obterNomeTipo(item.tipo)} ·{" "}
-                        {formatarData(item.dataRegistro)}
-                    </Text>
-
-                    <Text style={estilos.movimentacaoHorario}>
-                        {formatarHorario(item.dataRegistro)}
+                    <Text style={estilos.movData}>
+                        {obterNomeTipo(item.tipo)} · {formatarData(item.dataRegistro)} · {formatarHorario(item.dataRegistro)}
                     </Text>
                 </Pressable>
 
-                <View style={estilos.movimentacaoLadoDireito}>
-                    <Text
-                        style={[
-                            estilos.movimentacaoValor,
-                            {
-                                color: ehEntrada
-                                    ? Colors.success
-                                    : Colors.error,
-                            },
-                        ]}
-                    >
-                        {ehEntrada ? "+" : "-"}
-                        {formatarMoeda(item.valor)}
+                <View style={estilos.movLadoDireito}>
+                    <Text style={[estilos.movValor, { color: corValor }]} numberOfLines={1} adjustsFontSizeToFit>
+                        {ehEntrada ? "+ " : "- "}
+                        <NumeroAnimado valor={item.valor} formatar={formatarMoeda} />
                     </Text>
 
                     {modoGerenciamento && (
-                        <View style={estilos.acoesMovimentacao}>
+                        <View style={estilos.acoesMov}>
                             <Pressable
                                 style={estilos.acaoIcone}
                                 onPress={() => abrirVisualizacao(item)}
+                                accessibilityRole="button"
                                 accessibilityLabel="Ver movimentação"
                             >
-                                <Ionicons
-                                    name="eye-outline"
-                                    size={19}
-                                    color={Colors.primary}
-                                />
+                                <Ionicons name="eye-outline" size={19} color={P.primaria} />
                             </Pressable>
 
                             <Pressable
                                 style={estilos.acaoIcone}
                                 onPress={() => abrirEdicao(item)}
+                                accessibilityRole="button"
                                 accessibilityLabel="Editar movimentação"
                             >
-                                <Ionicons
-                                    name="create-outline"
-                                    size={19}
-                                    color={Colors.primary}
-                                />
+                                <Ionicons name="create-outline" size={19} color={P.primaria} />
                             </Pressable>
 
                             <Pressable
                                 style={estilos.acaoIcone}
                                 onPress={() => abrirExclusao(item)}
+                                accessibilityRole="button"
                                 accessibilityLabel="Excluir movimentação"
                             >
-                                <Ionicons
-                                    name="close-circle-outline"
-                                    size={21}
-                                    color={Colors.error}
-                                />
+                                <Ionicons name="close-circle-outline" size={21} color={P.vermelho} />
                             </Pressable>
                         </View>
                     )}
@@ -1203,272 +1313,151 @@ export default function Transacoes() {
         );
     }
 
+    /* ───── Carregamento de fontes / tema ───── */
+    if (!fontsLoaded || carregandoTema) {
+        return (
+            <View style={[estilos.container, estilos.loadingScreen]}>
+                <ActivityIndicator size="large" color={P.primaria} />
+            </View>
+        );
+    }
+
+    const filtros: { label: string; value: "TODAS" | "ENTRADAS" | "SAIDAS" }[] = [
+        { label: "Todas", value: "TODAS" },
+        { label: "Entradas", value: "ENTRADAS" },
+        { label: "Saídas", value: "SAIDAS" },
+    ];
+
     return (
         <View style={estilos.container}>
-            <ScrollView
-                contentContainerStyle={estilos.conteudo}
-                showsVerticalScrollIndicator={false}
-            >
-                <View style={estilos.cabecalho}>
-                    <View>
-                        <Text style={estilos.titulo}>Transações</Text>
+            <FundoBrilho P={P} />
 
-                        <Text style={estilos.subtitulo}>
-                            Acompanhe suas movimentações
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={estilos.scrollContent}>
+                {/* ───── TOPO: título + gerenciar ───── */}
+                <View style={estilos.topo}>
+                    <View style={estilos.topoTextos}>
+                        <Text style={estilos.subtituloTopo}>Acompanhe suas movimentações</Text>
+                        <Text style={estilos.titulo} numberOfLines={1}>
+                            Transações
                         </Text>
                     </View>
 
                     <Pressable
-                        style={[
-                            estilos.botaoGerenciar,
-                            modoGerenciamento &&
-                                estilos.botaoGerenciarAtivo,
-                        ]}
-                        onPress={() => {
-                            setModoGerenciamento((atual) => !atual);
-                        }}
+                        style={[estilos.botaoGerenciar, modoGerenciamento && estilos.botaoGerenciarAtivo]}
+                        onPress={() => setModoGerenciamento((atual) => !atual)}
+                        accessibilityRole="button"
+                        accessibilityLabel={modoGerenciamento ? "Concluir gerenciamento" : "Gerenciar movimentações"}
                     >
+                        {modoGerenciamento && P.colorido && <Mescla id="gerenciarAtivo" cores={P.mesclaPrimaria} />}
                         <Ionicons
-                            name={
-                                modoGerenciamento
-                                    ? "checkmark-outline"
-                                    : "settings-outline"
-                            }
-                            size={19}
-                            color={
-                                modoGerenciamento
-                                    ? "#FFFFFF"
-                                    : Colors.primary
-                            }
+                            name={modoGerenciamento ? "checkmark-outline" : "settings-outline"}
+                            size={18}
+                            color={modoGerenciamento ? P.sobrePrimaria : P.corGerenciar}
                         />
-
-                        <Text
-                            style={[
-                                estilos.textoBotaoGerenciar,
-                                modoGerenciamento &&
-                                    estilos.textoBotaoGerenciarAtivo,
-                            ]}
-                        >
+                        <Text style={[estilos.textoBotaoGerenciar, modoGerenciamento && estilos.textoBotaoGerenciarAtivo]}>
                             {modoGerenciamento ? "Concluir" : "Gerenciar"}
                         </Text>
                     </Pressable>
                 </View>
 
-                <View style={estilos.seletorMes}>
+                {/* ───── SELETOR DE MÊS ───── */}
+                <Cartao estilos={estilos} style={estilos.seletorMes}>
+                    {P.colorido && (
+                        <View style={estilos.faixa}>
+                            <Mescla id="faixaMes" cores={P.mesclaEspectro} direcao="horizontal" />
+                        </View>
+                    )}
+
                     <Pressable
                         onPress={() => mudarMes(-1)}
                         style={estilos.botaoMes}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Mês anterior"
                     >
-                        <Ionicons
-                            name="chevron-back"
-                            size={22}
-                            color={Colors.primary}
-                        />
+                        <Ionicons name="chevron-back" size={22} color={P.corMes} />
                     </Pressable>
 
                     <View style={estilos.mesCentro}>
-                        <Ionicons
-                            name="calendar-outline"
-                            size={19}
-                            color={Colors.primary}
-                        />
-
-                        <Text style={estilos.textoMes}>
-                            {formatarMes(dataSelecionada)}
-                        </Text>
+                        <Ionicons name="calendar-outline" size={18} color={P.corMes} />
+                        <Text style={estilos.textoMes}>{formatarMes(dataSelecionada)}</Text>
                     </View>
 
                     <Pressable
                         onPress={() => mudarMes(1)}
                         style={estilos.botaoMes}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Próximo mês"
                     >
-                        <Ionicons
-                            name="chevron-forward"
-                            size={22}
-                            color={Colors.primary}
-                        />
+                        <Ionicons name="chevron-forward" size={22} color={P.corMes} />
                     </Pressable>
-                </View>
+                </Cartao>
 
-                <View style={estilos.resumoContainer}>
-                    <View style={estilos.resumoCard}>
-                        <View style={estilos.resumoIconeEntrada}>
-                            <Ionicons
-                                name="arrow-down"
-                                size={18}
-                                color={Colors.success}
-                            />
-                        </View>
-
-                        <Text style={estilos.resumoTitulo}>
-                            Entradas
-                        </Text>
-
-                        <Text
-                            style={[
-                                estilos.resumoValor,
-                                { color: Colors.success },
-                            ]}
-                        >
-                            {formatarMoeda(totalEntradas)}
-                        </Text>
-                    </View>
-
-                    <View style={estilos.resumoCard}>
-                        <View style={estilos.resumoIconeSaida}>
-                            <Ionicons
-                                name="arrow-up"
-                                size={18}
-                                color={Colors.error}
-                            />
-                        </View>
-
-                        <Text style={estilos.resumoTitulo}>
-                            Saídas
-                        </Text>
-
-                        <Text
-                            style={[
-                                estilos.resumoValor,
-                                { color: Colors.error },
-                            ]}
-                        >
-                            {formatarMoeda(totalSaidas)}
-                        </Text>
-                    </View>
-                </View>
-
-                <View style={estilos.saldoCard}>
-                    <View>
-                        <Text style={estilos.saldoTitulo}>
-                            Saldo do mês
-                        </Text>
-
-                        <Text style={estilos.saldoDescricao}>
-                            Entradas menos saídas
-                        </Text>
-                    </View>
-
-                    <Text
-                        style={[
-                            estilos.saldoValor,
-                            {
-                                color:
-                                    saldo >= 0
-                                        ? Colors.success
-                                        : Colors.error,
-                            },
-                        ]}
-                    >
-                        {formatarMoeda(saldo)}
-                    </Text>
-                </View>
-
+                {/* ───── FILTROS ───── */}
                 <View style={estilos.filtros}>
-                    {[
-                        { label: "Todas", value: "TODAS" },
-                        { label: "Entradas", value: "ENTRADAS" },
-                        { label: "Saídas", value: "SAIDAS" },
-                    ].map((opcao) => {
+                    {filtros.map((opcao) => {
                         const selecionado = filtro === opcao.value;
 
                         return (
-                            <Pressable
-                                key={opcao.value}
-                                onPress={() =>
-                                    setFiltro(
-                                        opcao.value as
-                                            | "TODAS"
-                                            | "ENTRADAS"
-                                            | "SAIDAS"
-                                    )
-                                }
+                           <Pressable
+                            key={opcao.value}
+                            onPress={() => setFiltro(opcao.value)}
+                            style={[estilos.filtroBotao, selecionado && estilos.filtroBotaoSelecionado]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Filtrar: ${opcao.label}`}
+                        >
+                            {selecionado && P.colorido && (
+                                <Mescla id={`filtro${opcao.value}`} cores={P.mesclaArcoIris} direcao="horizontal" />
+                            )}
+                            <Text
                                 style={[
-                                    estilos.filtroBotao,
-                                    selecionado &&
-                                        estilos.filtroBotaoSelecionado,
+                                    estilos.filtroTexto,
+                                    selecionado && estilos.filtroTextoSelecionado,
+                                    selecionado && P.colorido && estilos.filtroTextoArcoIris,
                                 ]}
                             >
-                                <Text
-                                    style={[
-                                        estilos.filtroTexto,
-                                        selecionado &&
-                                            estilos.filtroTextoSelecionado,
-                                    ]}
-                                >
-                                    {opcao.label}
-                                </Text>
-                            </Pressable>
+                                {opcao.label}
+                            </Text>
+                        </Pressable>
                         );
                     })}
                 </View>
 
-                <View style={estilos.listaCabecalho}>
-                    <Text style={estilos.listaTitulo}>
-                        Movimentações
-                    </Text>
-
-                    <Text style={estilos.listaQuantidade}>
-                        {movimentacoesFiltradas.length} registro(s)
-                    </Text>
+                {/* ───── LISTA ───── */}
+                <View style={estilos.secaoCabecalho}>
+                    <Text style={estilos.secaoTitulo}>Movimentações</Text>
+                    <Text style={estilos.secaoQuantidade}>{movimentacoesFiltradas.length} registro(s)</Text>
                 </View>
 
                 {modoGerenciamento && (
-                    <View style={estilos.avisoGerenciamento}>
-                        <Ionicons
-                            name="information-circle-outline"
-                            size={19}
-                            color={Colors.primary}
-                        />
-
-                        <Text style={estilos.avisoGerenciamentoTexto}>
-                            Toque em uma movimentação para visualizar os
-                            detalhes ou use os ícones para editar e excluir.
+                    <View style={estilos.aviso}>
+                        <Ionicons name="information-circle-outline" size={19} color={P.primaria} />
+                        <Text style={estilos.avisoTexto}>
+                            Toque em uma movimentação para visualizar os detalhes ou use os ícones para editar e excluir.
                         </Text>
                     </View>
                 )}
 
-                {carregando ? (
-                    <View style={estilos.estadoVazio}>
-                        <ActivityIndicator
-                            size="large"
-                            color={Colors.primary}
-                        />
-
-                        <Text style={estilos.estadoVazioTexto}>
-                            Carregando movimentações...
-                        </Text>
-                    </View>
-                ) : movimentacoesFiltradas.length === 0 ? (
-                    <View style={estilos.estadoVazio}>
-                        <View style={estilos.estadoVazioIcone}>
-                            <Ionicons
-                                name="receipt-outline"
-                                size={30}
-                                color={Colors.textSecondary}
-                            />
+                <Cartao estilos={estilos} style={estilos.listaCartao}>
+                    {carregando ? (
+                        <View style={estilos.estadoContainer}>
+                            <ActivityIndicator size="small" color={P.primaria} />
+                            <Text style={estilos.estadoTexto}>Carregando movimentações...</Text>
                         </View>
-
-                        <Text style={estilos.estadoVazioTitulo}>
-                            Nenhuma movimentação
-                        </Text>
-
-                        <Text style={estilos.estadoVazioTexto}>
-                            Não há registros para esse mês e filtro.
-                        </Text>
-                    </View>
-                ) : (
-                    <FlatList
-                        data={movimentacoesFiltradas}
-                        keyExtractor={(item) =>
-                            `${item.tabela}-${item.id}`
-                        }
-                        renderItem={renderizarMovimentacao}
-                        scrollEnabled={false}
-                    />
-                )}
+                    ) : movimentacoesFiltradas.length === 0 ? (
+                        <View style={estilos.estadoContainer}>
+                            <Ionicons name="receipt-outline" size={30} color={P.textoSuave} />
+                            <Text style={estilos.estadoTitulo}>Nenhuma movimentação</Text>
+                            <Text style={estilos.estadoTexto}>Não há registros para esse mês e filtro.</Text>
+                        </View>
+                    ) : (
+                        movimentacoesFiltradas.map(renderizarMovimentacao)
+                    )}
+                </Cartao>
             </ScrollView>
 
+            {/* ───── MODAL: visualizar / editar / excluir ───── */}
             <Modal
                 visible={popupVisivel}
                 transparent
@@ -1478,12 +1467,16 @@ export default function Transacoes() {
             >
                 <View style={estilos.modalFundo}>
                     <KeyboardAvoidingView
-                        behavior={
-                            Platform.OS === "ios" ? "padding" : undefined
-                        }
+                        behavior={Platform.OS === "ios" ? "padding" : undefined}
                         style={estilos.modalCentralizador}
                     >
                         <View style={estilos.modalCartao}>
+                            {P.colorido && (
+                                <View style={estilos.faixa}>
+                                    <Mescla id="faixaModal" cores={P.mesclaEspectro} direcao="horizontal" />
+                                </View>
+                            )}
+
                             <View style={estilos.modalCabecalho}>
                                 <Text style={estilos.modalTitulo}>
                                     {tipoPopup === "visualizar"
@@ -1497,37 +1490,29 @@ export default function Transacoes() {
                                     onPress={fecharPopup}
                                     disabled={salvando}
                                     style={estilos.fecharModal}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Fechar"
                                 >
-                                    <Ionicons
-                                        name="close"
-                                        size={23}
-                                        color={Colors.textSecondary}
-                                    />
+                                    <Ionicons name="close" size={22} color={P.textoSuave} />
                                 </Pressable>
                             </View>
 
                             <ScrollView
                                 style={estilos.modalConteudo}
-                                contentContainerStyle={
-                                    estilos.modalConteudoInterno
-                                }
+                                contentContainerStyle={estilos.modalConteudoInterno}
                                 keyboardShouldPersistTaps="handled"
                                 showsVerticalScrollIndicator={false}
                             >
-                                {tipoPopup === "visualizar" &&
-                                    renderizarDetalhes()}
-
-                                {tipoPopup === "editar" &&
-                                    renderizarEdicao()}
-
-                                {tipoPopup === "excluir" &&
-                                    renderizarConfirmacaoExclusao()}
+                                {tipoPopup === "visualizar" && renderizarDetalhes()}
+                                {tipoPopup === "editar" && renderizarEdicao()}
+                                {tipoPopup === "excluir" && renderizarConfirmacaoExclusao()}
                             </ScrollView>
                         </View>
                     </KeyboardAvoidingView>
                 </View>
             </Modal>
 
+            {/* ───── POP-UP DE MENSAGEM (sucesso / erro) ───── */}
             <Modal
                 visible={popupVisivelMsg}
                 transparent
@@ -1539,40 +1524,33 @@ export default function Transacoes() {
                         <View
                             style={[
                                 estilos.popupIcone,
-                                {
-                                    backgroundColor: popupSucesso
-                                        ? Colors.success
-                                        : Colors.error,
-                                },
+                                { backgroundColor: popupSucesso ? P.verde : P.vermelho },
                             ]}
                         >
                             <Ionicons
                                 name={popupSucesso ? "checkmark" : "close"}
                                 size={34}
-                                color="#FFFFFF"
+                                color={popupSucesso ? P.sobreVerde : P.sobreVermelho}
                             />
                         </View>
 
-                        <Text style={estilos.popupTitulo}>
-                            {popupTitulo}
-                        </Text>
+                        <Text style={estilos.popupTitulo}>{popupTitulo}</Text>
 
-                        <Text style={estilos.popupSubtitulo}>
-                            {popupSubtitulo}
-                        </Text>
+                        <Text style={estilos.popupSubtitulo}>{popupSubtitulo}</Text>
 
                         <Pressable
                             style={[
                                 estilos.popupBotao,
-                                {
-                                    backgroundColor: popupSucesso
-                                        ? Colors.success
-                                        : Colors.error,
-                                },
+                                { backgroundColor: popupSucesso ? P.verde : P.vermelho },
                             ]}
                             onPress={() => setPopupVisivelMsg(false)}
                         >
-                            <Text style={estilos.popupBotaoTexto}>
+                            <Text
+                                style={[
+                                    estilos.popupBotaoTexto,
+                                    { color: popupSucesso ? P.sobreVerde : P.sobreVermelho },
+                                ]}
+                            >
                                 Entendi
                             </Text>
                         </Pressable>
@@ -1583,799 +1561,314 @@ export default function Transacoes() {
     );
 }
 
-function LinhaDetalhe({
-    icone,
-    titulo,
-    valor,
-}: {
-    icone: React.ComponentProps<typeof Ionicons>["name"];
-    titulo: string;
-    valor: string;
-}) {
-    const { Colors } = useTheme();
+/* ───────────────────────── ESTILOS (gerados a partir da paleta do tema) ───────────────────────── */
+function criarEstilos(P: Paleta) {
+    return StyleSheet.create({
+        container: { flex: 1, backgroundColor: P.fundoBase },
+        loadingScreen: { alignItems: "center", justifyContent: "center" },
+        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48 },
 
-    const estilos = useMemo(() => styles(Colors), [Colors]);
-
-    return (
-        <View style={estilos.linhaDetalhe}>
-            <View style={estilos.linhaDetalheEsquerda}>
-                <View style={estilos.linhaDetalheIcone}>
-                    <Ionicons
-                        name={icone}
-                        size={18}
-                        color={Colors.textSecondary}
-                    />
-                </View>
-
-                <Text style={estilos.linhaDetalheTitulo}>
-                    {titulo}
-                </Text>
-            </View>
-
-            <Text style={estilos.linhaDetalheValor}>
-                {valor}
-            </Text>
-        </View>
-    );
-}
-
-const styles = (Colors: any) =>
-    StyleSheet.create({
-        container: {
-            flex: 1,
-            backgroundColor: Colors.background,
-            paddingTop: 25,
+        cartao: {
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.cartaoFundo,
+            overflow: "hidden",
+            ...(P.escuro
+                ? {}
+                : { shadowColor: "#000000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
         },
 
-        conteudo: {
-            padding: 20,
-            paddingBottom: 40,
-        },
+        /* Faixa colorida fina (tema colorido) */
+        faixa: { position: "absolute", top: 0, left: 0, right: 0, height: 3 },
 
-        cabecalho: {
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginBottom: 22,
-        },
-
-        titulo: {
-            fontSize: 26,
-            fontWeight: "700",
-            color: Colors.text,
-        },
-
-        subtitulo: {
-            marginTop: 4,
-            fontSize: 13,
-            color: Colors.textSecondary,
-        },
-
+        /* Topo */
+        topo: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+        topoTextos: { flex: 1, minWidth: 0 },
+        subtituloTopo: { fontFamily: "PlusJakartaMedium", fontSize: 14, color: P.textoSuave },
+        titulo: { fontFamily: "PlusJakartaBold", fontSize: 22, color: P.texto, marginTop: 2 },
         botaoGerenciar: {
             flexDirection: "row",
             alignItems: "center",
-            gap: 7,
-            paddingHorizontal: 12,
-            paddingVertical: 10,
-            borderRadius: 12,
+            gap: 6,
+            minHeight: 44,
+            paddingHorizontal: 18,
+            borderRadius: 22,
+            backgroundColor: P.cartaoFundo,
             borderWidth: 1,
-            borderColor: Colors.border,
-            backgroundColor: Colors.surface,
+            borderColor: P.cartaoBorda,
+            overflow: "hidden",
         },
+        botaoGerenciarAtivo: { backgroundColor: P.primaria, borderColor: P.primaria },
+        textoBotaoGerenciar: { fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.corGerenciar },
+        textoBotaoGerenciarAtivo: { color: P.sobrePrimaria },
 
-        botaoGerenciarAtivo: {
-            backgroundColor: Colors.primary,
-            borderColor: Colors.primary,
-        },
-
-        textoBotaoGerenciar: {
-            fontSize: 13,
-            fontWeight: "600",
-            color: Colors.primary,
-        },
-
-        textoBotaoGerenciarAtivo: {
-            color: "#FFFFFF",
-        },
-
+        /* Seletor de mês */
         seletorMes: {
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            backgroundColor: Colors.surface,
-            borderWidth: 1,
-            borderColor: Colors.border,
-            borderRadius: 16,
+            marginTop: 24,
             paddingHorizontal: 8,
-            paddingVertical: 7,
-            marginBottom: 18,
+            paddingVertical: 6,
         },
+        botaoMes: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
+        mesCentro: { flexDirection: "row", alignItems: "center", gap: 8 },
+        textoMes: { fontFamily: "PlusJakartaSemiBold", fontSize: 15, color: P.texto },
 
-        botaoMes: {
+        /* Filtros */
+        filtros: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 24 },
+        filtroBotao: {
+            minHeight: 44,
+            justifyContent: "center",
+            paddingHorizontal: 20,
+            borderRadius: 22,
+            backgroundColor: P.cartaoFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            overflow: "hidden",
+        },
+        filtroBotaoSelecionado: { backgroundColor: P.primaria, borderColor: P.primaria },
+        filtroTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.textoSuave },
+        filtroTextoSelecionado: { color: P.sobrePrimaria },
+        filtroTextoArcoIris: {
+                    color: "#FFFFFF",
+                    fontFamily: "PlusJakartaBold",
+                    textShadowColor: "rgba(0,0,0,0.35)",
+                    textShadowOffset: { width: 0, height: 1 },
+                    textShadowRadius: 3,
+                },
+        /* Lista */
+        secaoCabecalho: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 32, marginBottom: 12 },
+        secaoTitulo: { fontFamily: "PlusJakartaBold", fontSize: 18, color: P.texto },
+        secaoQuantidade: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoFraco },
+        listaCartao: { paddingHorizontal: 18, paddingVertical: 4 },
+        linhaMov: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 68, paddingVertical: 12 },
+        linhaMovBorda: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: P.divisor },
+        movIcone: {
             width: 40,
             height: 40,
+            borderRadius: 20,
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: 12,
+            overflow: "hidden",
         },
+        movInfo: { flex: 1, minWidth: 0 },
+        movNome: { fontFamily: "PlusJakartaSemiBold", fontSize: 15, color: P.texto },
+        movData: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave, marginTop: 2 },
+        movLadoDireito: { alignItems: "flex-end", gap: 6, maxWidth: "42%" },
+        movValor: { fontFamily: "PlusJakartaBold", fontSize: 15, textAlign: "right" },
+        acoesMov: { flexDirection: "row", alignItems: "center" },
+        acaoIcone: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
 
-        mesCentro: {
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 9,
-        },
-
-        textoMes: {
-            fontSize: 15,
-            fontWeight: "600",
-            color: Colors.text,
-        },
-
-        resumoContainer: {
-            flexDirection: "row",
-            gap: 12,
-            marginBottom: 12,
-        },
-
-        resumoCard: {
-            flex: 1,
-            backgroundColor: Colors.surface,
-            padding: 15,
-            borderRadius: 16,
-            borderWidth: 1,
-            borderColor: Colors.border,
-        },
-
-        resumoIconeEntrada: {
-            width: 32,
-            height: 32,
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: 10,
-            backgroundColor: "#DCFCE7",
-            marginBottom: 12,
-        },
-
-        resumoIconeSaida: {
-            width: 32,
-            height: 32,
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: 10,
-            backgroundColor: "#FEE2E2",
-            marginBottom: 12,
-        },
-
-        resumoTitulo: {
-            fontSize: 12,
-            color: Colors.textSecondary,
-            marginBottom: 5,
-        },
-
-        resumoValor: {
-            fontSize: 16,
-            fontWeight: "700",
-        },
-
-        saldoCard: {
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: 18,
-            borderRadius: 16,
-            backgroundColor: Colors.surface,
-            borderWidth: 1,
-            borderColor: Colors.border,
-            marginBottom: 22,
-        },
-
-        saldoTitulo: {
-            fontSize: 15,
-            fontWeight: "700",
-            color: Colors.text,
-        },
-
-        saldoDescricao: {
-            fontSize: 12,
-            color: Colors.textSecondary,
-            marginTop: 5,
-        },
-
-        saldoValor: {
-            fontSize: 17,
-            fontWeight: "700",
-        },
-
-        filtros: {
-            flexDirection: "row",
-            gap: 8,
-            marginBottom: 22,
-        },
-
-        filtroBotao: {
-            paddingVertical: 10,
-            paddingHorizontal: 16,
-            borderRadius: 12,
-            backgroundColor: Colors.surface,
-            borderWidth: 1,
-            borderColor: Colors.border,
-        },
-
-        filtroBotaoSelecionado: {
-            backgroundColor: Colors.primary,
-            borderColor: Colors.primary,
-        },
-
-        filtroTexto: {
-            fontSize: 13,
-            fontWeight: "600",
-            color: Colors.textSecondary,
-        },
-
-        filtroTextoSelecionado: {
-            color: "#FFFFFF",
-        },
-
-        listaCabecalho: {
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginBottom: 12,
-        },
-
-        listaTitulo: {
-            fontSize: 18,
-            fontWeight: "700",
-            color: Colors.text,
-        },
-
-        listaQuantidade: {
-            fontSize: 12,
-            color: Colors.textSecondary,
-        },
-
-        avisoGerenciamento: {
+        /* Avisos */
+        aviso: {
             flexDirection: "row",
             alignItems: "flex-start",
             gap: 8,
-            backgroundColor: "#EFF6FF",
-            borderRadius: 12,
+            backgroundColor: P.primariaFundo,
+            borderRadius: 18,
             padding: 12,
             marginBottom: 14,
         },
+        avisoTexto: { flex: 1, fontFamily: "PlusJakartaMedium", fontSize: 12, lineHeight: 18, color: P.textoSuave },
 
-        avisoGerenciamentoTexto: {
-            flex: 1,
-            fontSize: 12,
-            lineHeight: 18,
-            color: Colors.primaryDark,
-        },
+        /* Estados vazios */
+        estadoContainer: { minHeight: 150, alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 20 },
+        estadoTitulo: { fontFamily: "PlusJakartaBold", color: P.texto, fontSize: 15 },
+        estadoTexto: { fontFamily: "PlusJakartaMedium", color: P.textoSuave, fontSize: 13, textAlign: "center", paddingHorizontal: 20 },
 
-        movimentacaoCard: {
-            flexDirection: "row",
-            alignItems: "center",
-            backgroundColor: Colors.surface,
-            padding: 13,
-            borderRadius: 15,
-            borderWidth: 1,
-            borderColor: Colors.border,
-            marginBottom: 10,
-            gap: 11,
-        },
-
-        iconeMovimentacao: {
-            width: 43,
-            height: 43,
-            borderRadius: 13,
-            alignItems: "center",
-            justifyContent: "center",
-        },
-
-        movimentacaoConteudo: {
-            flex: 1,
-            minWidth: 0,
-        },
-
-        movimentacaoNome: {
-            fontSize: 14,
-            fontWeight: "700",
-            color: Colors.text,
-        },
-
-        movimentacaoDescricao: {
-            fontSize: 11,
-            color: Colors.textSecondary,
-            marginTop: 5,
-        },
-
-        movimentacaoHorario: {
-            fontSize: 11,
-            color: Colors.textSecondary,
-            marginTop: 3,
-        },
-
-        movimentacaoLadoDireito: {
-            alignItems: "flex-end",
-            gap: 8,
-        },
-
-        movimentacaoValor: {
-            fontSize: 13,
-            fontWeight: "700",
-        },
-
-        acoesMovimentacao: {
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 2,
-        },
-
-        acaoIcone: {
-            width: 28,
-            height: 30,
-            alignItems: "center",
-            justifyContent: "center",
-        },
-
-        estadoVazio: {
-            alignItems: "center",
-            justifyContent: "center",
-            paddingVertical: 42,
-            backgroundColor: Colors.surface,
-            borderRadius: 16,
-            borderWidth: 1,
-            borderColor: Colors.border,
-        },
-
-        estadoVazioIcone: {
-            width: 58,
-            height: 58,
-            borderRadius: 18,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: Colors.background,
-            marginBottom: 14,
-        },
-
-        estadoVazioTitulo: {
-            fontSize: 15,
-            fontWeight: "700",
-            color: Colors.text,
-        },
-
-        estadoVazioTexto: {
-            marginTop: 7,
-            fontSize: 12,
-            color: Colors.textSecondary,
-            textAlign: "center",
-            paddingHorizontal: 20,
-        },
-
-        modalFundo: {
-            flex: 1,
-            backgroundColor: "rgba(15, 23, 42, 0.55)",
-            justifyContent: "center",
-            padding: 18,
-        },
-
-        modalCentralizador: {
-            width: "100%",
-            maxHeight: "90%",
-            alignSelf: "center",
-            justifyContent: "center",
-        },
-
+        /* Modal */
+        modalFundo: { flex: 1, backgroundColor: P.overlay, justifyContent: "center", padding: 18 },
+        modalCentralizador: { width: "100%", maxHeight: "90%", alignSelf: "center", justifyContent: "center" },
         modalCartao: {
             width: "100%",
             maxHeight: "100%",
-            backgroundColor: Colors.surface,
-            borderRadius: 22,
+            backgroundColor: P.superficie,
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
             overflow: "hidden",
         },
-
         modalCabecalho: {
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
             paddingHorizontal: 20,
-            paddingVertical: 17,
-            borderBottomWidth: 1,
-            borderBottomColor: Colors.border,
+            paddingVertical: 16,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: P.divisor,
         },
-
-        modalTitulo: {
-            flex: 1,
-            fontSize: 17,
-            fontWeight: "700",
-            color: Colors.text,
-        },
-
+        modalTitulo: { flex: 1, fontFamily: "PlusJakartaBold", fontSize: 17, color: P.texto },
         fecharModal: {
-            width: 34,
-            height: 34,
+            width: 36,
+            height: 36,
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: 10,
-            backgroundColor: Colors.background,
+            borderRadius: 18,
+            backgroundColor: P.botaoSuave,
             marginLeft: 12,
         },
+        modalConteudo: { flexGrow: 0 },
+        modalConteudoInterno: { padding: 20, paddingBottom: 24 },
 
-        modalConteudo: {
-            flexGrow: 0,
-        },
-
-        modalConteudoInterno: {
-            padding: 20,
-            paddingBottom: 24,
-        },
-
-        detalheDestaque: {
-            alignItems: "center",
-            paddingVertical: 10,
-            paddingBottom: 25,
-        },
-
-        iconeGrande: {
-            width: 62,
-            height: 62,
-            borderRadius: 20,
-            alignItems: "center",
-            justifyContent: "center",
-            marginBottom: 15,
-        },
-
-        detalheNome: {
-            fontSize: 20,
-            fontWeight: "700",
-            color: Colors.text,
-            textAlign: "center",
-        },
-
-        detalheValor: {
-            fontSize: 26,
-            fontWeight: "800",
-            marginTop: 10,
-        },
-
-        detalheSubtitulo: {
-            fontSize: 12,
-            color: Colors.textSecondary,
-            marginTop: 6,
-        },
-
-        detalhesLista: {
-            borderTopWidth: 1,
-            borderTopColor: Colors.border,
-        },
-
+        /* Detalhes */
+        detalheDestaque: { alignItems: "center", paddingVertical: 10, paddingBottom: 25 },
+        iconeGrande: { width: 62, height: 62, borderRadius: 31, alignItems: "center", justifyContent: "center", marginBottom: 15 },
+        detalheNome: { fontFamily: "PlusJakartaBold", fontSize: 20, color: P.texto, textAlign: "center" },
+        detalheValor: { fontFamily: "PlusJakartaBold", fontSize: 26, marginTop: 10 },
+        detalheSubtitulo: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave, marginTop: 6 },
+        detalhesLista: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: P.divisor },
         linhaDetalhe: {
             flexDirection: "row",
             alignItems: "flex-start",
             justifyContent: "space-between",
             gap: 12,
             paddingVertical: 14,
-            borderBottomWidth: 1,
-            borderBottomColor: Colors.border,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: P.divisor,
         },
-
-        linhaDetalheEsquerda: {
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 9,
-            flexShrink: 0,
-        },
-
-        linhaDetalheIcone: {
-            width: 30,
-            height: 30,
-            borderRadius: 9,
-            backgroundColor: Colors.background,
-            alignItems: "center",
-            justifyContent: "center",
-        },
-
-        linhaDetalheTitulo: {
-            fontSize: 12,
-            color: Colors.textSecondary,
-        },
-
-        linhaDetalheValor: {
-            flex: 1,
-            fontSize: 12,
-            fontWeight: "600",
-            color: Colors.text,
-            textAlign: "right",
-            lineHeight: 19,
-        },
-
-        acoesDetalhes: {
-            flexDirection: "row",
-            gap: 10,
-            marginTop: 22,
-        },
-
+        linhaDetalheEsquerda: { flexDirection: "row", alignItems: "center", gap: 9, flexShrink: 0 },
+        linhaDetalheIcone: { width: 30, height: 30, borderRadius: 15, backgroundColor: P.botaoSuave, alignItems: "center", justifyContent: "center" },
+        linhaDetalheTitulo: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave },
+        linhaDetalheValor: { flex: 1, fontFamily: "PlusJakartaSemiBold", fontSize: 12, color: P.texto, textAlign: "right", lineHeight: 19 },
+        acoesDetalhes: { flexDirection: "row", gap: 10, marginTop: 22 },
         botaoSecundario: {
             flex: 1,
+            minHeight: 48,
             flexDirection: "row",
             justifyContent: "center",
             alignItems: "center",
             gap: 7,
-            paddingVertical: 13,
-            borderRadius: 12,
-            backgroundColor: "#EFF6FF",
+            borderRadius: 24,
+            backgroundColor: P.primariaFundo,
         },
-
-        textoBotaoSecundario: {
-            fontSize: 13,
-            fontWeight: "700",
-            color: Colors.primary,
-        },
-
+        textoBotaoSecundario: { fontFamily: "PlusJakartaBold", fontSize: 14, color: P.primaria },
         botaoExcluir: {
             flex: 1,
+            minHeight: 48,
             flexDirection: "row",
             justifyContent: "center",
             alignItems: "center",
             gap: 7,
-            paddingVertical: 13,
-            borderRadius: 12,
-            backgroundColor: "#FEF2F2",
+            borderRadius: 24,
+            backgroundColor: P.vermelhoFundo,
         },
+        textoBotaoExcluir: { fontFamily: "PlusJakartaBold", fontSize: 14, color: P.vermelho },
 
-        textoBotaoExcluir: {
-            fontSize: 13,
-            fontWeight: "700",
-            color: Colors.error,
-        },
-
-        avisoEdicao: {
-            flexDirection: "row",
-            alignItems: "flex-start",
-            gap: 8,
-            padding: 12,
-            backgroundColor: "#EFF6FF",
-            borderRadius: 12,
-            marginBottom: 18,
-        },
-
-        avisoEdicaoTexto: {
-            flex: 1,
-            fontSize: 12,
-            lineHeight: 18,
-            color: Colors.primaryDark,
-        },
-
-        campoContainer: {
-            marginBottom: 16,
-        },
-
-        label: {
-            fontSize: 13,
-            fontWeight: "600",
-            color: Colors.text,
-            marginBottom: 8,
-        },
-
+        /* Edição */
+        campoContainer: { marginBottom: 16 },
+        label: { fontFamily: "PlusJakartaSemiBold", fontSize: 13, color: P.texto, marginBottom: 8 },
         input: {
-            minHeight: 47,
+            minHeight: 48,
             borderWidth: 1,
-            borderColor: Colors.border,
-            borderRadius: 12,
-            paddingHorizontal: 13,
+            borderColor: P.cartaoBorda,
+            borderRadius: 18,
+            paddingHorizontal: 16,
+            fontFamily: "PlusJakartaMedium",
             fontSize: 14,
-            color: Colors.text,
-            backgroundColor: Colors.surface,
+            color: P.texto,
+            backgroundColor: P.botaoSuave,
         },
-
-        inputMultiline: {
-            minHeight: 100,
-            paddingTop: 13,
-        },
-
-        opcoesTipo: {
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: 8,
-        },
-
+        inputMultiline: { minHeight: 100, paddingTop: 13 },
+        opcoesTipo: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
         opcaoTipo: {
+            minHeight: 40,
+            justifyContent: "center",
             borderWidth: 1,
-            borderColor: Colors.border,
-            backgroundColor: Colors.surface,
-            borderRadius: 10,
-            paddingHorizontal: 12,
-            paddingVertical: 10,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+            borderRadius: 20,
+            paddingHorizontal: 16,
         },
-
-        opcaoTipoSelecionada: {
-            backgroundColor: "#EFF6FF",
-            borderColor: Colors.primary,
-        },
-
-        textoOpcaoTipo: {
-            fontSize: 12,
-            fontWeight: "600",
-            color: Colors.textSecondary,
-        },
-
-        textoOpcaoTipoSelecionada: {
-            color: Colors.primary,
-        },
-
+        opcaoTipoSelecionada: { backgroundColor: P.primariaFundo, borderColor: P.primaria },
+        textoOpcaoTipo: { fontFamily: "PlusJakartaSemiBold", fontSize: 13, color: P.textoSuave },
+        textoOpcaoTipoSelecionada: { color: P.primaria },
         campoData: {
-            minHeight: 47,
+            minHeight: 48,
             borderWidth: 1,
-            borderColor: Colors.border,
-            borderRadius: 12,
-            paddingHorizontal: 13,
+            borderColor: P.cartaoBorda,
+            borderRadius: 18,
+            paddingHorizontal: 16,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            backgroundColor: Colors.surface,
+            backgroundColor: P.botaoSuave,
         },
+        campoDataTexto: { fontFamily: "PlusJakartaMedium", fontSize: 14, color: P.texto },
 
-        campoDataTexto: {
-            fontSize: 14,
-            color: Colors.text,
-        },
-
-        botoesRodape: {
-            flexDirection: "row",
-            gap: 10,
-            marginTop: 10,
-        },
-
+        /* Botões do rodapé */
+        botoesRodape: { flexDirection: "row", gap: 10, marginTop: 10 },
         botaoCancelar: {
             flex: 1,
-            minHeight: 47,
+            minHeight: 48,
             justifyContent: "center",
             alignItems: "center",
             borderWidth: 1,
-            borderColor: Colors.border,
-            borderRadius: 12,
-            backgroundColor: Colors.surface,
+            borderColor: P.cartaoBorda,
+            borderRadius: 24,
+            backgroundColor: P.botaoSuave,
         },
-
-        textoBotaoCancelar: {
-            fontSize: 13,
-            fontWeight: "600",
-            color: Colors.textSecondary,
-        },
-
+        textoBotaoCancelar: { fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.textoSuave },
         botaoPrincipal: {
             flex: 1.5,
-            minHeight: 47,
+            minHeight: 48,
             flexDirection: "row",
             justifyContent: "center",
             alignItems: "center",
             gap: 7,
-            borderRadius: 12,
-            backgroundColor: Colors.primary,
+            borderRadius: 24,
+            backgroundColor: P.primaria,
             paddingHorizontal: 10,
+            overflow: "hidden",
         },
-
-        textoBotaoPrincipal: {
-            fontSize: 13,
-            fontWeight: "700",
-            color: "#FFFFFF",
-        },
-
+        textoBotaoPrincipal: { fontFamily: "PlusJakartaBold", fontSize: 14, color: P.sobrePrimaria },
         botaoExcluirConfirmacao: {
             flex: 1.2,
-            minHeight: 47,
+            minHeight: 48,
             flexDirection: "row",
             justifyContent: "center",
             alignItems: "center",
             gap: 7,
-            borderRadius: 12,
-            backgroundColor: Colors.error,
+            borderRadius: 24,
+            backgroundColor: P.vermelho,
         },
+        textoBotaoExcluirConfirmacao: { fontFamily: "PlusJakartaBold", fontSize: 14, color: P.sobreVermelho },
 
-        confirmacaoContainer: {
-            alignItems: "center",
-            paddingTop: 10,
-        },
-
+        /* Confirmação de exclusão */
+        confirmacaoContainer: { alignItems: "center", paddingTop: 10 },
         iconeExclusao: {
             width: 62,
             height: 62,
-            borderRadius: 20,
+            borderRadius: 31,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: "#FEE2E2",
+            backgroundColor: P.vermelhoFundo,
             marginBottom: 17,
         },
+        confirmacaoTitulo: { fontFamily: "PlusJakartaBold", fontSize: 19, color: P.texto, textAlign: "center" },
+        confirmacaoTexto: { fontFamily: "PlusJakartaMedium", fontSize: 14, lineHeight: 22, color: P.textoSuave, textAlign: "center", marginTop: 12 },
+        textoNegrito: { fontFamily: "PlusJakartaBold", color: P.texto },
+        confirmacaoAviso: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.vermelho, marginTop: 12, marginBottom: 6, textAlign: "center" },
 
-        confirmacaoTitulo: {
-            fontSize: 19,
-            fontWeight: "700",
-            color: Colors.text,
-            textAlign: "center",
-        },
-
-        confirmacaoTexto: {
-            fontSize: 14,
-            lineHeight: 22,
-            color: Colors.textSecondary,
-            textAlign: "center",
-            marginTop: 12,
-        },
-
-        textoNegrito: {
-            fontWeight: "700",
-            color: Colors.text,
-        },
-
-        confirmacaoAviso: {
-            fontSize: 12,
-            color: Colors.error,
-            marginTop: 12,
-            textAlign: "center",
-        },
-
-        popupOverlay: {
-            flex: 1,
-            backgroundColor: "rgba(15, 23, 42, 0.45)",
-            justifyContent: "center",
-            alignItems: "center",
-            paddingHorizontal: 24,
-        },
-
+        /* Pop-up de mensagem */
+        popupOverlay: { flex: 1, backgroundColor: P.overlay, justifyContent: "center", alignItems: "center", paddingHorizontal: 24 },
         popupContainer: {
             width: "100%",
             maxWidth: 340,
-            backgroundColor: Colors.surface,
-            borderRadius: 24,
+            backgroundColor: P.superficie,
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
             paddingHorizontal: 24,
             paddingTop: 30,
             paddingBottom: 24,
             alignItems: "center",
-            elevation: 10,
-            shadowColor: "#000000",
-            shadowOffset: {
-                width: 0,
-                height: 5,
-            },
-            shadowOpacity: 0.12,
-            shadowRadius: 15,
         },
-
-        popupIcone: {
-            width: 72,
-            height: 72,
-            borderRadius: 100,
-            justifyContent: "center",
-            alignItems: "center",
-            marginBottom: 20,
-        },
-
-        popupTitulo: {
-            fontSize: 21,
-            fontWeight: "700",
-            color: Colors.text,
-            textAlign: "center",
-            marginBottom: 10,
-        },
-
-        popupSubtitulo: {
-            fontSize: 14,
-            lineHeight: 22,
-            color: Colors.textSecondary,
-            textAlign: "center",
-            marginBottom: 26,
-        },
-
-        popupBotao: {
-            width: "100%",
-            minHeight: 48,
-            borderRadius: 14,
-            justifyContent: "center",
-            alignItems: "center",
-        },
-
-        popupBotaoTexto: {
-            fontSize: 15,
-            fontWeight: "600",
-            color: "#FFFFFF",
-        },
+        popupIcone: { width: 72, height: 72, borderRadius: 36, justifyContent: "center", alignItems: "center", marginBottom: 20 },
+        popupTitulo: { fontFamily: "PlusJakartaBold", fontSize: 21, color: P.texto, textAlign: "center", marginBottom: 10 },
+        popupSubtitulo: { fontFamily: "PlusJakartaMedium", fontSize: 14, lineHeight: 22, color: P.textoSuave, textAlign: "center", marginBottom: 26 },
+        popupBotao: { width: "100%", minHeight: 52, borderRadius: 26, justifyContent: "center", alignItems: "center" },
+        popupBotaoTexto: { fontFamily: "PlusJakartaBold", fontSize: 15 },
     });
+}

@@ -1,8 +1,15 @@
+// ============================================================
+// IMPORTS
+// ============================================================
+
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ActivityIndicator,
+    Animated,
+    Dimensions,
+    Easing,
     KeyboardAvoidingView,
     Modal,
     Platform,
@@ -13,8 +20,16 @@ import {
     TouchableOpacity,
     View,
 } from "react-native";
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import * as SecureStore from "expo-secure-store";
+
 import { useTheme } from "@/context/ThemeContext";
+import type { Tema } from "@/context/ThemeContext";
+
+
+// ============================================================
+// CONSTANTES E TIPOS
+// ============================================================
 
 const API_URL = "http://192.168.15.6:8080/api";
 
@@ -39,10 +54,285 @@ type CampoPessoal = {
     protegido: boolean;
 };
 
+type CoresTema = {
+    primary: string;
+    primaryDark: string;
+    background: string;
+    surface: string;
+    text: string;
+    textSecondary: string;
+    border: string;
+    success: string;
+    error: string;
+};
+
+/** Cores extras que só o tema "colorido" (RainbowColors) possui. */
+type Espectro = {
+    violet: string;
+    cyan: string;
+    emerald: string;
+    amber: string;
+    coral: string;
+    pink: string;
+};
+
+
+// ============================================================
+// UTILITÁRIOS DE COR
+// ============================================================
+
+function paraRgb(cor: string): [number, number, number] | null {
+    const c = (cor ?? "").trim();
+    if (c.startsWith("#")) {
+        let h = c.slice(1);
+        if (h.length === 3 || h.length === 4) {
+            h = h.split("").map((x) => x + x).join("");
+        }
+        if (h.length >= 6) {
+            const n = parseInt(h.slice(0, 6), 16);
+            if (!Number.isNaN(n)) {
+                return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            }
+        }
+        return null;
+    }
+    const m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function comAlfa(cor: string, alfa: number): string {
+    const rgb = paraRgb(cor);
+    return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alfa})` : cor;
+}
+
+function luminanciaRelativa(cor: string): number {
+    const rgb = paraRgb(cor);
+    if (!rgb) return 0;
+    const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contraste(a: string, b: string): number {
+    const la = luminanciaRelativa(a);
+    const lb = luminanciaRelativa(b);
+    const [claro, escuro] = la > lb ? [la, lb] : [lb, la];
+    return (claro + 0.05) / (escuro + 0.05);
+}
+
+function misturar(a: string, b: string, t: number): string {
+    const ra = paraRgb(a);
+    const rb = paraRgb(b);
+    if (!ra || !rb) return a;
+    const m = ra.map((v, i) => Math.round(v + (rb[i] - v) * t));
+    return `rgb(${m[0]},${m[1]},${m[2]})`;
+}
+
+function garantirContraste(
+    cor: string,
+    fundos: string[],
+    minimo: number,
+    referencia: string
+): string {
+    const ok = (c: string) => fundos.every((f) => contraste(c, f) >= minimo);
+    if (ok(cor)) return cor;
+    for (let t = 0.15; t <= 1.0001; t += 0.15) {
+        const candidata = misturar(cor, referencia, t);
+        if (ok(candidata)) return candidata;
+    }
+    return referencia;
+}
+
+/** Cor de texto (branco ou preto) que fica legível sobre `fundo`. */
+function textoSobre(fundo: string): string {
+    return contraste("#FFFFFF", fundo) >= contraste("#000000", fundo)
+        ? "#FFFFFF"
+        : "#000000";
+}
+
+
+// ============================================================
+// PALETA DERIVADA DO TEMA
+// ============================================================
+
+// O ThemeContext já entrega o tema e as cores validados
+// (nulo ou inválido → tema escuro). Aqui só derivamos as cores da tela.
+
+function criarPaleta(base: CoresTema & Partial<Espectro>, tema: Tema) {
+    const fundo = base.background;
+    const escuro = luminanciaRelativa(base.text) > luminanciaRelativa(fundo);
+    const colorido = tema === "colorido";
+
+    const fundosDeTexto = escuro ? [fundo] : [fundo, base.surface];
+
+    const texto =
+        contraste(base.text, fundo) >= 4.5
+            ? base.text
+            : contraste("#FFFFFF", fundo) >= contraste("#000000", fundo)
+              ? "#FFFFFF"
+              : "#000000";
+
+    const textoSuave = garantirContraste(base.textSecondary, fundosDeTexto, 4.5, texto);
+    const textoFraco = garantirContraste(base.textSecondary, fundosDeTexto, 3.2, texto);
+    const primaria = garantirContraste(base.primary, fundosDeTexto, 3, texto);
+    const vermelho = garantirContraste(base.error, fundosDeTexto, 3, texto);
+
+    // As cores extras só existem (e só são usadas) no tema colorido.
+    const cores = {} as Espectro;
+    if (colorido) {
+        (["violet", "cyan", "emerald", "amber", "coral", "pink"] as (keyof Espectro)[]).forEach((chave) => {
+            cores[chave] = garantirContraste(base[chave] as string, fundosDeTexto, 2.4, texto);
+        });
+    }
+
+    const corBrilho = contraste(primaria, fundo) >= 1.6 ? primaria : texto;
+
+    const blobs = colorido
+        ? [
+              { cor: cores.violet, cx: "58%", cy: "22%", rx: "80%", ry: "38%", op: 0.26 },
+              { cor: cores.cyan, cx: "0%", cy: "44%", rx: "62%", ry: "28%", op: 0.18 },
+              { cor: cores.pink, cx: "100%", cy: "12%", rx: "58%", ry: "26%", op: 0.18 },
+          ]
+        : [
+              { cor: corBrilho, cx: "58%", cy: "30%", rx: "80%", ry: "46%", op: escuro ? 0.5 : 0.1 },
+              { cor: corBrilho, cx: "8%", cy: "6%", rx: "60%", ry: "28%", op: escuro ? 0.3 : 0.06 },
+          ];
+
+    const bordaClara = contraste(base.border, base.surface) >= 1.1 ? base.border : comAlfa(texto, 0.14);
+
+    return {
+        tema,
+        colorido,
+        escuro,
+        fundoBase: fundo,
+        texto,
+        textoSuave,
+        textoFraco,
+        divisor: comAlfa(texto, escuro ? 0.12 : 0.1),
+        botaoSuave: comAlfa(texto, 0.07),
+
+        cartaoFundo: escuro ? comAlfa(texto, 0.06) : base.surface,
+        cartaoBorda: escuro ? comAlfa(texto, 0.12) : bordaClara,
+
+        // Fundo opaco para os modais (o cartão translúcido não serve sobre o escurecimento).
+        modalSolido: escuro ? misturar(fundo, texto, 0.08) : base.surface,
+
+        // Campos de texto: um pouco mais destacados que o cartão.
+        campoFundo: escuro ? comAlfa(texto, 0.05) : comAlfa(texto, 0.04),
+        campoBorda: escuro ? comAlfa(texto, 0.14) : bordaClara,
+
+        primaria,
+        primariaFundo: comAlfa(primaria, 0.16),
+
+        vermelho,
+        vermelhoFundo: comAlfa(vermelho, 0.12),
+
+        blobs,
+
+        mesclaEspectro: [cores.violet, cores.cyan, cores.emerald, cores.amber, cores.coral, cores.pink],
+    };
+}
+
+type Paleta = ReturnType<typeof criarPaleta>;
+
+
+// ============================================================
+// COMPONENTES VISUAIS
+// ============================================================
+
+function FundoBrilho({ P }: { P: Paleta }) {
+    const { width } = Dimensions.get("window");
+    const respiro = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(respiro, { toValue: 1, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+                Animated.timing(respiro, { toValue: 0, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            ])
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [respiro]);
+
+    const opacidade = respiro.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] });
+
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Animated.View style={{ opacity: opacidade }}>
+                <Svg width={width} height={640}>
+                    <Defs>
+                        {P.blobs.map((b, i) => (
+                            <RadialGradient key={i} id={`brilhoD${i}`} cx={b.cx} cy={b.cy} rx={b.rx} ry={b.ry}>
+                                <Stop offset="0" stopColor={b.cor} stopOpacity={b.op} />
+                                <Stop offset="0.55" stopColor={b.cor} stopOpacity={b.op * 0.35} />
+                                <Stop offset="1" stopColor={P.fundoBase} stopOpacity="0" />
+                            </RadialGradient>
+                        ))}
+                    </Defs>
+                    {P.blobs.map((_, i) => (
+                        <Rect key={i} x={0} y={0} width={width} height={640} fill={`url(#brilhoD${i})`} />
+                    ))}
+                </Svg>
+            </Animated.View>
+        </View>
+    );
+}
+
+/**
+ * Degradê que preenche o elemento pai (que deve ter overflow: 'hidden').
+ * Só use quando P.colorido for verdadeiro. O `id` precisa ser único para cada degradê na tela.
+ */
+function Mescla({ id, cores }: { id: string; cores: string[] }) {
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Svg width="100%" height="100%">
+                <Defs>
+                    <LinearGradient id={id} x1="0" y1="0" x2="1" y2="0">
+                        {cores.map((cor, i) => (
+                            <Stop
+                                key={i}
+                                offset={cores.length > 1 ? i / (cores.length - 1) : 0}
+                                stopColor={cor}
+                                stopOpacity={1}
+                            />
+                        ))}
+                    </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+            </Svg>
+        </View>
+    );
+}
+
+
+// ============================================================
+// COMPONENTE
+// ============================================================
+
 export default function DadosPessoais() {
 
-    const { Colors } = useTheme();
-    const estilos = useMemo(() => styles(Colors), [Colors]);
+    //////////////////
+    // TEMA
+    //////////////////
+
+    // A paleta vem pronta e validada do ThemeContext.
+    // `carregando` do contexto foi renomeado para não conflitar
+    // com o estado `carregando` desta tela (carregamento dos dados).
+
+    const {
+        tema,
+        Colors,
+        carregando: temaCarregando,
+    } = useTheme();
+
+    const P = useMemo(() => criarPaleta(Colors, tema), [Colors, tema]);
+    const estilos = useMemo(() => criarEstilos(P), [P]);
+
+    // Cor legível para textos/indicadores sobre botões da cor primária.
+    const corSobrePrimaria = textoSobre(P.primaria);
 
     //////////////////
     // ESTADOS
@@ -634,7 +924,7 @@ export default function DadosPessoais() {
                         <Ionicons
                             name="shield-checkmark-outline"
                             size={13}
-                            color={Colors.textSecondary}
+                            color={P.textoSuave}
                         />
                         <Text style={estilos.protecaoTexto}>
                             Verificação de segurança necessária
@@ -651,7 +941,7 @@ export default function DadosPessoais() {
                 <Ionicons
                     name="create-outline"
                     size={19}
-                    color={Colors.primary}
+                    color={P.primaria}
                 />
             </TouchableOpacity>
 
@@ -660,12 +950,25 @@ export default function DadosPessoais() {
     );
 
     //////////////////
+    // AGUARDAR TEMA
+    //////////////////
+
+    // Aguarda o ThemeContext recuperar a preferência salva.
+    // (Todos os hooks acima já foram chamados, então a ordem é preservada.)
+
+    if (temaCarregando) {
+        return null;
+    }
+
+    //////////////////
     // RENDERIZAÇÃO
     //////////////////
 
     return (
 
         <View style={estilos.container}>
+
+            <FundoBrilho P={P} />
 
             <ScrollView
                 contentContainerStyle={estilos.scrollContent}
@@ -681,7 +984,7 @@ export default function DadosPessoais() {
                         <Ionicons
                             name="arrow-back"
                             size={21}
-                            color={Colors.text}
+                            color={P.texto}
                         />
                     </TouchableOpacity>
 
@@ -699,10 +1002,16 @@ export default function DadosPessoais() {
 
                 <View style={estilos.infoContainer}>
 
+                    {P.colorido && (
+                        <View style={estilos.faixa}>
+                            <Mescla id="faixaDadosPessoais" cores={P.mesclaEspectro} />
+                        </View>
+                    )}
+
                     <Ionicons
                         name="information-circle-outline"
                         size={22}
-                        color={Colors.primary}
+                        color={P.primaria}
                     />
 
                     <Text style={estilos.infoTexto}>
@@ -721,7 +1030,7 @@ export default function DadosPessoais() {
 
                     <ActivityIndicator
                         size="large"
-                        color={Colors.primary}
+                        color={P.primaria}
                         style={{ marginTop: 30 }}
                     />
 
@@ -769,7 +1078,7 @@ export default function DadosPessoais() {
                     <Ionicons
                         name="chevron-forward"
                         size={20}
-                        color={Colors.textSecondary}
+                        color={P.textoSuave}
                     />
 
                 </TouchableOpacity>
@@ -805,7 +1114,7 @@ export default function DadosPessoais() {
                                     <Ionicons
                                         name="close"
                                         size={23}
-                                        color={Colors.textSecondary}
+                                        color={P.textoSuave}
                                     />
                                 </TouchableOpacity>
 
@@ -830,7 +1139,7 @@ export default function DadosPessoais() {
                                 value={novoValor}
                                 onChangeText={setNovoValor}
                                 placeholder="Digite o novo valor"
-                                placeholderTextColor={Colors.textSecondary}
+                                placeholderTextColor={P.textoFraco}
                                 keyboardType={
                                     campoSelecionado?.tipo === "salario"
                                         ? "decimal-pad"
@@ -883,7 +1192,7 @@ export default function DadosPessoais() {
                             <Ionicons
                                 name="help"
                                 size={27}
-                                color={Colors.primary}
+                                color={P.primaria}
                             />
                         </View>
 
@@ -929,12 +1238,15 @@ export default function DadosPessoais() {
                         )}
 
                         <TouchableOpacity
-                            style={estilos.botaoPrincipal}
+                            style={[
+                                estilos.botaoPrincipal,
+                                processando && estilos.botaoDesativado,
+                            ]}
                             onPress={confirmarAlteracao}
                             disabled={processando}
                         >
                             {processando ? (
-                                <ActivityIndicator color={Colors.surface} />
+                                <ActivityIndicator color={corSobrePrimaria} />
                             ) : (
                                 <Text style={estilos.botaoPrincipalTexto}>
                                     Confirmar alteração
@@ -974,7 +1286,7 @@ export default function DadosPessoais() {
                             <Ionicons
                                 name="mail-outline"
                                 size={27}
-                                color={Colors.primary}
+                                color={P.primaria}
                             />
                         </View>
 
@@ -996,7 +1308,7 @@ export default function DadosPessoais() {
                             keyboardType="number-pad"
                             maxLength={6}
                             placeholder="000000"
-                            placeholderTextColor={Colors.textSecondary}
+                            placeholderTextColor={P.textoFraco}
                             textAlign="center"
                         />
 
@@ -1007,12 +1319,15 @@ export default function DadosPessoais() {
                         )}
 
                         <TouchableOpacity
-                            style={estilos.botaoPrincipal}
+                            style={[
+                                estilos.botaoPrincipal,
+                                processando && estilos.botaoDesativado,
+                            ]}
                             onPress={validarCodigoAlteracao}
                             disabled={processando}
                         >
                             {processando ? (
-                                <ActivityIndicator color={Colors.surface} />
+                                <ActivityIndicator color={corSobrePrimaria} />
                             ) : (
                                 <Text style={estilos.botaoPrincipalTexto}>
                                     Validar código
@@ -1068,7 +1383,7 @@ export default function DadosPessoais() {
                                         <Ionicons
                                             name="close"
                                             size={23}
-                                            color={Colors.textSecondary}
+                                            color={P.textoSuave}
                                         />
                                     </TouchableOpacity>
 
@@ -1085,7 +1400,7 @@ export default function DadosPessoais() {
                                         value={senhaAtual}
                                         onChangeText={setSenhaAtual}
                                         placeholder="Digite sua senha atual"
-                                        placeholderTextColor={Colors.textSecondary}
+                                        placeholderTextColor={P.textoFraco}
                                         secureTextEntry={!mostrarSenhaAtual}
                                     />
 
@@ -1095,7 +1410,7 @@ export default function DadosPessoais() {
                                         <Ionicons
                                             name={mostrarSenhaAtual ? "eye-off-outline" : "eye-outline"}
                                             size={21}
-                                            color={Colors.textSecondary}
+                                            color={P.textoSuave}
                                         />
                                     </TouchableOpacity>
 
@@ -1127,7 +1442,7 @@ export default function DadosPessoais() {
                                         value={novaSenha}
                                         onChangeText={setNovaSenha}
                                         placeholder="Digite sua nova senha"
-                                        placeholderTextColor={Colors.textSecondary}
+                                        placeholderTextColor={P.textoFraco}
                                         secureTextEntry={!mostrarNovaSenha}
                                     />
 
@@ -1137,7 +1452,7 @@ export default function DadosPessoais() {
                                         <Ionicons
                                             name={mostrarNovaSenha ? "eye-off-outline" : "eye-outline"}
                                             size={21}
-                                            color={Colors.textSecondary}
+                                            color={P.textoSuave}
                                         />
                                     </TouchableOpacity>
 
@@ -1154,7 +1469,7 @@ export default function DadosPessoais() {
                                         value={confirmarSenha}
                                         onChangeText={setConfirmarSenha}
                                         placeholder="Repita sua nova senha"
-                                        placeholderTextColor={Colors.textSecondary}
+                                        placeholderTextColor={P.textoFraco}
                                         secureTextEntry={!mostrarConfirmarSenha}
                                     />
 
@@ -1164,7 +1479,7 @@ export default function DadosPessoais() {
                                         <Ionicons
                                             name={mostrarConfirmarSenha ? "eye-off-outline" : "eye-outline"}
                                             size={21}
-                                            color={Colors.textSecondary}
+                                            color={P.textoSuave}
                                         />
                                     </TouchableOpacity>
 
@@ -1177,13 +1492,16 @@ export default function DadosPessoais() {
                                 )}
 
                                 <TouchableOpacity
-                                    style={estilos.botaoPrincipal}
+                                    style={[
+                                        estilos.botaoPrincipal,
+                                        processando && estilos.botaoDesativado,
+                                    ]}
                                     onPress={solicitarAlteracaoSenha}
                                     disabled={processando}
                                 >
 
                                     {processando ? (
-                                        <ActivityIndicator color={Colors.surface} />
+                                        <ActivityIndicator color={corSobrePrimaria} />
                                     ) : (
                                         <Text style={estilos.botaoPrincipalTexto}>
                                             Continuar
@@ -1226,7 +1544,7 @@ export default function DadosPessoais() {
                             <Ionicons
                                 name="mail-outline"
                                 size={27}
-                                color={Colors.primary}
+                                color={P.primaria}
                             />
                         </View>
 
@@ -1248,7 +1566,7 @@ export default function DadosPessoais() {
                             keyboardType="number-pad"
                             maxLength={6}
                             placeholder="000000"
-                            placeholderTextColor={Colors.textSecondary}
+                            placeholderTextColor={P.textoFraco}
                             textAlign="center"
                         />
 
@@ -1259,13 +1577,16 @@ export default function DadosPessoais() {
                         )}
 
                         <TouchableOpacity
-                            style={estilos.botaoPrincipal}
+                            style={[
+                                estilos.botaoPrincipal,
+                                processando && estilos.botaoDesativado,
+                            ]}
                             onPress={confirmarAlteracaoSenha}
                             disabled={processando}
                         >
 
                             {processando ? (
-                                <ActivityIndicator color={Colors.surface} />
+                                <ActivityIndicator color={corSobrePrimaria} />
                             ) : (
                                 <Text style={estilos.botaoPrincipalTexto}>
                                     Confirmar alteração
@@ -1293,320 +1614,370 @@ export default function DadosPessoais() {
     );
 }
 
-// =====================================================
-// ESTILOS DINÂMICOS
-// =====================================================
 
-const styles = (Colors: any) => StyleSheet.create({
+// ============================================================
+// ESTILOS (gerados a partir da paleta do tema)
+// ============================================================
 
-    container: {
-        flex: 1,
-        backgroundColor: Colors.background,
-        paddingTop: 25,
-    },
+function criarEstilos(P: Paleta) {
+    return StyleSheet.create({
 
-    scrollContent: {
-        flexGrow: 1,
-        paddingHorizontal: 18,
-        paddingTop: 18,
-        paddingBottom: 32,
-    },
+        // ====================================================
+        // FUNDO
+        // ====================================================
 
-    headerTop: {
-        flexDirection: "row",
-        alignItems: "center",
-        marginBottom: 20,
-        gap: 12,
-    },
+        container: {
+            flex: 1,
+            backgroundColor: P.fundoBase,
+            paddingTop: 25,
+        },
 
-    backButton: {
-        width: 42,
-        height: 42,
-        borderRadius: 14,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.border,
-    },
+        scrollContent: {
+            flexGrow: 1,
+            paddingHorizontal: 18,
+            paddingTop: 18,
+            paddingBottom: 32,
+        },
 
-    headerTitles: {
-        flex: 1,
-    },
+        /* Faixa colorida fina (só no tema colorido) */
+        faixa: { position: "absolute", top: 0, left: 0, right: 0, height: 3 },
 
-    headerTextTitle: {
-        fontFamily: "PlusJakartaBold",
-        color: Colors.text,
-        fontSize: 24,
-        letterSpacing: -0.5,
-    },
 
-    headerTextSubTitle: {
-        fontFamily: "PlusJakartaMedium",
-        color: Colors.textSecondary,
-        fontSize: 12,
-        marginTop: 3,
-    },
+        // ====================================================
+        // CABEÇALHO
+        // ====================================================
 
-    infoContainer: {
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 10,
-        padding: 15,
-        borderRadius: 16,
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        marginBottom: 25,
-    },
+        headerTop: {
+            flexDirection: "row",
+            alignItems: "center",
+            marginBottom: 20,
+            gap: 12,
+        },
 
-    infoTexto: {
-        flex: 1,
-        color: Colors.textSecondary,
-        fontFamily: "PlusJakartaMedium",
-        fontSize: 12,
-        lineHeight: 19,
-    },
+        backButton: {
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: P.cartaoFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+        },
 
-    sectionTitle: {
-        fontFamily: "PlusJakartaBold",
-        color: Colors.text,
-        fontSize: 16,
-        marginBottom: 12,
-        marginTop: 8,
-    },
+        headerTitles: {
+            flex: 1,
+        },
 
-    cardCampo: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        borderRadius: 18,
-        padding: 17,
-        marginBottom: 11,
-    },
+        headerTextTitle: {
+            fontFamily: "PlusJakartaBold",
+            color: P.texto,
+            fontSize: 24,
+            letterSpacing: -0.5,
+        },
 
-    campoInformacoes: {
-        flex: 1,
-    },
+        headerTextSubTitle: {
+            fontFamily: "PlusJakartaMedium",
+            color: P.textoSuave,
+            fontSize: 12,
+            marginTop: 3,
+        },
 
-    campoTitulo: {
-        fontFamily: "PlusJakartaMedium",
-        color: Colors.textSecondary,
-        fontSize: 12,
-        marginBottom: 5,
-    },
 
-    campoValor: {
-        fontFamily: "PlusJakartaBold",
-        color: Colors.text,
-        fontSize: 15,
-    },
+        // ====================================================
+        // AVISO
+        // ====================================================
 
-    protecaoContainer: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
-        marginTop: 7,
-    },
+        infoContainer: {
+            flexDirection: "row",
+            alignItems: "flex-start",
+            gap: 10,
+            padding: 16,
+            borderRadius: 24,
+            backgroundColor: P.cartaoFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            marginBottom: 25,
+            overflow: "hidden",
+        },
 
-    protecaoTexto: {
-        fontFamily: "PlusJakartaMedium",
-        color: Colors.textSecondary,
-        fontSize: 10,
-        marginTop: 5,
-    },
+        infoTexto: {
+            flex: 1,
+            color: P.textoSuave,
+            fontFamily: "PlusJakartaMedium",
+            fontSize: 12,
+            lineHeight: 19,
+        },
 
-    botaoEditar: {
-        width: 39,
-        height: 39,
-        borderRadius: 13,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: Colors.background,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        marginLeft: 10,
-    },
 
-    modalFundo: {
-        flex: 1,
-        backgroundColor: "rgba(15, 23, 42, 0.65)",
-        justifyContent: "center",
-        paddingHorizontal: 22,
-    },
+        // ====================================================
+        // SEÇÕES E CAMPOS
+        // ====================================================
 
-    modalContainer: {
-        backgroundColor: Colors.surface,
-        borderRadius: 23,
-        padding: 22,
-        borderWidth: 1,
-        borderColor: Colors.border,
-    },
+        sectionTitle: {
+            fontFamily: "PlusJakartaBold",
+            color: P.texto,
+            fontSize: 16,
+            marginBottom: 12,
+            marginTop: 8,
+        },
 
-    modalHeader: {
-        flexDirection: "row",
-        justifyContent: "space-between",
-        alignItems: "center",
-        marginBottom: 22,
-    },
+        cardCampo: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            backgroundColor: P.cartaoFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            borderRadius: 24,
+            padding: 17,
+            marginBottom: 11,
+            ...(P.escuro
+                ? {}
+                : { shadowColor: "#000000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
+        },
 
-    modalTitulo: {
-        fontFamily: "PlusJakartaBold",
-        fontSize: 19,
-        color: Colors.text,
-        textAlign: "center",
-        marginBottom: 8,
-    },
+        campoInformacoes: {
+            flex: 1,
+        },
 
-    modalSubtitulo: {
-        fontFamily: "PlusJakartaMedium",
-        fontSize: 12,
-        color: Colors.textSecondary,
-        textAlign: "center",
-        lineHeight: 19,
-        marginBottom: 20,
-    },
+        campoTitulo: {
+            fontFamily: "PlusJakartaMedium",
+            color: P.textoSuave,
+            fontSize: 12,
+            marginBottom: 5,
+        },
 
-    labelInput: {
-        fontFamily: "PlusJakartaBold",
-        fontSize: 12,
-        color: Colors.text,
-        marginBottom: 8,
-        marginTop: 12,
-    },
+        campoValor: {
+            fontFamily: "PlusJakartaBold",
+            color: P.texto,
+            fontSize: 15,
+        },
 
-    valorAtual: {
-        backgroundColor: Colors.background,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        borderRadius: 13,
-        padding: 14,
-    },
+        protecaoContainer: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            marginTop: 7,
+        },
 
-    valorAtualTexto: {
-        color: Colors.textSecondary,
-        fontFamily: "PlusJakartaMedium",
-        fontSize: 13,
-    },
+        protecaoTexto: {
+            fontFamily: "PlusJakartaMedium",
+            color: P.textoSuave,
+            fontSize: 10,
+            marginTop: 5,
+        },
 
-    valorNovoTexto: {
-        color: Colors.primary,
-        fontFamily: "PlusJakartaBold",
-        fontSize: 13,
-    },
+        botaoEditar: {
+            width: 40,
+            height: 40,
+            borderRadius: 20,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: P.primariaFundo,
+            marginLeft: 10,
+        },
 
-    input: {
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        borderRadius: 13,
-        paddingHorizontal: 14,
-        paddingVertical: 13,
-        color: Colors.text,
-        fontFamily: "PlusJakartaMedium",
-        fontSize: 14,
-    },
 
-    inputCodigo: {
-        borderWidth: 1,
-        borderColor: Colors.border,
-        borderRadius: 14,
-        padding: 15,
-        fontFamily: "PlusJakartaBold",
-        fontSize: 25,
-        letterSpacing: 9,
-        color: Colors.text,
-    },
+        // ====================================================
+        // MODAIS
+        // ====================================================
 
-    iconeModal: {
-        width: 54,
-        height: 54,
-        borderRadius: 27,
-        backgroundColor: Colors.background,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        alignItems: "center",
-        justifyContent: "center",
-        alignSelf: "center",
-        marginBottom: 17,
-    },
+        modalFundo: {
+            flex: 1,
+            backgroundColor: "rgba(15, 23, 42, 0.65)",
+            justifyContent: "center",
+            paddingHorizontal: 22,
+        },
 
-    avisoSeguranca: {
-        color: Colors.textSecondary,
-        fontFamily: "PlusJakartaMedium",
-        fontSize: 11,
-        lineHeight: 17,
-        marginTop: 15,
-        textAlign: "center",
-    },
+        modalContainer: {
+            backgroundColor: P.modalSolido,
+            borderRadius: 28,
+            padding: 22,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+        },
 
-    botaoPrincipal: {
-        backgroundColor: Colors.primary,
-        borderRadius: 14,
-        paddingVertical: 15,
-        alignItems: "center",
-        justifyContent: "center",
-        marginTop: 20,
-        minHeight: 49,
-    },
+        modalHeader: {
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: 22,
+        },
 
-    botaoPrincipalTexto: {
-        color: Colors.surface,
-        fontFamily: "PlusJakartaBold",
-        fontSize: 13,
-    },
+        modalTitulo: {
+            fontFamily: "PlusJakartaBold",
+            fontSize: 19,
+            color: P.texto,
+            textAlign: "center",
+            marginBottom: 8,
+        },
 
-    botaoCancelar: {
-        alignItems: "center",
-        paddingVertical: 13,
-        marginTop: 5,
-    },
+        modalSubtitulo: {
+            fontFamily: "PlusJakartaMedium",
+            fontSize: 12,
+            color: P.textoSuave,
+            textAlign: "center",
+            lineHeight: 19,
+            marginBottom: 20,
+        },
 
-    botaoCancelarTexto: {
-        color: Colors.textSecondary,
-        fontFamily: "PlusJakartaBold",
-        fontSize: 13,
-    },
+        labelInput: {
+            fontFamily: "PlusJakartaSemiBold",
+            fontSize: 12,
+            color: P.texto,
+            marginBottom: 8,
+            marginTop: 12,
+        },
 
-    erroTexto: {
-        color: Colors.error,
-        fontFamily: "PlusJakartaMedium",
-        fontSize: 12,
-        marginTop: 10,
-        textAlign: "center",
-    },
+        valorAtual: {
+            backgroundColor: P.campoFundo,
+            borderWidth: 1,
+            borderColor: P.campoBorda,
+            borderRadius: 22,
+            paddingHorizontal: 16,
+            paddingVertical: 14,
+        },
 
-    senhaInputContainer: {
-        flexDirection: "row",
-        alignItems: "center",
-        backgroundColor: Colors.surface,
-        borderWidth: 1,
-        borderColor: Colors.border,
-        borderRadius: 13,
-        paddingHorizontal: 14,
-    },
+        valorAtualTexto: {
+            color: P.textoSuave,
+            fontFamily: "PlusJakartaMedium",
+            fontSize: 13,
+        },
 
-    senhaInput: {
-        flex: 1,
-        paddingVertical: 13,
-        color: Colors.text,
-        fontFamily: "PlusJakartaMedium",
-        fontSize: 14,
-    },
+        valorNovoTexto: {
+            color: P.primaria,
+            fontFamily: "PlusJakartaBold",
+            fontSize: 13,
+        },
 
-    esqueceuSenha: {
-        alignSelf: "flex-end",
-        marginTop: 9,
-        marginBottom: 5,
-    },
+        input: {
+            backgroundColor: P.campoFundo,
+            borderWidth: 1,
+            borderColor: P.campoBorda,
+            borderRadius: 26,
+            paddingHorizontal: 16,
+            height: 52,
+            color: P.texto,
+            fontFamily: "PlusJakartaMedium",
+            fontSize: 14,
+        },
 
-    esqueceuSenhaTexto: {
-        color: Colors.primary,
-        fontFamily: "PlusJakartaBold",
-        fontSize: 11,
-    },
+        inputCodigo: {
+            backgroundColor: P.campoFundo,
+            borderWidth: 1,
+            borderColor: P.campoBorda,
+            borderRadius: 26,
+            padding: 15,
+            fontFamily: "PlusJakartaBold",
+            fontSize: 25,
+            letterSpacing: 9,
+            color: P.texto,
+        },
 
-});
+        iconeModal: {
+            width: 56,
+            height: 56,
+            borderRadius: 28,
+            backgroundColor: P.primariaFundo,
+            alignItems: "center",
+            justifyContent: "center",
+            alignSelf: "center",
+            marginBottom: 17,
+        },
+
+        avisoSeguranca: {
+            color: P.textoSuave,
+            fontFamily: "PlusJakartaMedium",
+            fontSize: 11,
+            lineHeight: 17,
+            marginTop: 15,
+            textAlign: "center",
+        },
+
+
+        // ====================================================
+        // BOTÕES
+        // ====================================================
+
+        botaoPrincipal: {
+            backgroundColor: P.primaria,
+            borderRadius: 27,
+            height: 54,
+            alignItems: "center",
+            justifyContent: "center",
+            marginTop: 20,
+        },
+
+        botaoDesativado: {
+            opacity: 0.6,
+        },
+
+        botaoPrincipalTexto: {
+            color: textoSobre(P.primaria),
+            fontFamily: "PlusJakartaBold",
+            fontSize: 14,
+        },
+
+        botaoCancelar: {
+            alignItems: "center",
+            paddingVertical: 13,
+            marginTop: 5,
+        },
+
+        botaoCancelarTexto: {
+            color: P.textoSuave,
+            fontFamily: "PlusJakartaBold",
+            fontSize: 13,
+        },
+
+
+        // ====================================================
+        // ERRO
+        // ====================================================
+
+        erroTexto: {
+            color: P.vermelho,
+            fontFamily: "PlusJakartaMedium",
+            fontSize: 12,
+            marginTop: 10,
+            textAlign: "center",
+        },
+
+
+        // ====================================================
+        // SENHA
+        // ====================================================
+
+        senhaInputContainer: {
+            flexDirection: "row",
+            alignItems: "center",
+            backgroundColor: P.campoFundo,
+            borderWidth: 1,
+            borderColor: P.campoBorda,
+            borderRadius: 26,
+            height: 52,
+            paddingHorizontal: 16,
+        },
+
+        senhaInput: {
+            flex: 1,
+            color: P.texto,
+            fontFamily: "PlusJakartaMedium",
+            fontSize: 14,
+        },
+
+        esqueceuSenha: {
+            alignSelf: "flex-end",
+            marginTop: 9,
+            marginBottom: 5,
+        },
+
+        esqueceuSenhaTexto: {
+            color: P.primaria,
+            fontFamily: "PlusJakartaBold",
+            fontSize: 11,
+        },
+
+    });
+}

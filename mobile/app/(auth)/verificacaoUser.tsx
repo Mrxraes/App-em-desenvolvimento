@@ -2,25 +2,318 @@
 // IMPORTS
 // ============================================================
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-    StyleSheet,
-    View,
-    Text,
+    Animated,
+    Dimensions,
+    Easing,
     Image,
-    TextInput,
     Pressable,
+    ScrollView,
+    StyleProp,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
+    ViewStyle,
 } from 'react-native';
 
-import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
+
+import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from '@expo-google-fonts/poppins';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 
 import * as SecureStore from 'expo-secure-store';
 
 import { useTheme } from '@/context/ThemeContext';
+import type { Tema } from '@/context/ThemeContext';
+
+
+// ============================================================
+// TIPOS
+// ============================================================
+
+type CoresTema = {
+    primary: string;
+    primaryDark: string;
+    background: string;
+    surface: string;
+    text: string;
+    textSecondary: string;
+    border: string;
+    success: string;
+    error: string;
+};
+
+/** Cores extras que só o tema "colorido" (RainbowColors) possui. */
+type Espectro = {
+    violet: string;
+    cyan: string;
+    emerald: string;
+    amber: string;
+    coral: string;
+    pink: string;
+};
+
+
+// ============================================================
+// UTILITÁRIOS DE COR
+// ============================================================
+
+function paraRgb(cor: string): [number, number, number] | null {
+    const c = (cor ?? '').trim();
+    if (c.startsWith('#')) {
+        let h = c.slice(1);
+        if (h.length === 3 || h.length === 4) {
+            h = h.split('').map((x) => x + x).join('');
+        }
+        if (h.length >= 6) {
+            const n = parseInt(h.slice(0, 6), 16);
+            if (!Number.isNaN(n)) {
+                return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            }
+        }
+        return null;
+    }
+    const m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function comAlfa(cor: string, alfa: number): string {
+    const rgb = paraRgb(cor);
+    return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alfa})` : cor;
+}
+
+function luminanciaRelativa(cor: string): number {
+    const rgb = paraRgb(cor);
+    if (!rgb) return 0;
+    const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contraste(a: string, b: string): number {
+    const la = luminanciaRelativa(a);
+    const lb = luminanciaRelativa(b);
+    const [claro, escuro] = la > lb ? [la, lb] : [lb, la];
+    return (claro + 0.05) / (escuro + 0.05);
+}
+
+function misturar(a: string, b: string, t: number): string {
+    const ra = paraRgb(a);
+    const rb = paraRgb(b);
+    if (!ra || !rb) return a;
+    const m = ra.map((v, i) => Math.round(v + (rb[i] - v) * t));
+    return `rgb(${m[0]},${m[1]},${m[2]})`;
+}
+
+function garantirContraste(
+    cor: string,
+    fundos: string[],
+    minimo: number,
+    referencia: string
+): string {
+    const ok = (c: string) => fundos.every((f) => contraste(c, f) >= minimo);
+    if (ok(cor)) return cor;
+    for (let t = 0.15; t <= 1.0001; t += 0.15) {
+        const candidata = misturar(cor, referencia, t);
+        if (ok(candidata)) return candidata;
+    }
+    return referencia;
+}
+
+/** Cor de texto (branco ou preto) que fica legível sobre `fundo`. */
+function textoSobre(fundo: string): string {
+    return contraste('#FFFFFF', fundo) >= contraste('#000000', fundo)
+        ? '#FFFFFF'
+        : '#000000';
+}
+
+
+// ============================================================
+// PALETA DERIVADA DO TEMA
+// ============================================================
+
+/**
+ * Mesma lógica das demais telas: o NOME do tema decide a identidade
+ * (no 'colorido' entram as cores extras) e a luminância decide a legibilidade.
+ */
+function criarPaleta(bruto: CoresTema & Partial<Espectro>, tema: Tema) {
+    const base = bruto;
+    const fundo = base.background;
+    const escuro = luminanciaRelativa(base.text) > luminanciaRelativa(fundo);
+    const colorido = tema === 'colorido';
+
+    const fundosDeTexto = escuro ? [fundo] : [fundo, base.surface];
+
+    const texto =
+        contraste(base.text, fundo) >= 4.5
+            ? base.text
+            : contraste('#FFFFFF', fundo) >= contraste('#000000', fundo)
+              ? '#FFFFFF'
+              : '#000000';
+
+    const textoSuave = garantirContraste(base.textSecondary, fundosDeTexto, 4.5, texto);
+    const textoFraco = garantirContraste(base.textSecondary, fundosDeTexto, 3.2, texto);
+    const primaria = garantirContraste(base.primary, fundosDeTexto, 3, texto);
+    const verde = garantirContraste(base.success, fundosDeTexto, 3, texto);
+    const vermelho = garantirContraste(base.error, fundosDeTexto, 3, texto);
+
+    // As cores extras só existem (e só são usadas) no tema colorido.
+    const cores = {} as Espectro;
+    if (colorido) {
+        (['violet', 'cyan', 'emerald', 'amber', 'coral', 'pink'] as (keyof Espectro)[]).forEach((chave) => {
+            cores[chave] = garantirContraste(bruto[chave] as string, fundosDeTexto, 2.4, texto);
+        });
+    }
+
+    const corBrilho = contraste(primaria, fundo) >= 1.6 ? primaria : texto;
+
+    const blobs = colorido
+        ? [
+              { cor: cores.violet, cx: '58%', cy: '22%', rx: '80%', ry: '38%', op: 0.26 },
+              { cor: cores.cyan, cx: '0%', cy: '44%', rx: '62%', ry: '28%', op: 0.18 },
+              { cor: cores.pink, cx: '100%', cy: '12%', rx: '58%', ry: '26%', op: 0.18 },
+          ]
+        : [
+              { cor: corBrilho, cx: '58%', cy: '30%', rx: '80%', ry: '46%', op: escuro ? 0.5 : 0.1 },
+              { cor: corBrilho, cx: '8%', cy: '6%', rx: '60%', ry: '28%', op: escuro ? 0.3 : 0.06 },
+          ];
+
+    const bordaClara = contraste(base.border, base.surface) >= 1.1 ? base.border : comAlfa(texto, 0.14);
+
+    return {
+        tema,
+        colorido,
+        escuro,
+        fundoBase: fundo,
+        texto,
+        textoSuave,
+        textoFraco,
+        divisor: comAlfa(texto, escuro ? 0.12 : 0.1),
+        botaoSuave: comAlfa(texto, 0.07),
+
+        cartaoFundo: escuro ? comAlfa(texto, 0.06) : base.surface,
+        cartaoBorda: escuro ? comAlfa(texto, 0.12) : bordaClara,
+
+        // Campos de texto: um pouco mais destacados que o cartão.
+        campoFundo: escuro ? comAlfa(texto, 0.05) : comAlfa(texto, 0.04),
+        campoBorda: escuro ? comAlfa(texto, 0.14) : bordaClara,
+
+        primaria,
+        primariaFundo: comAlfa(primaria, 0.16),
+
+        verde,
+        verdeFundo: comAlfa(verde, 0.12),
+        vermelho,
+        vermelhoFundo: comAlfa(vermelho, 0.12),
+
+        cores,
+        blobs,
+        corBrilho,
+
+        mesclaEspectro: [cores.violet, cores.cyan, cores.emerald, cores.amber, cores.coral, cores.pink],
+    };
+}
+
+type Paleta = ReturnType<typeof criarPaleta>;
+type Estilos = ReturnType<typeof criarEstilos>;
+
+
+// ============================================================
+// COMPONENTES VISUAIS
+// ============================================================
+
+function FundoBrilho({ P }: { P: Paleta }) {
+    const { width } = Dimensions.get('window');
+    const respiro = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(respiro, { toValue: 1, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+                Animated.timing(respiro, { toValue: 0, duration: 4200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            ])
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [respiro]);
+
+    const opacidade = respiro.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] });
+
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Animated.View style={{ opacity: opacidade }}>
+                <Svg width={width} height={640}>
+                    <Defs>
+                        {P.blobs.map((b, i) => (
+                            <RadialGradient key={i} id={`brilhoV${i}`} cx={b.cx} cy={b.cy} rx={b.rx} ry={b.ry}>
+                                <Stop offset="0" stopColor={b.cor} stopOpacity={b.op} />
+                                <Stop offset="0.55" stopColor={b.cor} stopOpacity={b.op * 0.35} />
+                                <Stop offset="1" stopColor={P.fundoBase} stopOpacity="0" />
+                            </RadialGradient>
+                        ))}
+                    </Defs>
+                    {P.blobs.map((_, i) => (
+                        <Rect key={i} x={0} y={0} width={width} height={640} fill={`url(#brilhoV${i})`} />
+                    ))}
+                </Svg>
+            </Animated.View>
+        </View>
+    );
+}
+
+function Cartao({
+    children,
+    style,
+    estilos,
+}: {
+    children: ReactNode;
+    style?: StyleProp<ViewStyle>;
+    estilos: Estilos;
+}) {
+    return <View style={[estilos.cartao, style]}>{children}</View>;
+}
+
+/**
+ * Degradê que preenche o elemento pai (que deve ter overflow: 'hidden' e borderRadius).
+ * Só use quando P.colorido for verdadeiro. O `id` precisa ser único para cada degradê na tela.
+ */
+function Mescla({
+    id,
+    cores,
+    opacidade = 1,
+    direcao = 'diagonal',
+}: {
+    id: string;
+    cores: string[];
+    opacidade?: number;
+    direcao?: 'horizontal' | 'diagonal';
+}) {
+    return (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Svg width="100%" height="100%">
+                <Defs>
+                    <LinearGradient id={id} x1="0" y1="0" x2="1" y2={direcao === 'diagonal' ? '1' : '0'}>
+                        {cores.map((cor, i) => (
+                            <Stop
+                                key={i}
+                                offset={cores.length > 1 ? i / (cores.length - 1) : 0}
+                                stopColor={cor}
+                                stopOpacity={opacidade}
+                            />
+                        ))}
+                    </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+            </Svg>
+        </View>
+    );
+}
 
 
 // ============================================================
@@ -33,9 +326,21 @@ export default function verificacaoEmail() {
     // TEMA
     // ========================================================
 
-    const { Colors } = useTheme();
+    const {
+        tema,
+        Colors,
+        carregando,
+    } = useTheme();
 
-    const estilos = useMemo(() => styles(Colors), [Colors]);
+    const P = useMemo(
+        () => criarPaleta(Colors, tema),
+        [Colors, tema]
+    );
+
+    const estilos = useMemo(
+        () => criarEstilos(P),
+        [P]
+    );
 
 
     // ========================================================
@@ -64,17 +369,17 @@ export default function verificacaoEmail() {
 
     const [popUpMostrar, setPopUpMostrar] = useState(false);
 
+    // Apenas visual: destaca a borda da caixa do código que está em foco.
+    const [campoFocado, setCampoFocado] = useState<number | null>(null);
+
 
     // ========================================================
     // REFERÊNCIAS DOS INPUTS
     // ========================================================
 
-    const input1 = useRef<React.ElementRef<typeof TextInput>>(null);
-    const input2 = useRef<React.ElementRef<typeof TextInput>>(null);
-    const input3 = useRef<React.ElementRef<typeof TextInput>>(null);
-    const input4 = useRef<React.ElementRef<typeof TextInput>>(null);
-    const input5 = useRef<React.ElementRef<typeof TextInput>>(null);
-    const input6 = useRef<React.ElementRef<typeof TextInput>>(null);
+    // Uma lista de referências no lugar das seis refs separadas
+    // (input1 ... input6 = inputs.current[0] ... inputs.current[5]).
+    const inputs = useRef<(React.ElementRef<typeof TextInput> | null)[]>([]);
 
 
     // ========================================================
@@ -167,10 +472,10 @@ export default function verificacaoEmail() {
 
 
     // ========================================================
-    // AGUARDAR FONTES
+    // AGUARDAR FONTES E TEMA
     // ========================================================
 
-    if (!fontsLoaded) {
+    if (!fontsLoaded || carregando) {
         return null;
     }
 
@@ -344,91 +649,112 @@ export default function verificacaoEmail() {
 
     return (
 
-        <LinearGradient
-            colors={[
-                Colors.primary,
-                Colors.primaryDark
-            ]}
-            style={estilos.background}
-        >
+        <View style={estilos.container}>
 
-            {/* ==================================================
-                POP-UP DE REENVIO
-            ================================================== */}
+            <FundoBrilho P={P} />
 
-            {popUpMostrar && tempoReenvioCod > 0 && (
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={estilos.scrollContent}
+            >
 
-                <View style={estilos.divMsgCode}>
+                {/* ==================================================
+                    POP-UP DE REENVIO
+                ================================================== */}
 
-                    <Pressable
-                        style={({ pressed }) => [
-                            estilos.btnFechar,
-                            pressed && estilos.btnFecharPress
-                        ]}
-                        onPress={mudarEstadoPop}
-                    >
+                {popUpMostrar && tempoReenvioCod > 0 && (
 
-                        {({ pressed }) => (
+                    <View style={estilos.divMsgCode}>
 
-                            <Ionicons
-                                name="close"
-                                size={18}
-                                style={[
-                                    estilos.simbolBtnFechar,
-                                    pressed && estilos.simbolBtnFecharPress
-                                ]}
+                        <Pressable
+                            style={({ pressed }) => [
+                                estilos.btnFechar,
+                                pressed && estilos.btnFecharPress
+                            ]}
+                            onPress={mudarEstadoPop}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel="Fechar aviso"
+                        >
+
+                            {({ pressed }) => (
+
+                                <Ionicons
+                                    name="close"
+                                    size={16}
+                                    color={pressed ? P.texto : P.textoSuave}
+                                />
+
+                            )}
+
+                        </Pressable>
+
+
+                        <View style={estilos.iconeMsgCode}>
+
+                            <Image
+                                style={estilos.imgMsgCode}
+                                source={require("../../assets/images/corretoSimbol.png")}
                             />
 
-                        )}
+                        </View>
 
-                    </Pressable>
+                        <View style={estilos.divMsgCodeInterno}>
 
+                            <Text style={estilos.titleMsgCode}>
+                                Código reenviado!
+                            </Text>
 
-                    <Image
-                        style={estilos.imgMsgCode}
-                        source={require("../../assets/images/corretoSimbol.png")}
-                    />
+                            <Text style={estilos.subTitleMsgCode}>
+                                Reenviamos um novo código para o seu e-mail.
+                            </Text>
 
-                    <View style={estilos.linhaVertical} />
-
-                    <View style={estilos.divMsgCodeInterno}>
-
-                        <Text style={estilos.titleMsgCode}>
-                            Código reenviado!
-                        </Text>
-
-                        <Text style={estilos.subTitleMsgCode}>
-                            Reenviamos um novo código para o seu e-mail.
-                        </Text>
+                        </View>
 
                     </View>
 
-                </View>
-
-            )}
-
-
-            {/* ==================================================
-                CARD PRINCIPAL
-            ================================================== */}
-
-            <View style={estilos.divPrincipal}>
+                )}
 
 
                 {/* ==================================================
-                    TÍTULO
+                    CARD PRINCIPAL
                 ================================================== */}
 
-                <Text style={estilos.title}>
-                    Verifique seu e-mail
-                </Text>
+                <Cartao estilos={estilos} style={estilos.divPrincipal}>
+
+                    {P.colorido && (
+                        <View style={estilos.faixa}>
+                            <Mescla id="faixaVerificacao" cores={P.mesclaEspectro} direcao="horizontal" />
+                        </View>
+                    )}
 
 
-                {/* ==================================================
-                    SUBTÍTULO
-                ================================================== */}
+                    {/* ==================================================
+                        ÍCONE
+                    ================================================== */}
 
-                <View style={estilos.divSubTitle}>
+                    <View style={estilos.centralizarImage}>
+
+                        <View style={estilos.iconeBloco}>
+
+                            <Image
+                                style={estilos.emailImg}
+                                source={require('../../assets/images/emailVerification.png')}
+                            />
+
+                        </View>
+
+                    </View>
+
+
+                    {/* ==================================================
+                        TÍTULO E SUBTÍTULO
+                    ================================================== */}
+
+                    <Text style={estilos.title}>
+                        Verifique seu e-mail
+                    </Text>
 
                     <Text style={estilos.subTitle}>
                         Enviamos um código de 6 dígitos para
@@ -438,488 +764,299 @@ export default function verificacaoEmail() {
                         {email}
                     </Text>
 
-                    <Image
-                        style={estilos.emailImg}
-                        source={require('../../assets/images/emailVerification.png')}
-                    />
 
-                </View>
+                    <View style={estilos.loginContent}>
 
 
-                {/* ==================================================
-                    CÓDIGO DE VERIFICAÇÃO
-                ================================================== */}
+                        {/* ==================================================
+                            CÓDIGO DE VERIFICAÇÃO
+                        ================================================== */}
 
-                <Text style={estilos.textInput}>
-                    Código de Verificação
-                </Text>
-
-
-                <View style={estilos.alinharInputDiv}>
-
-                    {/* CAMPO 1 */}
-
-                    <TextInput
-                        style={estilos.designEntrada}
-                        placeholder="_"
-                        placeholderTextColor={Colors.textSecondary}
-                        maxLength={1}
-                        ref={input1}
-                        autoCapitalize="characters"
-                        keyboardType="numeric"
-                        value={codigoArray[0]}
-                        onChangeText={(texto) => {
-
-                            let novoCodigo = [...codigoArray];
-
-                            novoCodigo[0] = texto;
-
-                            setCodigoArray(novoCodigo);
-                            setCodigo(novoCodigo.join(''));
-
-                            if (texto.length === 1) {
-                                input2.current?.focus();
-                            }
-
-                        }}
-                        onKeyPress={({ nativeEvent }) => {
-
-                            if (
-                                nativeEvent.key === "Backspace" &&
-                                codigoArray[0].length === 0
-                            ) {
-
-                                let novoCodigo = [...codigoArray];
-
-                                novoCodigo[0] = "";
-
-                                setCodigoArray(novoCodigo);
-                                setCodigo(novoCodigo.join(''));
-
-                            }
-
-                        }}
-                    />
-
-
-                    {/* CAMPO 2 */}
-
-                    <TextInput
-                        style={estilos.designEntrada}
-                        placeholder="_"
-                        placeholderTextColor={Colors.textSecondary}
-                        maxLength={1}
-                        ref={input2}
-                        autoCapitalize="characters"
-                        keyboardType="numeric"
-                        value={codigoArray[1]}
-                        onChangeText={(texto) => {
-
-                            let novoCodigo = [...codigoArray];
-
-                            novoCodigo[1] = texto;
-
-                            setCodigoArray(novoCodigo);
-                            setCodigo(novoCodigo.join(''));
-
-                            if (texto.length === 1) {
-                                input3.current?.focus();
-                            }
-
-                        }}
-                        onKeyPress={({ nativeEvent }) => {
-
-                            if (
-                                nativeEvent.key === "Backspace" &&
-                                codigoArray[1].length === 0
-                            ) {
-
-                                let novoCodigo = [...codigoArray];
-
-                                novoCodigo[1] = "";
-
-                                setCodigoArray(novoCodigo);
-                                setCodigo(novoCodigo.join(''));
-
-                                input1.current?.focus();
-
-                            }
-
-                        }}
-                    />
-
-
-                    {/* CAMPO 3 */}
-
-                    <TextInput
-                        style={estilos.designEntrada}
-                        placeholder="_"
-                        placeholderTextColor={Colors.textSecondary}
-                        maxLength={1}
-                        ref={input3}
-                        autoCapitalize="characters"
-                        keyboardType="numeric"
-                        value={codigoArray[2]}
-                        onChangeText={(texto) => {
-
-                            let novoCodigo = [...codigoArray];
-
-                            novoCodigo[2] = texto;
-
-                            setCodigoArray(novoCodigo);
-                            setCodigo(novoCodigo.join(''));
-
-                            if (texto.length === 1) {
-                                input4.current?.focus();
-                            }
-
-                        }}
-                        onKeyPress={({ nativeEvent }) => {
-
-                            if (
-                                nativeEvent.key === "Backspace" &&
-                                codigoArray[2].length === 0
-                            ) {
-
-                                let novoCodigo = [...codigoArray];
-
-                                novoCodigo[2] = "";
-
-                                setCodigoArray(novoCodigo);
-                                setCodigo(novoCodigo.join(''));
-
-                                input2.current?.focus();
-
-                            }
-
-                        }}
-                    />
-
-
-                    {/* CAMPO 4 */}
-
-                    <TextInput
-                        style={estilos.designEntrada}
-                        placeholder="_"
-                        placeholderTextColor={Colors.textSecondary}
-                        maxLength={1}
-                        ref={input4}
-                        autoCapitalize="characters"
-                        keyboardType="numeric"
-                        value={codigoArray[3]}
-                        onChangeText={(texto) => {
-
-                            let novoCodigo = [...codigoArray];
-
-                            novoCodigo[3] = texto;
-
-                            setCodigoArray(novoCodigo);
-                            setCodigo(novoCodigo.join(''));
-
-                            if (texto.length === 1) {
-                                input5.current?.focus();
-                            }
-
-                        }}
-                        onKeyPress={({ nativeEvent }) => {
-
-                            if (
-                                nativeEvent.key === "Backspace" &&
-                                codigoArray[3].length === 0
-                            ) {
-
-                                let novoCodigo = [...codigoArray];
-
-                                novoCodigo[3] = "";
-
-                                setCodigoArray(novoCodigo);
-                                setCodigo(novoCodigo.join(''));
-
-                                input3.current?.focus();
-
-                            }
-
-                        }}
-                    />
-
-
-                    {/* CAMPO 5 */}
-
-                    <TextInput
-                        style={estilos.designEntrada}
-                        placeholder="_"
-                        placeholderTextColor={Colors.textSecondary}
-                        maxLength={1}
-                        ref={input5}
-                        autoCapitalize="characters"
-                        keyboardType="numeric"
-                        value={codigoArray[4]}
-                        onChangeText={(texto) => {
-
-                            let novoCodigo = [...codigoArray];
-
-                            novoCodigo[4] = texto;
-
-                            setCodigoArray(novoCodigo);
-                            setCodigo(novoCodigo.join(''));
-
-                            if (texto.length === 1) {
-                                input6.current?.focus();
-                            }
-
-                        }}
-                        onKeyPress={({ nativeEvent }) => {
-
-                            if (
-                                nativeEvent.key === "Backspace" &&
-                                codigoArray[4].length === 0
-                            ) {
-
-                                let novoCodigo = [...codigoArray];
-
-                                novoCodigo[4] = "";
-
-                                setCodigoArray(novoCodigo);
-                                setCodigo(novoCodigo.join(''));
-
-                                input4.current?.focus();
-
-                            }
-
-                        }}
-                    />
-
-
-                    {/* CAMPO 6 */}
-
-                    <TextInput
-                        style={estilos.designEntrada}
-                        placeholder="_"
-                        placeholderTextColor={Colors.textSecondary}
-                        maxLength={1}
-                        ref={input6}
-                        autoCapitalize="characters"
-                        keyboardType="numeric"
-                        value={codigoArray[5]}
-                        onChangeText={(texto) => {
-
-                            let novoCodigo = [...codigoArray];
-
-                            novoCodigo[5] = texto;
-
-                            setCodigoArray(novoCodigo);
-                            setCodigo(novoCodigo.join(''));
-
-                        }}
-                        onKeyPress={({ nativeEvent }) => {
-
-                            if (
-                                nativeEvent.key === "Backspace" &&
-                                codigoArray[5].length === 0
-                            ) {
-
-                                let novoCodigo = [...codigoArray];
-
-                                novoCodigo[5] = "";
-
-                                setCodigoArray(novoCodigo);
-                                setCodigo(novoCodigo.join(''));
-
-                                input5.current?.focus();
-
-                            }
-
-                        }}
-                    />
-
-                </View>
-
-
-                {/* ==================================================
-                    MENSAGEM DE VALIDAÇÃO
-                ================================================== */}
-
-                {mensagem && (
-
-                    <View
-                        style={
-                            sucesso
-                                ? estilos.divSucess
-                                : estilos.divError
-                        }
-                    >
-
-                        <Text
-                            style={
-                                sucesso
-                                    ? estilos.msgSucess
-                                    : estilos.msgError
-                            }
-                        >
-                            {mensagem}
+                        <Text style={estilos.textInput}>
+                            Código de Verificação
                         </Text>
 
-                    </View>
+                        <View style={estilos.alinharInputDiv}>
 
-                )}
+                            {codigoArray.map((_, i) => (
+
+                                <TextInput
+                                    key={i}
+                                    ref={(el) => { inputs.current[i] = el; }}
+                                    style={[
+                                        estilos.designEntrada,
+                                        campoFocado === i && estilos.designEntradaFoco,
+                                    ]}
+                                    placeholder="_"
+                                    placeholderTextColor={P.textoFraco}
+                                    maxLength={1}
+                                    autoCapitalize="characters"
+                                    keyboardType="numeric"
+                                    value={codigoArray[i]}
+                                    onFocus={() => setCampoFocado(i)}
+                                    onBlur={() => setCampoFocado(null)}
+                                    onChangeText={(texto) => {
+
+                                        let novoCodigo = [...codigoArray];
+
+                                        novoCodigo[i] = texto;
+
+                                        setCodigoArray(novoCodigo);
+                                        setCodigo(novoCodigo.join(''));
+
+                                        if (texto.length === 1 && i < 5) {
+                                            inputs.current[i + 1]?.focus();
+                                        }
+
+                                    }}
+                                    onKeyPress={({ nativeEvent }) => {
+
+                                        if (
+                                            nativeEvent.key === "Backspace" &&
+                                            codigoArray[i].length === 0
+                                        ) {
+
+                                            let novoCodigo = [...codigoArray];
+
+                                            novoCodigo[i] = "";
+
+                                            setCodigoArray(novoCodigo);
+                                            setCodigo(novoCodigo.join(''));
+
+                                            if (i > 0) {
+                                                inputs.current[i - 1]?.focus();
+                                            }
+
+                                        }
+
+                                    }}
+                                />
+
+                            ))}
+
+                        </View>
 
 
-                {/* ==================================================
-                    TEMPO DE EXPIRAÇÃO
-                ================================================== */}
+                        {/* ==================================================
+                            MENSAGEM DE VALIDAÇÃO
+                        ================================================== */}
 
-                <View style={estilos.divTextTemp}>
+                        {mensagem && (
 
-                    <Text style={estilos.textCode}>
-                        O código expira em
-                    </Text>
-
-                    <Text
-                        style={
-                            numberTF
-                                ? estilos.codVerificaTrue
-                                : estilos.codVerificaFalse
-                        }
-                    >
-                        {String(minutos).padStart(2, '0')}:
-                        {String(segundos).padStart(2, '0')}
-                    </Text>
-
-                </View>
-
-
-                {/* ==================================================
-                    BOTÃO VERIFICAR
-                ================================================== */}
-
-                <Pressable
-                    style={({ pressed }) => [
-                        estilos.button,
-                        pressed && estilos.buttonPressed
-                    ]}
-                    onPress={HandleValidation}
-                >
-
-                    <Text style={estilos.buttonText}>
-                        Verificar
-                    </Text>
-
-                </Pressable>
-
-
-                {/* ==================================================
-                    REENVIAR CÓDIGO
-                ================================================== */}
-
-                <View style={estilos.reenviarCodeDiv}>
-
-                    <Text style={estilos.reenviarCodeText}>
-                        Não recebeu o código?
-                    </Text>
-
-                    <Pressable
-                        style={({ pressed }) => [
-                            estilos.reenviarCodeButton,
-                            pressed && estilos.reenviarCodeButtonPressed
-                        ]}
-                        onPress={reenviarCodigo}
-                    >
-
-                        {({ pressed }) => (
-
-                            <>
+                            <View
+                                style={
+                                    sucesso
+                                        ? estilos.divSucess
+                                        : estilos.divError
+                                }
+                                accessibilityRole="alert"
+                            >
 
                                 <Ionicons
-                                    name="reload"
-                                    style={[
-                                        estilos.reenviarCodeText1,
-                                        pressed && estilos.reenviarCodeText1Pressed
-                                    ]}
+                                    name={
+                                        sucesso
+                                            ? 'checkmark-circle-outline'
+                                            : 'alert-circle-outline'
+                                    }
+                                    size={18}
+                                    color={sucesso ? P.verde : P.vermelho}
                                 />
 
                                 <Text
-                                    style={[
-                                        estilos.reenviarCodeText1,
-                                        pressed && estilos.reenviarCodeText1Pressed
-                                    ]}
+                                    style={
+                                        sucesso
+                                            ? estilos.msgSucess
+                                            : estilos.msgError
+                                    }
                                 >
-                                    Reenviar código
+                                    {mensagem}
                                 </Text>
 
-                            </>
+                            </View>
 
                         )}
 
-                    </Pressable>
 
+                        {/* ==================================================
+                            TEMPO DE EXPIRAÇÃO
+                        ================================================== */}
 
-                    {tempoReenvioCod > 0 && (
+                        <View style={estilos.divTextTemp}>
 
-                        <View style={estilos.divConometroReenvio}>
+                            <Ionicons
+                                name="time-outline"
+                                size={16}
+                                color={numberTF ? P.primaria : P.vermelho}
+                            />
 
-                            <Text style={estilos.textConometroReenvio}>
-                                {"Aguarde 00:" +
-                                    String(tempoReenvioCod).padStart(2, '0') +
-                                    " para reenviar."}
+                            <Text style={estilos.textCode}>
+                                O código expira em
+                            </Text>
+
+                            <Text
+                                style={
+                                    numberTF
+                                        ? estilos.codVerificaTrue
+                                        : estilos.codVerificaFalse
+                                }
+                            >
+                                {String(minutos).padStart(2, '0')}:
+                                {String(segundos).padStart(2, '0')}
                             </Text>
 
                         </View>
 
-                    )}
 
-                </View>
+                        {/* ==================================================
+                            BOTÃO VERIFICAR
+                        ================================================== */}
 
+                        <Pressable
+                            style={({ pressed }) => [
+                                estilos.button,
+                                pressed && estilos.buttonPressed
+                            ]}
+                            onPress={HandleValidation}
+                            accessibilityRole="button"
+                        >
 
-                {/* ==================================================
-                    DIVISOR
-                ================================================== */}
-
-                <View style={estilos.line} />
-
-
-                {/* ==================================================
-                    VOLTAR PARA LOGIN
-                ================================================== */}
-
-                <Pressable
-                    style={({ pressed }) => [
-                        estilos.voltarLoginButton,
-                        pressed && estilos.voltarLoginButtonPressed
-                    ]}
-                    onPress={voltarLogin}
-                >
-
-                    {({ pressed }) => (
-
-                        <>
-
-                            <Ionicons
-                                name="chevron-back"
-                                size={14}
-                                style={[
-                                    estilos.voltarLoginText,
-                                    pressed && estilos.voltarLoginTextPressed
-                                ]}
-                            />
-
-                            <Text
-                                style={[
-                                    estilos.voltarLoginText,
-                                    pressed && estilos.voltarLoginTextPressed
-                                ]}
-                            >
-                                Voltar para o login
+                            <Text style={estilos.buttonText}>
+                                Verificar
                             </Text>
 
-                        </>
+                        </Pressable>
 
-                    )}
 
-                </Pressable>
+                        {/* ==================================================
+                            REENVIAR CÓDIGO
+                        ================================================== */}
 
-            </View>
+                        <View style={estilos.reenviarCodeDiv}>
 
-        </LinearGradient>
+                            <Text style={estilos.reenviarCodeText}>
+                                Não recebeu o código?
+                            </Text>
+
+                            <Pressable
+                                style={({ pressed }) => [
+                                    estilos.reenviarCodeButton,
+                                    pressed && estilos.reenviarCodeButtonPressed
+                                ]}
+                                onPress={reenviarCodigo}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                            >
+
+                                {({ pressed }) => (
+
+                                    <>
+
+                                        <Ionicons
+                                            name="reload"
+                                            size={14}
+                                            style={[
+                                                estilos.reenviarCodeText1,
+                                                pressed && estilos.reenviarCodeText1Pressed
+                                            ]}
+                                        />
+
+                                        <Text
+                                            style={[
+                                                estilos.reenviarCodeText1,
+                                                pressed && estilos.reenviarCodeText1Pressed
+                                            ]}
+                                        >
+                                            Reenviar código
+                                        </Text>
+
+                                    </>
+
+                                )}
+
+                            </Pressable>
+
+
+                            {tempoReenvioCod > 0 && (
+
+                                <View style={estilos.divConometroReenvio}>
+
+                                    <Text style={estilos.textConometroReenvio}>
+                                        {"Aguarde 00:" +
+                                            String(tempoReenvioCod).padStart(2, '0') +
+                                            " para reenviar."}
+                                    </Text>
+
+                                </View>
+
+                            )}
+
+                        </View>
+
+
+                        {/* ==================================================
+                            DIVISOR
+                        ================================================== */}
+
+                        <View style={estilos.OrganizaBloco}>
+
+                            <View style={estilos.line} />
+
+                        </View>
+
+
+                        {/* ==================================================
+                            VOLTAR PARA LOGIN
+                        ================================================== */}
+
+                        <View style={estilos.DivVoltaLogin}>
+
+                            <Pressable
+                                style={({ pressed }) => [
+                                    estilos.voltarLoginButton,
+                                    pressed && estilos.voltarLoginButtonPressed
+                                ]}
+                                onPress={voltarLogin}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                            >
+
+                                {({ pressed }) => (
+
+                                    <>
+
+                                        <Ionicons
+                                            name="chevron-back"
+                                            size={14}
+                                            style={[
+                                                estilos.voltarLoginText,
+                                                pressed && estilos.voltarLoginTextPressed
+                                            ]}
+                                        />
+
+                                        <Text
+                                            style={[
+                                                estilos.voltarLoginText,
+                                                pressed && estilos.voltarLoginTextPressed
+                                            ]}
+                                        >
+                                            Voltar para o login
+                                        </Text>
+
+                                    </>
+
+                                )}
+
+                            </Pressable>
+
+                        </View>
+
+                    </View>
+
+                </Cartao>
+
+            </ScrollView>
+
+        </View>
 
     );
 
@@ -927,448 +1064,439 @@ export default function verificacaoEmail() {
 
 
 // ============================================================
-// STYLES
+// ESTILOS (gerados a partir da paleta do tema)
 // ============================================================
 
-const styles = (Colors: any) => StyleSheet.create({
-
-    // ========================================================
-    // FUNDO
-    // ========================================================
-
-    background: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-
-
-    // ========================================================
-    // CARD PRINCIPAL
-    // ========================================================
-
-    divPrincipal: {
-        backgroundColor: Colors.surface,
-
-        width: '85%',
-        maxWidth: 400,
-
-        borderRadius: 10,
-
-        padding: '5%',
-
-        boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
-    },
-
-
-    // ========================================================
-    // TÍTULO
-    // ========================================================
-
-    title: {
-        textAlign: 'center',
-
-        color: Colors.text,
-
-        fontSize: 25,
-
-        fontFamily: 'PlusJakartaBold',
-    },
-
-    divSubTitle: {
-        marginTop: 10,
-        alignItems: 'center',
-    },
-
-    subTitle: {
-        textAlign: 'center',
-
-        color: Colors.textSecondary,
-
-        fontFamily: 'PlusJakartaMedium',
-    },
-
-    subTitleEmail: {
-        textAlign: 'center',
-
-        color: Colors.text,
-
-        fontFamily: 'PlusJakartaSemiBold',
-    },
-
-
-    // ========================================================
-    // IMAGEM DO E-MAIL
-    // ========================================================
-
-    emailImg: {
-        width: 80,
-        height: 80,
-
-        marginTop: 10,
-        marginBottom: 10,
-    },
-
-
-    // ========================================================
-    // INPUTS DO CÓDIGO
-    // ========================================================
-
-    textInput: {
-        color: Colors.text,
-
-        fontFamily: 'PlusJakartaSemiBold',
-
-        fontSize: 12,
-    },
-
-    alinharInputDiv: {
-        flexDirection: 'row',
-
-        marginTop: 10,
-
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-
-    designEntrada: {
-        backgroundColor: Colors.background,
-
-        color: Colors.text,
-
-        borderWidth: 1,
-
-        marginHorizontal: 5,
-
-        borderColor: Colors.border,
-
-        borderRadius: 5,
-
-        width: 37,
-        height: 55,
-
-        fontFamily: 'PlusJakartaSemiBold',
-
-        textAlign: 'center',
-
-        textTransform: 'uppercase',
-    },
-
-
-    // ========================================================
-    // TEMPO DE EXPIRAÇÃO
-    // ========================================================
-
-    divTextTemp: {
-        flexDirection: 'row',
-
-        justifyContent: 'center',
-
-        marginTop: 10,
-
-        alignItems: 'center',
-    },
-
-    textCode: {
-        color: Colors.textSecondary,
-
-        fontFamily: 'PlusJakartaMedium',
-
-        fontSize: 12,
-    },
-
-    codVerificaTrue: {
-        fontFamily: 'PlusJakartaBold',
-
-        fontSize: 10,
-
-        color: Colors.primary,
-    },
-
-    codVerificaFalse: {
-        fontFamily: 'PlusJakartaBold',
-
-        fontSize: 10,
-
-        color: Colors.error,
-    },
-
-
-    // ========================================================
-    // BOTÃO VERIFICAR
-    // ========================================================
-
-    button: {
-        backgroundColor: Colors.primary,
-
-        width: '100%',
-
-        justifyContent: 'center',
-
-        height: 45,
-
-        marginTop: 25,
-
-        borderRadius: 15,
-    },
-
-    buttonText: {
-        color: Colors.surface,
-
-        fontFamily: 'PlusJakartaMedium',
-
-        textAlign: 'center',
-
-        fontSize: 13,
-    },
-
-    buttonPressed: {
-        backgroundColor: Colors.primaryDark,
-    },
-
-
-    // ========================================================
-    // REENVIAR CÓDIGO
-    // ========================================================
-
-    reenviarCodeDiv: {
-        justifyContent: 'center',
-        alignItems: 'center',
-
-        marginTop: 25,
-    },
-
-    reenviarCodeText: {
-        color: Colors.textSecondary,
-
-        fontSize: 12,
-
-        fontFamily: 'PlusJakartaMedium',
-    },
-
-    reenviarCodeText1: {
-        marginTop: 5,
-
-        color: Colors.primary,
-
-        fontSize: 14,
-    },
-
-    reenviarCodeText1Pressed: {
-        textDecorationLine: 'underline',
-
-        color: Colors.primaryDark,
-    },
-
-    reenviarCodeButton: {
-        flexDirection: 'row',
-
-        gap: 5,
-
-        alignItems: 'center',
-    },
-
-    reenviarCodeButtonPressed: {
-        flexDirection: 'row',
-
-        gap: 5,
-
-        alignItems: 'center',
-    },
-
-
-    // ========================================================
-    // DIVISOR
-    // ========================================================
-
-    line: {
-        marginTop: 15,
-
-        width: '100%',
-        height: 1,
-
-        backgroundColor: Colors.border,
-    },
-
-
-    // ========================================================
-    // VOLTAR PARA LOGIN
-    // ========================================================
-
-    voltarLoginDiv: {
-        justifyContent: 'center',
-    },
-
-    voltarLoginButton: {
-        flexDirection: 'row',
-
-        alignItems: 'center',
-        justifyContent: 'center',
-
-        marginTop: 10,
-
-        gap: 5,
-    },
-
-    voltarLoginButtonPressed: {},
-
-    voltarLoginText: {
-        color: Colors.primary,
-    },
-
-    voltarLoginTextPressed: {
-        color: Colors.primaryDark,
-
-        textDecorationLine: 'underline',
-    },
-
-
-    // ========================================================
-    // MENSAGEM DE SUCESSO
-    // ========================================================
-
-    divSucess: {
-        backgroundColor: Colors.success + '18',
-
-        width: '100%',
-
-        alignItems: 'center',
-        justifyContent: 'center',
-
-        marginTop: 10,
-
-        padding: 10,
-
-        borderRadius: 10,
-    },
-
-    msgSucess: {
-        color: Colors.success,
-    },
-
-
-    // ========================================================
-    // MENSAGEM DE ERRO
-    // ========================================================
-
-    divError: {
-        backgroundColor: Colors.error + '18',
-
-        width: '100%',
-
-        alignItems: 'center',
-        justifyContent: 'center',
-
-        marginTop: 10,
-
-        padding: 10,
-
-        borderRadius: 10,
-    },
-
-    msgError: {
-        color: Colors.error,
-    },
-
-
-    // ========================================================
-    // POP-UP DE REENVIO
-    // ========================================================
-
-    divMsgCode: {
-        backgroundColor: Colors.surface,
-
-        marginBottom: 20,
-
-        padding: 10,
-
-        width: '80%',
-
-        borderRadius: 10,
-
-        flexDirection: 'row',
-
-        alignItems: 'center',
-
-        boxShadow: '0px 1px 10px rgba(0, 0, 0, 0.35)',
-    },
-
-    imgMsgCode: {
-        width: 30,
-        height: 30,
-    },
-
-    linhaVertical: {
-        width: 1,
-        height: 30,
-
-        backgroundColor: Colors.border,
-
-        marginHorizontal: 10,
-    },
-
-    divMsgCodeInterno: {},
-
-    titleMsgCode: {
-        fontSize: 14,
-
-        fontFamily: 'PlusJakartaBold',
-
-        color: Colors.text,
-    },
-
-    subTitleMsgCode: {
-        fontSize: 10,
-
-        fontFamily: 'PlusJakartaMedium',
-
-        color: Colors.textSecondary,
-    },
-
-
-    // ========================================================
-    // BOTÃO FECHAR POP-UP
-    // ========================================================
-
-    btnFechar: {
-        position: 'absolute',
-
-        right: 5,
-        top: 5,
-    },
-
-    simbolBtnFechar: {
-        color: Colors.textSecondary,
-    },
-
-    btnFecharPress: {
-        position: 'absolute',
-
-        right: 5,
-        top: 5,
-
-        backgroundColor: Colors.textSecondary,
-    },
-
-    simbolBtnFecharPress: {
-        color: Colors.surface,
-    },
-
-
-    // ========================================================
-    // CONTADOR DE REENVIO
-    // ========================================================
-
-    divConometroReenvio: {
-        marginTop: 5,
-    },
-
-    textConometroReenvio: {
-        color: Colors.textSecondary,
-
-        fontSize: 12,
-
-        fontFamily: 'PlusJakartaExtraLight',
-    },
-
-});
+function criarEstilos(P: Paleta) {
+    return StyleSheet.create({
+
+        // ====================================================
+        // FUNDO
+        // ====================================================
+
+        container: {
+            flex: 1,
+            backgroundColor: P.fundoBase,
+        },
+
+        scrollContent: {
+            flexGrow: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 22,
+            paddingTop: 58,
+            paddingBottom: 40,
+        },
+
+
+        // ====================================================
+        // CARD
+        // ====================================================
+
+        cartao: {
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.cartaoFundo,
+            overflow: 'hidden',
+            ...(P.escuro
+                ? {}
+                : { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
+        },
+
+        /* Faixa colorida fina (só no tema colorido) */
+        faixa: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
+
+        divPrincipal: {
+            width: '100%',
+            maxWidth: 400,
+            padding: 24,
+            alignItems: 'center',
+        },
+
+        loginContent: {
+            width: '100%',
+            alignItems: 'flex-start',
+            paddingTop: 10,
+        },
+
+
+        // ====================================================
+        // ÍCONE
+        // ====================================================
+
+        centralizarImage: {
+            justifyContent: 'center',
+            alignItems: 'center',
+            marginBottom: 16,
+        },
+
+        iconeBloco: {
+            width: 96,
+            height: 96,
+            borderRadius: 48,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.primariaFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+        },
+
+        emailImg: {
+            width: 64,
+            height: 64,
+            resizeMode: 'contain',
+        },
+
+
+        // ====================================================
+        // TÍTULOS
+        // ====================================================
+
+        title: {
+            textAlign: 'center',
+            color: P.texto,
+            fontSize: 24,
+            fontFamily: 'PlusJakartaBold',
+        },
+
+        subTitle: {
+            textAlign: 'center',
+            color: P.textoSuave,
+            fontSize: 14,
+            marginTop: 4,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+        subTitleEmail: {
+            textAlign: 'center',
+            color: P.texto,
+            fontSize: 14,
+            fontFamily: 'PlusJakartaSemiBold',
+        },
+
+
+        // ====================================================
+        // INPUTS DO CÓDIGO
+        // ====================================================
+
+        textInput: {
+            fontFamily: 'PlusJakartaSemiBold',
+            color: P.texto,
+            marginTop: 16,
+            marginBottom: 8,
+            fontSize: 12,
+        },
+
+        alinharInputDiv: {
+            flexDirection: 'row',
+            width: '100%',
+            gap: 8,
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+
+        designEntrada: {
+            flex: 1,
+            height: 56,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: P.campoBorda,
+            backgroundColor: P.campoFundo,
+            color: P.texto,
+            fontFamily: 'PlusJakartaBold',
+            fontSize: 18,
+            textAlign: 'center',
+            textTransform: 'uppercase',
+            padding: 0,
+        },
+
+        designEntradaFoco: {
+            borderColor: P.primaria,
+            backgroundColor: P.primariaFundo,
+        },
+
+
+        // ====================================================
+        // TEMPO DE EXPIRAÇÃO
+        // ====================================================
+
+        divTextTemp: {
+            width: '100%',
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 6,
+            marginTop: 16,
+        },
+
+        textCode: {
+            color: P.textoSuave,
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 12,
+        },
+
+        codVerificaTrue: {
+            fontFamily: 'PlusJakartaBold',
+            fontSize: 12,
+            color: P.primaria,
+        },
+
+        codVerificaFalse: {
+            fontFamily: 'PlusJakartaBold',
+            fontSize: 12,
+            color: P.vermelho,
+        },
+
+
+        // ====================================================
+        // BOTÃO VERIFICAR
+        // ====================================================
+
+        button: {
+            backgroundColor: P.primaria,
+            width: '100%',
+            alignItems: 'center',
+            justifyContent: 'center',
+            height: 54,
+            marginTop: 20,
+            borderRadius: 27,
+        },
+
+        buttonPressed: {
+            opacity: 0.85,
+        },
+
+        buttonText: {
+            color: textoSobre(P.primaria),
+            fontFamily: 'PlusJakartaBold',
+            textAlign: 'center',
+            fontSize: 15,
+        },
+
+
+        // ====================================================
+        // REENVIAR CÓDIGO
+        // ====================================================
+
+        reenviarCodeDiv: {
+            width: '100%',
+            justifyContent: 'center',
+            alignItems: 'center',
+            marginTop: 20,
+        },
+
+        reenviarCodeText: {
+            color: P.textoSuave,
+            fontSize: 12,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+        reenviarCodeText1: {
+            marginTop: 5,
+            color: P.primaria,
+            fontSize: 13,
+            fontFamily: 'PlusJakartaBold',
+        },
+
+        reenviarCodeText1Pressed: {
+            textDecorationLine: 'underline',
+        },
+
+        reenviarCodeButton: {
+            flexDirection: 'row',
+            gap: 5,
+            alignItems: 'center',
+        },
+
+        reenviarCodeButtonPressed: {
+            opacity: 0.85,
+        },
+
+        divConometroReenvio: {
+            marginTop: 6,
+        },
+
+        textConometroReenvio: {
+            color: P.textoFraco,
+            fontSize: 12,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+
+        // ====================================================
+        // MENSAGEM DE SUCESSO
+        // ====================================================
+
+        divSucess: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            backgroundColor: P.verdeFundo,
+            width: '100%',
+            marginTop: 14,
+            padding: 12,
+            borderRadius: 20,
+        },
+
+        msgSucess: {
+            flex: 1,
+            color: P.verde,
+            fontSize: 12,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+
+        // ====================================================
+        // MENSAGEM DE ERRO
+        // ====================================================
+
+        divError: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            backgroundColor: P.vermelhoFundo,
+            width: '100%',
+            marginTop: 14,
+            padding: 12,
+            borderRadius: 20,
+        },
+
+        msgError: {
+            flex: 1,
+            color: P.vermelho,
+            fontSize: 12,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+
+        // ====================================================
+        // DIVISOR
+        // ====================================================
+
+        OrganizaBloco: {
+            width: '100%',
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 8,
+            marginTop: 18,
+            marginBottom: 8,
+        },
+
+        line: {
+            height: StyleSheet.hairlineWidth,
+            flex: 1,
+            backgroundColor: P.divisor,
+        },
+
+
+        // ====================================================
+        // VOLTAR PARA LOGIN
+        // ====================================================
+
+        DivVoltaLogin: {
+            width: '100%',
+            justifyContent: 'center',
+            alignItems: 'center',
+        },
+
+        voltarLoginButton: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginTop: 10,
+            gap: 5,
+        },
+
+        voltarLoginButtonPressed: {
+            opacity: 0.85,
+        },
+
+        voltarLoginText: {
+            color: P.primaria,
+            fontFamily: 'PlusJakartaBold',
+            fontSize: 12,
+        },
+
+        voltarLoginTextPressed: {
+            textDecorationLine: 'underline',
+        },
+
+
+        // ====================================================
+        // POP-UP DE REENVIO
+        // ====================================================
+
+        divMsgCode: {
+            width: '100%',
+            maxWidth: 400,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            marginBottom: 16,
+            paddingVertical: 12,
+            paddingLeft: 12,
+            paddingRight: 32,
+            borderRadius: 22,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.cartaoFundo,
+            ...(P.escuro
+                ? {}
+                : { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
+        },
+
+        iconeMsgCode: {
+            width: 40,
+            height: 40,
+            borderRadius: 20,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.verdeFundo,
+        },
+
+        imgMsgCode: {
+            width: 24,
+            height: 24,
+            resizeMode: 'contain',
+        },
+
+        divMsgCodeInterno: {
+            flex: 1,
+        },
+
+        titleMsgCode: {
+            fontSize: 14,
+            fontFamily: 'PlusJakartaBold',
+            color: P.texto,
+        },
+
+        subTitleMsgCode: {
+            fontSize: 11,
+            fontFamily: 'PlusJakartaMedium',
+            color: P.textoSuave,
+        },
+
+
+        // ====================================================
+        // BOTÃO FECHAR POP-UP
+        // ====================================================
+
+        btnFechar: {
+            position: 'absolute',
+            right: 8,
+            top: 8,
+            width: 22,
+            height: 22,
+            borderRadius: 11,
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+
+        btnFecharPress: {
+            backgroundColor: P.botaoSuave,
+        },
+
+    });
+}
