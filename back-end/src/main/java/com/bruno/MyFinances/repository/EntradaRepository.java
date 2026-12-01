@@ -10,72 +10,84 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+/**
+ * Entradas (dinheiro que entrou na conta), inclusive os rendimentos de
+ * investimentos (categoria RENDIMENTOS_INVESTIMENTOS).
+ * Períodos sempre como [inicio, fim) — calculados no Service.
+ */
 public interface EntradaRepository extends JpaRepository<Entrada, Long> {
 
-    // Soma todas as entradas do mês até a data informada
+    // Total de entradas no período
     @Query(value = """
-        SELECT SUM(valor)
-        FROM entrada
-        WHERE fk_user = :fk_user
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE));
+        SELECT COALESCE(SUM(e.valor), 0)
+        FROM entrada e
+        WHERE e.fk_user = :fk_user
+          AND e.data_registro >= :inicio
+          AND e.data_registro < :fim
         """, nativeQuery = true)
-    BigDecimal contarValores(
+    BigDecimal somarPeriodo(
         @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
+        @Param("inicio") LocalDateTime inicio,
+        @Param("fim") LocalDateTime fim
     );
 
+    // Total por natureza (FIXA / VARIAVEL), SEM os rendimentos de investimentos
     @Query(value = """
-        SELECT SUM(valor)
-        FROM entrada
-        WHERE fk_user = :fk_user
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(MONTH, 1, DATEFROMPARTS(YEAR(:data), MONTH(:data), 1));
+        SELECT COALESCE(SUM(e.valor), 0)
+        FROM entrada e
+        JOIN categoria c ON c.id = e.categoria_id
+        WHERE e.fk_user = :fk_user
+          AND e.data_registro >= :inicio
+          AND e.data_registro < :fim
+          AND c.natureza = :natureza
+          AND c.codigo <> 'RENDIMENTOS_INVESTIMENTOS'
         """, nativeQuery = true)
-    BigDecimal contarValoresMesAnterior(
+    BigDecimal somarPorNaturezaSemRendimentos(
         @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
-    );
-    // Soma os salários do período
-    @Query(value = """
-        SELECT SUM(valor)
-        FROM entrada
-        WHERE fk_user = :fk_user
-          AND tipo = 'SALARIO'
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE));
-        """, nativeQuery = true)
-    BigDecimal valoresSalario(
-        @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
+        @Param("inicio") LocalDateTime inicio,
+        @Param("fim") LocalDateTime fim,
+        @Param("natureza") String natureza
     );
 
-    // Soma as entradas extras do período
+    // Total de uma categoria específica (ex.: RENDIMENTOS_INVESTIMENTOS)
     @Query(value = """
-        SELECT SUM(valor)
-        FROM entrada
-        WHERE fk_user = :fk_user
-          AND tipo = 'EXTRA'
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE));
+        SELECT COALESCE(SUM(e.valor), 0)
+        FROM entrada e
+        JOIN categoria c ON c.id = e.categoria_id
+        WHERE e.fk_user = :fk_user
+          AND e.data_registro >= :inicio
+          AND e.data_registro < :fim
+          AND c.codigo = :codigo
         """, nativeQuery = true)
-    BigDecimal valoresExtra(
+    BigDecimal somarPorCodigo(
         @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
+        @Param("inicio") LocalDateTime inicio,
+        @Param("fim") LocalDateTime fim,
+        @Param("codigo") String codigo
     );
 
-    // Soma os rendimentos do período
+    // Categoria atual de uma entrada do usuário (usada na edição)
     @Query(value = """
-        SELECT SUM(valor)
+        SELECT categoria_id
         FROM entrada
-        WHERE fk_user = :fk_user
-          AND tipo = 'RENDIMENTOS'
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE));
+        WHERE id = :id
+          AND fk_user = :fk_user
         """, nativeQuery = true)
-    BigDecimal valoresRendimentos(
-        @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
+    Integer buscarCategoriaId(
+        @Param("id") Long id,
+        @Param("fk_user") Long fk_user
+    );
+
+    // Rendimento: qual investimento rendeu (usada na edição)
+    @Query(value = """
+        SELECT categoria_investimento_id
+        FROM entrada
+        WHERE id = :id
+          AND fk_user = :fk_user
+        """, nativeQuery = true)
+    Integer buscarCategoriaInvestimentoId(
+        @Param("id") Long id,
+        @Param("fk_user") Long fk_user
     );
 
     // Lista todas as entradas do período, da mais recente para a mais antiga
@@ -92,7 +104,7 @@ public interface EntradaRepository extends JpaRepository<Entrada, Long> {
         @Param("data") LocalDateTime data
     );
 
-        // Todas as entradas entre dataInicial (inclusive) e dataFinal (exclusive)
+    // Todas as entradas entre dataInicial (inclusive) e dataFinal (exclusive)
     @Query(value = """
         SELECT *
         FROM entrada

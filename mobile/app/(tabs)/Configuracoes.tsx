@@ -1,8 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router } from 'expo-router';
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+    ActivityIndicator,
     Alert,
     Animated,
     Dimensions,
@@ -12,6 +13,7 @@ import {
     StyleProp,
     StyleSheet,
     Text,
+    TextInput,
     TouchableOpacity,
     View,
     ViewStyle,
@@ -19,6 +21,13 @@ import {
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { useSessao } from '@/context/SessaoContext';
+import {
+    confirmarExclusaoConta,
+    consultarStatusSenha,
+    definirSenha,
+    solicitarExclusaoConta,
+    type StatusSenha,
+} from '@/services/conta';
 
 import { LightColors, DarkColors, RainbowColors } from '@/constants/Colors';
 import { useTheme, type Tema, type ThemeColors } from '../../context/ThemeContext';
@@ -64,6 +73,15 @@ const SOBRE_RECURSOS: { icone: keyof typeof Ionicons.glyphMap; titulo: string; t
     { icone: 'trending-down-outline', titulo: 'Saídas', texto: 'Separe gastos fixos, variáveis e investimentos.' },
     { icone: 'stats-chart-outline', titulo: 'Relatórios', texto: 'Veja a evolução mês a mês em tabela ou gráficos.' },
     { icone: 'bulb-outline', titulo: 'Insights', texto: 'Entenda o que mudou nos seus gastos e no seu saldo.' },
+];
+
+/** O que é apagado ao excluir a conta (mostrado no aviso). */
+const ITENS_EXCLUIDOS: { icone: keyof typeof Ionicons.glyphMap; texto: string }[] = [
+    { icone: 'person-outline', texto: 'Seus dados pessoais e o acesso à conta' },
+    { icone: 'trending-up-outline', texto: 'Todas as entradas registradas' },
+    { icone: 'trending-down-outline', texto: 'Todas as saídas e investimentos' },
+    { icone: 'stats-chart-outline', texto: 'Relatórios e histórico financeiro' },
+    { icone: 'phone-portrait-outline', texto: 'Sessões abertas em todos os aparelhos' },
 ];
 
 const ICONE_TEMA: Record<Tema, keyof typeof Ionicons.glyphMap> = {
@@ -410,7 +428,7 @@ function ItemConfiguracao({
 export default function Configuracoes() {
 
     const contextoTema = useTheme();
-    const { sair } = useSessao();
+    const { sair, token } = useSessao();
 
     // Tema atual: qualquer valor inválido, null ou undefined usa o escuro.
     const tema: Tema = ehTemaValido(contextoTema.tema) ? contextoTema.tema : 'escuro';
@@ -482,6 +500,185 @@ export default function Configuracoes() {
     };
 
     //////////////////
+    // SENHA OPCIONAL (contas Google)
+    //////////////////
+
+    // null = ainda carregando ou servidor indisponível (a seção não aparece).
+    const [statusSenha, setStatusSenha] = useState<StatusSenha | null>(null);
+
+    const [modalSenha, setModalSenha] = useState(false);
+    const [novaSenha, setNovaSenha] = useState('');
+    const [confirmarSenha, setConfirmarSenha] = useState('');
+    const [mostrarNovaSenha, setMostrarNovaSenha] = useState(false);
+    const [erroSenha, setErroSenha] = useState('');
+    const [salvandoSenha, setSalvandoSenha] = useState(false);
+
+    // Atualiza sempre que a aba Configurações recebe o foco.
+    useFocusEffect(
+        useCallback(() => {
+            if (!token) return;
+
+            let ativo = true;
+
+            consultarStatusSenha(token)
+                .then((status) => {
+                    if (ativo) setStatusSenha(status);
+                })
+                .catch((erro) => {
+                    console.warn('Não foi possível consultar a senha da conta:', erro);
+                });
+
+            return () => {
+                ativo = false;
+            };
+        }, [token])
+    );
+
+    const contaGoogle = statusSenha?.provedorLogin === 'GOOGLE';
+
+    const abrirDefinirSenha = () => {
+        setNovaSenha('');
+        setConfirmarSenha('');
+        setMostrarNovaSenha(false);
+        setErroSenha('');
+        setModalSenha(true);
+    };
+
+    const fecharDefinirSenha = () => {
+        if (salvandoSenha) return;
+        setModalSenha(false);
+        setNovaSenha('');
+        setConfirmarSenha('');
+    };
+
+    const salvarSenha = async () => {
+        if (!token || salvandoSenha) return;
+
+        if (novaSenha.trim() === '' || confirmarSenha.trim() === '') {
+            setErroSenha('Preencha a senha e a confirmação.');
+            return;
+        }
+
+        if (novaSenha !== confirmarSenha) {
+            setErroSenha('As senhas não coincidem.');
+            return;
+        }
+
+        setErroSenha('');
+        setSalvandoSenha(true);
+
+        try {
+            const resposta = await definirSenha(token, novaSenha, confirmarSenha);
+
+            if (!resposta.sucesso) {
+                setErroSenha(resposta.mensagem || 'Não foi possível definir a senha.');
+                return;
+            }
+
+            setStatusSenha((atual) => (atual ? { ...atual, possuiSenha: true } : atual));
+            setModalSenha(false);
+            setNovaSenha('');
+            setConfirmarSenha('');
+
+            Alert.alert(
+                'Senha definida',
+                'A partir de agora, ao entrar com o Google, sua senha também será pedida. Você também pode entrar com e-mail e senha.'
+            );
+        } catch (erro) {
+            console.warn(erro);
+            setErroSenha('Não foi possível se conectar ao servidor.');
+        } finally {
+            setSalvandoSenha(false);
+        }
+    };
+
+    //////////////////
+    // EXCLUIR CONTA (aviso → código por e-mail → exclusão definitiva)
+    //////////////////
+
+    const [modalExcluir, setModalExcluir] = useState(false);
+    const [etapaExcluir, setEtapaExcluir] = useState<'aviso' | 'codigo'>('aviso');
+    const [cienteExclusao, setCienteExclusao] = useState(false);
+    const [codigoExclusao, setCodigoExclusao] = useState('');
+    const [erroExclusao, setErroExclusao] = useState('');
+    const [infoExclusao, setInfoExclusao] = useState('');
+    const [processandoExclusao, setProcessandoExclusao] = useState(false);
+
+    const abrirExcluir = () => {
+        setEtapaExcluir('aviso');
+        setCienteExclusao(false);
+        setCodigoExclusao('');
+        setErroExclusao('');
+        setInfoExclusao('');
+        setModalExcluir(true);
+    };
+
+    const fecharExcluir = () => {
+        if (processandoExclusao) return;
+        setModalExcluir(false);
+        setCodigoExclusao('');
+    };
+
+    // Passo 1 (e "reenviar"): envia o código de 6 dígitos para o e-mail.
+    const enviarCodigoExclusao = async () => {
+        if (!token || processandoExclusao) return;
+
+        setErroExclusao('');
+        setInfoExclusao('');
+        setProcessandoExclusao(true);
+
+        try {
+            const resposta = await solicitarExclusaoConta(token);
+
+            if (!resposta.sucesso) {
+                setErroExclusao(resposta.mensagem || 'Não foi possível enviar o código.');
+                return;
+            }
+
+            setCodigoExclusao('');
+            setInfoExclusao(resposta.mensagem || 'Código enviado para o seu e-mail.');
+            setEtapaExcluir('codigo');
+        } catch (erro) {
+            console.warn(erro);
+            setErroExclusao('Não foi possível se conectar ao servidor.');
+        } finally {
+            setProcessandoExclusao(false);
+        }
+    };
+
+    // Passo 2: confirma o código e exclui tudo definitivamente.
+    const confirmarExclusao = async () => {
+        if (!token || processandoExclusao) return;
+
+        if (!/^\d{6}$/.test(codigoExclusao)) {
+            setErroExclusao('Digite o código de 6 dígitos.');
+            return;
+        }
+
+        setErroExclusao('');
+        setProcessandoExclusao(true);
+
+        try {
+            const resposta = await confirmarExclusaoConta(token, codigoExclusao);
+
+            if (!resposta.sucesso) {
+                setErroExclusao(resposta.mensagem || 'Não foi possível excluir a conta.');
+                setProcessandoExclusao(false);
+                return;
+            }
+
+            // Conta apagada: encerra a sessão; o GuardaRotas leva para o login.
+            setModalExcluir(false);
+            setProcessandoExclusao(false);
+            await sair();
+        } catch (erro) {
+            console.warn(erro);
+            setErroExclusao('Não foi possível se conectar ao servidor.');
+            setProcessandoExclusao(false);
+        }
+    };
+
+    //////////////////
     // ALTERAR TEMA
     //////////////////
 
@@ -529,6 +726,7 @@ export default function Configuracoes() {
     const corAparencia = P.colorido ? P.cores.pink : P.primaria;
     const corSobre = P.colorido ? P.cores.cyan : P.primaria;
     const corVersao = P.colorido ? P.cores.emerald : P.primaria;
+    const corSeguranca = P.colorido ? P.cores.amber : P.primaria;
 
     //////////////////
     // TELA
@@ -599,6 +797,43 @@ export default function Configuracoes() {
                     </Cartao>
                 </TouchableOpacity>
 
+                {/* SEGURANÇA — somente contas criadas pelo Google */}
+
+                {contaGoogle && (
+                    <>
+                        <Text style={styles.tituloSecao}>Segurança</Text>
+
+                        <Cartao estilos={styles} style={styles.listaCartao}>
+                            {statusSenha?.possuiSenha ? (
+                                <ItemConfiguracao
+                                    id="senhaConta"
+                                    icone="shield-checkmark-outline"
+                                    cor={corSeguranca}
+                                    titulo="Senha da conta"
+                                    descricao="Ao entrar com o Google, sua senha também é pedida."
+                                    valor="Ativa"
+                                    ultimo
+                                    P={P}
+                                    estilos={styles}
+                                />
+                            ) : (
+                                <ItemConfiguracao
+                                    id="definirSenha"
+                                    icone="key-outline"
+                                    cor={corSeguranca}
+                                    titulo="Definir senha"
+                                    descricao="Opcional. Proteja seu login Google com uma senha."
+                                    valor="Opcional"
+                                    onPress={abrirDefinirSenha}
+                                    ultimo
+                                    P={P}
+                                    estilos={styles}
+                                />
+                            )}
+                        </Cartao>
+                    </>
+                )}
+
                 {/* PREFERÊNCIAS */}
 
                 <Text style={styles.tituloSecao}>Preferências</Text>
@@ -662,6 +897,23 @@ export default function Configuracoes() {
 
                 <Text style={styles.sairDescricao}>
                     Encerra sua sessão neste aparelho. Seus dados continuam salvos na sua conta.
+                </Text>
+
+                {/* EXCLUIR MINHA CONTA — cor neutra para não confundir com "Sair" */}
+
+                <TouchableOpacity
+                    style={styles.botaoExcluir}
+                    onPress={abrirExcluir}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Excluir minha conta"
+                >
+                    <Ionicons name="trash-outline" size={20} color={P.textoSuave} />
+                    <Text style={styles.textoBotaoExcluir}>Excluir minha conta</Text>
+                </TouchableOpacity>
+
+                <Text style={styles.sairDescricao}>
+                    Apaga definitivamente sua conta e todos os seus dados. Pediremos uma confirmação por e-mail.
                 </Text>
 
                 <Text style={styles.rodape}>MyFinances</Text>
@@ -883,6 +1135,259 @@ export default function Configuracoes() {
                                 accessibilityRole="button"
                             >
                                 <Text style={styles.textoBotaoSairConfirmar}>Sair</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </TouchableOpacity>
+                </TouchableOpacity>
+            </Modal>
+
+            {/* POP-UP: EXCLUIR CONTA */}
+
+            <Modal
+                visible={modalExcluir}
+                transparent
+                animationType="fade"
+                onRequestClose={fecharExcluir}
+            >
+                <TouchableOpacity
+                    style={styles.modalOverlay}
+                    activeOpacity={1}
+                    onPress={fecharExcluir}
+                >
+                    <TouchableOpacity style={styles.modalCartao} activeOpacity={1}>
+                        <View style={styles.modalIconeSair}>
+                            <Ionicons
+                                name={etapaExcluir === 'aviso' ? 'warning-outline' : 'mail-unread-outline'}
+                                size={24}
+                                color={P.vermelho}
+                            />
+                        </View>
+
+                        {etapaExcluir === 'aviso' ? (
+                            <>
+                                <Text style={styles.modalTitulo}>Excluir sua conta?</Text>
+                                <Text style={styles.modalDescricao}>
+                                    Esta ação é <Text style={styles.textoForte}>permanente</Text> e{' '}
+                                    <Text style={styles.textoForte}>não pode ser desfeita</Text>. Tudo o que
+                                    está na sua conta será destruído e não será possível recuperar:
+                                </Text>
+
+                                <View style={styles.excluirLista}>
+                                    {ITENS_EXCLUIDOS.map((item) => (
+                                        <View key={item.texto} style={styles.excluirLinha}>
+                                            <Ionicons name={item.icone} size={17} color={P.vermelho} />
+                                            <Text style={styles.excluirLinhaTexto}>{item.texto}</Text>
+                                        </View>
+                                    ))}
+                                </View>
+
+                                {/* Confirmação consciente antes de enviar o código */}
+                                <TouchableOpacity
+                                    style={styles.cienteLinha}
+                                    activeOpacity={0.7}
+                                    onPress={() => setCienteExclusao(!cienteExclusao)}
+                                    accessibilityRole="checkbox"
+                                    accessibilityState={{ checked: cienteExclusao }}
+                                >
+                                    <Ionicons
+                                        name={cienteExclusao ? 'checkbox' : 'square-outline'}
+                                        size={22}
+                                        color={cienteExclusao ? P.vermelho : P.textoSuave}
+                                    />
+                                    <Text style={styles.cienteTexto}>
+                                        Entendo que todos os meus dados serão apagados para sempre.
+                                    </Text>
+                                </TouchableOpacity>
+                            </>
+                        ) : (
+                            <>
+                                <Text style={styles.modalTitulo}>Confirme a exclusão</Text>
+                                <Text style={styles.modalDescricao}>
+                                    {infoExclusao || 'Enviamos um código de 6 dígitos para o seu e-mail.'} O código
+                                    vale por 10 minutos. Ao confirmar, sua conta será excluída imediatamente.
+                                </Text>
+
+                                <View style={styles.senhaCampo}>
+                                    <Ionicons name="keypad-outline" size={19} color={P.textoSuave} />
+                                    <TextInput
+                                        style={[styles.senhaInput, styles.codigoInput]}
+                                        placeholder="000000"
+                                        placeholderTextColor={P.textoFraco}
+                                        value={codigoExclusao}
+                                        onChangeText={(texto) => setCodigoExclusao(texto.replace(/\D/g, '').slice(0, 6))}
+                                        keyboardType="number-pad"
+                                        maxLength={6}
+                                        autoFocus
+                                        accessibilityLabel="Código de confirmação"
+                                    />
+                                </View>
+
+                                <TouchableOpacity
+                                    onPress={enviarCodigoExclusao}
+                                    disabled={processandoExclusao}
+                                    hitSlop={8}
+                                    accessibilityRole="button"
+                                >
+                                    <Text style={styles.reenviarTexto}>Não recebeu? Reenviar código</Text>
+                                </TouchableOpacity>
+                            </>
+                        )}
+
+                        {!!erroExclusao && (
+                            <View style={[styles.senhaErro, styles.excluirErro]}>
+                                <Ionicons name="alert-circle-outline" size={17} color={P.vermelho} />
+                                <Text style={styles.senhaErroTexto}>{erroExclusao}</Text>
+                            </View>
+                        )}
+
+                        <View style={[styles.modalBotoes, styles.senhaBotoes]}>
+                            <TouchableOpacity
+                                style={styles.botaoCancelar}
+                                activeOpacity={0.7}
+                                onPress={fecharExcluir}
+                                disabled={processandoExclusao}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.textoBotaoCancelar}>Cancelar</Text>
+                            </TouchableOpacity>
+
+                            {etapaExcluir === 'aviso' ? (
+                                <TouchableOpacity
+                                    style={[
+                                        styles.botaoSairConfirmar,
+                                        (!cienteExclusao || processandoExclusao) && styles.botaoOcupado,
+                                    ]}
+                                    activeOpacity={0.7}
+                                    onPress={enviarCodigoExclusao}
+                                    disabled={!cienteExclusao || processandoExclusao}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ disabled: !cienteExclusao || processandoExclusao }}
+                                >
+                                    {processandoExclusao ? (
+                                        <ActivityIndicator size="small" color={textoSobre(P.vermelho)} />
+                                    ) : (
+                                        <Text style={styles.textoBotaoSairConfirmar}>Enviar código</Text>
+                                    )}
+                                </TouchableOpacity>
+                            ) : (
+                                <TouchableOpacity
+                                    style={[
+                                        styles.botaoSairConfirmar,
+                                        (codigoExclusao.length !== 6 || processandoExclusao) && styles.botaoOcupado,
+                                    ]}
+                                    activeOpacity={0.7}
+                                    onPress={confirmarExclusao}
+                                    disabled={codigoExclusao.length !== 6 || processandoExclusao}
+                                    accessibilityRole="button"
+                                >
+                                    {processandoExclusao ? (
+                                        <ActivityIndicator size="small" color={textoSobre(P.vermelho)} />
+                                    ) : (
+                                        <Text style={styles.textoBotaoSairConfirmar}>Excluir de vez</Text>
+                                    )}
+                                </TouchableOpacity>
+                            )}
+                        </View>
+                    </TouchableOpacity>
+                </TouchableOpacity>
+            </Modal>
+
+            {/* POP-UP: DEFINIR SENHA (opcional, contas Google) */}
+
+            <Modal
+                visible={modalSenha}
+                transparent
+                animationType="fade"
+                onRequestClose={fecharDefinirSenha}
+            >
+                <TouchableOpacity
+                    style={styles.modalOverlay}
+                    activeOpacity={1}
+                    onPress={fecharDefinirSenha}
+                >
+                    <TouchableOpacity style={styles.modalCartao} activeOpacity={1}>
+                        <View style={styles.modalIcone}>
+                            <Ionicons name="key-outline" size={24} color={P.primaria} />
+                        </View>
+
+                        <Text style={styles.modalTitulo}>Definir senha</Text>
+                        <Text style={styles.modalDescricao}>
+                            Isso é opcional. Com uma senha, todo login com o Google também pedirá a sua
+                            senha do MyFinances, como uma segunda verificação. Se preferir não definir,
+                            você continua entrando normalmente só com o Google.
+                        </Text>
+
+                        <View style={styles.senhaCampo}>
+                            <Ionicons name="lock-closed-outline" size={19} color={P.textoSuave} />
+                            <TextInput
+                                style={styles.senhaInput}
+                                secureTextEntry={!mostrarNovaSenha}
+                                placeholder="Nova senha"
+                                placeholderTextColor={P.textoFraco}
+                                value={novaSenha}
+                                onChangeText={setNovaSenha}
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                            />
+                            <TouchableOpacity
+                                onPress={() => setMostrarNovaSenha(!mostrarNovaSenha)}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel={mostrarNovaSenha ? 'Ocultar senha' : 'Mostrar senha'}
+                            >
+                                <Ionicons
+                                    name={mostrarNovaSenha ? 'eye-off-outline' : 'eye-outline'}
+                                    size={19}
+                                    color={P.textoSuave}
+                                />
+                            </TouchableOpacity>
+                        </View>
+
+                        <View style={styles.senhaCampo}>
+                            <Ionicons name="lock-closed-outline" size={19} color={P.textoSuave} />
+                            <TextInput
+                                style={styles.senhaInput}
+                                secureTextEntry={!mostrarNovaSenha}
+                                placeholder="Confirme a senha"
+                                placeholderTextColor={P.textoFraco}
+                                value={confirmarSenha}
+                                onChangeText={setConfirmarSenha}
+                                onSubmitEditing={salvarSenha}
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                            />
+                        </View>
+
+                        {!!erroSenha && (
+                            <View style={styles.senhaErro}>
+                                <Ionicons name="alert-circle-outline" size={17} color={P.vermelho} />
+                                <Text style={styles.senhaErroTexto}>{erroSenha}</Text>
+                            </View>
+                        )}
+
+                        <View style={[styles.modalBotoes, styles.senhaBotoes]}>
+                            <TouchableOpacity
+                                style={styles.botaoCancelar}
+                                activeOpacity={0.7}
+                                onPress={fecharDefinirSenha}
+                                disabled={salvandoSenha}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.textoBotaoCancelar}>Agora não</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[styles.botaoConfirmar, salvandoSenha && styles.botaoOcupado]}
+                                activeOpacity={0.7}
+                                onPress={salvarSenha}
+                                disabled={salvandoSenha}
+                                accessibilityRole="button"
+                            >
+                                {salvandoSenha ? (
+                                    <ActivityIndicator size="small" color={textoSobre(P.primaria)} />
+                                ) : (
+                                    <Text style={styles.textoBotaoConfirmar}>Salvar senha</Text>
+                                )}
                             </TouchableOpacity>
                         </View>
                     </TouchableOpacity>
@@ -1139,6 +1644,89 @@ function criarEstilos(P: Paleta) {
             backgroundColor: P.vermelho,
         },
         textoBotaoSairConfirmar: { fontFamily: 'PlusJakartaBold', fontSize: 14, color: textoSobre(P.vermelho) },
+
+        /* Definir senha (contas Google) */
+        senhaCampo: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            width: '100%',
+            height: 50,
+            paddingHorizontal: 16,
+            marginBottom: 10,
+            borderRadius: 25,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+        },
+        senhaInput: {
+            flex: 1,
+            minWidth: 0, // na web o <input> não encolhe sem isso
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 14,
+            color: P.texto,
+        },
+        senhaErro: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            width: '100%',
+            padding: 12,
+            marginBottom: 6,
+            borderRadius: 18,
+            backgroundColor: P.vermelhoFundo,
+        },
+        senhaErroTexto: { flex: 1, fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.vermelho },
+        senhaBotoes: { marginTop: 8 },
+        botaoOcupado: { opacity: 0.5 },
+
+        /* Excluir conta — botão neutro (sem vermelho) */
+        botaoExcluir: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            minHeight: 52,
+            marginTop: 22,
+            borderRadius: 26,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+        },
+        textoBotaoExcluir: { fontFamily: 'PlusJakartaSemiBold', fontSize: 14, color: P.textoSuave },
+
+        /* Excluir conta — pop-up */
+        textoForte: { fontFamily: 'PlusJakartaBold', color: P.texto },
+        excluirLista: {
+            width: '100%',
+            gap: 8,
+            padding: 14,
+            marginBottom: 14,
+            borderRadius: 20,
+            borderWidth: 1,
+            borderColor: comAlfa(P.vermelho, 0.35),
+            backgroundColor: P.vermelhoFundo,
+        },
+        excluirLinha: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+        excluirLinhaTexto: { flex: 1, fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.texto },
+        cienteLinha: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            width: '100%',
+            paddingVertical: 6,
+            marginBottom: 6,
+        },
+        cienteTexto: { flex: 1, fontFamily: 'PlusJakartaSemiBold', fontSize: 12, color: P.texto },
+        codigoInput: { fontFamily: 'PlusJakartaBold', fontSize: 18, letterSpacing: 6 },
+        reenviarTexto: {
+            fontFamily: 'PlusJakartaBold',
+            fontSize: 12,
+            color: P.primaria,
+            marginTop: 4,
+            marginBottom: 6,
+        },
+        excluirErro: { marginTop: 6 },
 
         /* Sobre o MyFinances */
         sobreVersao: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave, marginTop: 4 },

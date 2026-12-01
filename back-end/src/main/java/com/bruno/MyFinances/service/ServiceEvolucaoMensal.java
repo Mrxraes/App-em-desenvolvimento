@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
@@ -14,8 +15,10 @@ import com.bruno.MyFinances.dto.EvolucaoMensalItemResponse;
 import com.bruno.MyFinances.dto.EvolucaoMensalRequest;
 import com.bruno.MyFinances.dto.EvolucaoMensalResponse;
 import com.bruno.MyFinances.models.Entrada;
+import com.bruno.MyFinances.models.Investimento;
 import com.bruno.MyFinances.models.Saida;
 import com.bruno.MyFinances.repository.EntradaRepository;
+import com.bruno.MyFinances.repository.InvestimentoRepository;
 import com.bruno.MyFinances.repository.SaidaRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
 
@@ -24,14 +27,20 @@ public class ServiceEvolucaoMensal {
 
     private final EntradaRepository repoEntrada;
     private final SaidaRepository repoSaida;
+    private final InvestimentoRepository repoInvestimento;
     private final TokenLoginRepository tokenLoginRepositorio;
+    private final CategoriaService categoriaService;
 
     public ServiceEvolucaoMensal(EntradaRepository repoEntrada,
                                  SaidaRepository repoSaida,
-                                 TokenLoginRepository tokenLoginRepositorio) {
+                                 InvestimentoRepository repoInvestimento,
+                                 TokenLoginRepository tokenLoginRepositorio,
+                                 CategoriaService categoriaService) {
         this.repoEntrada = repoEntrada;
         this.repoSaida = repoSaida;
+        this.repoInvestimento = repoInvestimento;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
+        this.categoriaService = categoriaService;
     }
 
     public EvolucaoMensalResponse evolucaoMensal(EvolucaoMensalRequest request) {
@@ -70,13 +79,31 @@ public class ServiceEvolucaoMensal {
             }
         }
 
+        ArrayList<EvolucaoMensalItemResponse> listaInvestimentos = new ArrayList<>();
+
         if (saidasBanco != null) {
             for (Saida s : saidasBanco) {
-                listaSaidas.add(new EvolucaoMensalItemResponse(
-                        s.getNome(), s.getDataRegistro(), s.getTipo(), s.getValor(), s.getObs()));
+                EvolucaoMensalItemResponse item = new EvolucaoMensalItemResponse(
+                        s.getNome(), s.getDataRegistro(), s.getTipo(), s.getValor(), s.getObs());
+                listaSaidas.add(item);
+
+                // Investimento antigo ainda na tabela saida (antes do script 003)
+                if (s.getCategoriaId() == null && categoriaService.ehInvestimentoLegado(s.getTipo())) {
+                    listaInvestimentos.add(item);
+                }
             }
         }
 
-        return new EvolucaoMensalResponse(listaEntradas, listaSaidas);
+        // Aportes: entram em "saidas" (compatibilidade) e em "investimentos"
+        for (Investimento i : repoInvestimento.selectPeriodo(id, dataInicial, dataFinal)) {
+            EvolucaoMensalItemResponse item = new EvolucaoMensalItemResponse(
+                    i.getNome(), i.getDataRegistro(), "INVESTIMENTOS", i.getValor(), i.getObs());
+            listaSaidas.add(item);
+            listaInvestimentos.add(item);
+        }
+
+        listaSaidas.sort(Comparator.comparing(EvolucaoMensalItemResponse::getDataRegistro));
+
+        return new EvolucaoMensalResponse(listaEntradas, listaSaidas).comInvestimentos(listaInvestimentos);
     }
 }

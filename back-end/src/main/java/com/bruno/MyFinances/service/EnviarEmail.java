@@ -8,6 +8,7 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender; // conversa com o serviço SMTP --> Protocolo que transmita emails pela internet 
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+import org.springframework.web.util.HtmlUtils;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
@@ -172,6 +173,47 @@ public class EnviarEmail {
 
     emailSender.send(mensagem);
 
+    }
+
+    // Código de 6 dígitos para confirmar a EXCLUSÃO DEFINITIVA da conta
+    public void enviarEmailExclusaoConta(
+        String codigo,
+        String email,
+        String nome
+    ) throws MessagingException {
+
+        MimeMessage mensagem = emailSender.createMimeMessage();
+
+        MimeMessageHelper helper = new MimeMessageHelper(
+                mensagem,
+                true,
+                "UTF-8"
+        );
+
+        // O nome pode vir do Google: escapa para não virar HTML no e-mail
+        String nomeSeguro = HtmlUtils.htmlEscape(nome == null ? "" : nome);
+
+        helper.setTo(email);
+        helper.setSubject("Confirmação de exclusão de conta | MyFinances");
+
+        helper.setText(
+                "<html>" +
+                "<body>" +
+                "<p>Olá, " + nomeSeguro + "!</p>" +
+                "<p>Recebemos uma solicitação para <strong>excluir definitivamente</strong> a sua conta do MyFinances.</p>" +
+                "<p>Ao confirmar, serão apagados <strong>permanentemente</strong>: seus dados pessoais, todas as entradas, " +
+                "todas as saídas, o histórico financeiro e as sessões de login. <strong>Não será possível recuperar nada.</strong></p>" +
+                "<p>Se você realmente deseja continuar, utilize o código abaixo (válido por 10 minutos):</p>" +
+                "<h2>" + codigo + "</h2>" +
+                "<p>Se não foi você que pediu, ignore este e-mail e considere alterar sua senha. Sua conta continuará intacta.</p>" +
+                "</body>" +
+                "</html>",
+                true
+        );
+
+        helper.setFrom("My Finances <myfinancesdoisfatores@gmail.com>");
+
+        emailSender.send(mensagem);
     }
 }
 

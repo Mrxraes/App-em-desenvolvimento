@@ -19,7 +19,9 @@ public class Usuario {
     @NotBlank
     private String email;
 
-    @NotBlank
+    // Pode ser nula: contas criadas pelo Google só têm senha se o usuário
+    // configurar uma (opcional) em Configurações.
+    @Column(nullable = true)
     private String senha;
 
     private String nome_primeiro;
@@ -28,9 +30,22 @@ public class Usuario {
     private LocalDate dataNascimento;
     private LocalDateTime data_user_criado;
     private boolean ativo;
-    
+
+    // ID fixo da conta Google (campo "sub" do token do Google).
+    // Nulo quando o usuário nunca entrou com o Google (provedor LOCAL).
+    // A unicidade é garantida por um índice filtrado no banco (WHERE google_id IS NOT NULL),
+    // pois no SQL Server uma UNIQUE comum só aceita UM valor nulo.
+    @Column(name = "google_id", nullable = true, length = 255)
+    private String googleId;
+
+    // De onde veio o cadastro: LOCAL (e-mail e senha) ou GOOGLE.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "provedor_login", length = 20)
+    private ProvedorLogin provedorLogin;
+
+    // CADASTRO LOCAL (e-mail e senha) — usado pelo CriarUsuario
     public Usuario(String nome_primeiro, String email, String senha, BigDecimal salario, LocalDate dataNascimento, String sobrenome,  LocalDateTime dataUserCriado, boolean ativo) {
-       
+
         this.nome_primeiro = nome_primeiro;
         this.sobrenome = sobrenome;
         this.email = email;
@@ -39,7 +54,33 @@ public class Usuario {
         this.dataNascimento = dataNascimento;
         this.data_user_criado = dataUserCriado;
         this.ativo = ativo;
+        this.googleId = null;
+        this.provedorLogin = ProvedorLogin.LOCAL;
 
+    }
+
+    // CADASTRO GOOGLE — sem senha, conta já ativa (o Google já verificou o e-mail)
+    public Usuario(String nome_primeiro, String sobrenome, String email, String googleId, LocalDateTime dataUserCriado) {
+
+        this.nome_primeiro = nome_primeiro;
+        this.sobrenome = sobrenome;
+        this.email = email;
+        this.senha = null;
+        this.salario = null;
+        this.dataNascimento = null;
+        this.data_user_criado = dataUserCriado;
+        this.ativo = true;
+        this.googleId = googleId;
+        this.provedorLogin = ProvedorLogin.GOOGLE;
+
+    }
+
+    // Exigido pelo JPA
+    protected Usuario() {
+    }
+
+    public Long getId() {
+        return id;
     }
 
   

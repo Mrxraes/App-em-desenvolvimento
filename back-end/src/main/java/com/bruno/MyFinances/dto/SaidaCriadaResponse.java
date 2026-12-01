@@ -66,4 +66,16 @@ public class SaidaCriadaResponse {
         return saidaSalva;
     }
 
+    // Erro de categoria (ex.: categoria inexistente ou de outro movimento)
+    private String mensagemCategoria = "";
+
+    public SaidaCriadaResponse comMensagemCategoria(String mensagem) {
+        this.mensagemCategoria = mensagem == null ? "" : mensagem;
+        return this;
+    }
+
+    public String getMensagemCategoria() {
+        return mensagemCategoria;
+    }
+
 }

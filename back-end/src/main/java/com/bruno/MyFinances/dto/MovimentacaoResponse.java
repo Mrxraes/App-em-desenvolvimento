@@ -34,4 +34,27 @@ public class MovimentacaoResponse {
     public String getTabela() {
         return tabela;
     }
+
+    // Categoria (nulos em registros antigos ainda sem categoria)
+    private String categoria;
+    private String categoriaNome;
+    private String icone;
+    private String natureza;
+    private String movimento;
+
+    public MovimentacaoResponse comCategoria(String categoria, String categoriaNome, String icone,
+                                             String natureza, String movimento) {
+        this.categoria = categoria;
+        this.categoriaNome = categoriaNome;
+        this.icone = icone;
+        this.natureza = natureza;
+        this.movimento = movimento;
+        return this;
+    }
+
+    public String getCategoria() { return categoria; }
+    public String getCategoriaNome() { return categoriaNome; }
+    public String getIcone() { return icone; }
+    public String getNatureza() { return natureza; }
+    public String getMovimento() { return movimento; }
 }

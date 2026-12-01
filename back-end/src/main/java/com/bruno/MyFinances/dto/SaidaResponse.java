@@ -45,4 +45,35 @@ public String getPorcentagemDiferença() {
     return porcentagemDiferenca;
 
 }
+
+// Novos totais separados (gastos NÃO incluem investimentos).
+// valorTotal continua = gastos + investido até as telas usarem estes campos.
+private String valorTotalGastos = "0";
+private String valorTotalInvestido = "0";
+
+public SaidaResponse comTotaisSeparados(String valorTotalGastos, String valorTotalInvestido) {
+    this.valorTotalGastos = valorTotalGastos;
+    this.valorTotalInvestido = valorTotalInvestido;
+    return this;
+}
+
+public String getValorTotalGastos() {
+    return valorTotalGastos;
+}
+
+public String getValorTotalInvestido() {
+    return valorTotalInvestido;
+}
+
+// % dos GASTOS (sem investimentos) em relação ao mês anterior
+private String porcentagemGastos = "0";
+
+public SaidaResponse comPorcentagemGastos(String porcentagemGastos) {
+    this.porcentagemGastos = porcentagemGastos;
+    return this;
+}
+
+public String getPorcentagemGastos() {
+    return porcentagemGastos;
+}
 }

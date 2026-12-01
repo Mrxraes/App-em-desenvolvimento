@@ -1,112 +1,83 @@
 package com.bruno.MyFinances.service;
 
 import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
 
-import com.bruno.MyFinances.models.Saida;
+import com.bruno.MyFinances.models.Categoria;
+import com.bruno.MyFinances.repository.InvestimentoRepository;
 import com.bruno.MyFinances.repository.SaidaRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
-import com.bruno.MyFinances.repository.UsuarioRepository;
 
+/**
+ * Totais de GASTOS e de INVESTIDO no mês.
+ */
 @Service
 public class ServiceGasto {
 
     private final SaidaRepository repoSaida;
+    private final InvestimentoRepository repoInvestimento;
     private final TokenLoginRepository tokenLoginRepositorio;
 
-    public ServiceGasto(SaidaRepository repoSaida, TokenLoginRepository tokenLoginRepositorio) {
+    public ServiceGasto(SaidaRepository repoSaida,
+                        InvestimentoRepository repoInvestimento,
+                        TokenLoginRepository tokenLoginRepositorio) {
         this.repoSaida = repoSaida;
+        this.repoInvestimento = repoInvestimento;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
     }
 
-    public  List<BigDecimal> gastoTotal(String token, LocalDateTime data) {
-        List<BigDecimal> gastosDivididos = new ArrayList<>();
-        Long id =  tokenLoginRepositorio.getId(token);
-      
-        
-        BigDecimal valoresFixo = repoSaida.valoresFixo(id, data);
-        BigDecimal valoresVariavel = repoSaida.valoresVariavel(id, data);
-        BigDecimal valoresInvestimentos = repoSaida.valoresInvestimentos(id, data);
-        BigDecimal valorTotal = repoSaida.contarValores(id, data);
-        BigDecimal valueMonthBefore = repoSaida.contarValoresBeforeMonth(id, data.minusMonths(1)); 
+    /*
+     * Do dia 1 do mês até a data informada.
+     *   0 = gastos fixos
+     *   1 = gastos variáveis
+     *   2 = investido (aportes)
+     *   3 = total de SAÍDAS DO DINHEIRO = gastos + investido
+     *       (mantido assim para o saldo da Home não mudar até a tela ser atualizada)
+     *   4 = % do item 3 em relação ao mês anterior inteiro
+     *   5 = total de GASTOS (sem investimentos)
+     *   6 = total INVESTIDO
+     *   7 = % dos GASTOS em relação ao mês anterior inteiro
+     */
+    public List<BigDecimal> gastoTotal(String token, LocalDateTime data) {
 
-        if (valoresFixo == null) {
-            valoresFixo = BigDecimal.valueOf(0);
-        } if (valoresVariavel == null) {
-            valoresVariavel = BigDecimal.valueOf(0);
-        } if (valoresInvestimentos == null) {
-            valoresInvestimentos = BigDecimal.valueOf(0);
-        } if (valorTotal == null) {
-            valorTotal = BigDecimal.valueOf(0);
-        } if (valueMonthBefore == null) {
-            valueMonthBefore = BigDecimal.valueOf(0);
-        }
+        Long id = tokenLoginRepositorio.getId(token);
+        Periodo periodo = Periodo.doMesAte(data);
+        Periodo anterior = Periodo.mesAnterior(data);
 
-         BigDecimal porcentagemDiferençaBig = null;
+        BigDecimal fixos = nz(repoSaida.somarGastosPorNatureza(id, periodo.inicio(), periodo.fim(), Categoria.FIXA));
+        BigDecimal variaveis = nz(repoSaida.somarGastosPorNatureza(id, periodo.inicio(), periodo.fim(), Categoria.VARIAVEL));
+        BigDecimal gastos = nz(repoSaida.somarGastos(id, periodo.inicio(), periodo.fim()));
+        BigDecimal investido = nz(repoInvestimento.somarPeriodo(id, periodo.inicio(), periodo.fim()));
+        BigDecimal saidaTotal = gastos.add(investido);
 
-        if (valueMonthBefore == BigDecimal.valueOf(0) && valorTotal == BigDecimal.valueOf(0)) {
-            porcentagemDiferençaBig = new BigDecimal(0);
-        } else if (valueMonthBefore == BigDecimal.valueOf(0) && valorTotal != BigDecimal.valueOf(0)) {
-            porcentagemDiferençaBig = valorTotal;
-        } else {
-            Double porcentagemDiferença = 
-            (valorTotal.doubleValue() - valueMonthBefore.doubleValue()) 
-            / valueMonthBefore.doubleValue() * 100;
-            porcentagemDiferençaBig = new BigDecimal(porcentagemDiferença);   
-        }
+        BigDecimal gastosAnterior = nz(repoSaida.somarGastos(id, anterior.inicio(), anterior.fim()));
+        BigDecimal saidaAnterior = gastosAnterior
+                .add(nz(repoInvestimento.somarPeriodo(id, anterior.inicio(), anterior.fim())));
 
-        gastosDivididos.add(valoresFixo);
-        gastosDivididos.add(valoresVariavel);
-        gastosDivididos.add(valoresInvestimentos);
-        gastosDivididos.add(valorTotal);
-        gastosDivididos.add(porcentagemDiferençaBig);
-        return gastosDivididos;
+        List<BigDecimal> resultado = new ArrayList<>();
+        resultado.add(fixos);
+        resultado.add(variaveis);
+        resultado.add(investido);
+        resultado.add(saidaTotal);
+        resultado.add(Periodo.variacaoPercentual(saidaTotal, saidaAnterior));
+        resultado.add(gastos);
+        resultado.add(investido);
+        resultado.add(Periodo.variacaoPercentual(gastos, gastosAnterior));
+        return resultado;
     }
 
+    /** Total investido no mês anterior inteiro (insights de Relatórios). */
     public BigDecimal investimentosBeforeMonth(String token, LocalDateTime data) {
-        Long id =  tokenLoginRepositorio.getId(token);
-
-         BigDecimal valueMonthBefore = repoSaida.contarValoresBeforeMonthInvestimentos(id, data.minusMonths(1));
-
-         if (valueMonthBefore == null) {
-            valueMonthBefore = BigDecimal.valueOf(0);
-        }
-
-        return valueMonthBefore;
+        Long id = tokenLoginRepositorio.getId(token);
+        Periodo anterior = Periodo.mesAnterior(data);
+        return nz(repoInvestimento.somarPeriodo(id, anterior.inicio(), anterior.fim()));
     }
 
-    /* 
-    public void todosGastos() throws InterruptedException {
-        
-        Long id =  tokenLoginRepositorio.getId(token);
-        List<Saida> saidas = repoSaida.selectTodos(id);
-        int lista = 0;
-        for (Saida saida: saidas) {
-            lista += 1;
-
-            String nome = saida.getNome();
-
-            LocalDate data = saida.getDataRegistro();
-            DateTimeFormatter dataFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy");
-            String dataPrint =  data.format(dataFormat);
-
-            String tipo = saida.getTipo();
-
-            BigDecimal valor = saida.getValor();
-            String valorPrint = String.valueOf(valor);
-
-            String obs = saida.getObs();
-
-            digitar.digitar("| " + lista + ". Nome: " + nome +  " | Data: " + dataPrint + " | Tipo: " + tipo + " | Valor: R$" + valorPrint + " | Observações: " + obs + " |");
-
-        }
-    */
+    private static BigDecimal nz(BigDecimal valor) {
+        return valor == null ? BigDecimal.ZERO : valor;
     }
-
+}

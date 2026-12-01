@@ -5,7 +5,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,255 +15,269 @@ import com.bruno.MyFinances.dto.MovimentacaoResponse;
 import com.bruno.MyFinances.dto.OperacaoMovimentacaoResponse;
 import com.bruno.MyFinances.dto.RemoverMovimentacaoRequest;
 import com.bruno.MyFinances.dto.TodasMovimentacoesResponse;
+import com.bruno.MyFinances.models.Categoria;
+import com.bruno.MyFinances.repository.EntradaRepository;
+import com.bruno.MyFinances.repository.InvestimentoRepository;
 import com.bruno.MyFinances.repository.MovimentacoesRepository;
+import com.bruno.MyFinances.repository.SaidaRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
 
+/**
+ * Listagem, edição e exclusão de movimentações (entrada, gasto e investimento).
+ */
 @Service
 public class MovimentacoesService {
 
     private final MovimentacoesRepository repositorioMove;
     private final TokenLoginRepository tokenLoginRepositorio;
-
-    private static final Set<String> TIPOS_ENTRADA =
-            Set.of("SALARIO", "EXTRA", "RENDIMENTO", "RENDIMENTOS");
-
-    private static final Set<String> TIPOS_SAIDA =
-            Set.of(
-                    "FIXO", "FIXA",
-                    "VARIAVEL",
-                    "INVESTIMENTO", "INVESTIMENTOS"
-            );
+    private final CategoriaService categoriaService;
+    private final EntradaRepository entradaRepository;
+    private final SaidaRepository saidaRepository;
+    private final InvestimentoRepository investimentoRepository;
 
     public MovimentacoesService(
             MovimentacoesRepository repositorioMove,
-            TokenLoginRepository tokenLoginRepositorio
+            TokenLoginRepository tokenLoginRepositorio,
+            CategoriaService categoriaService,
+            EntradaRepository entradaRepository,
+            SaidaRepository saidaRepository,
+            InvestimentoRepository investimentoRepository
     ) {
         this.repositorioMove = repositorioMove;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
+        this.categoriaService = categoriaService;
+        this.entradaRepository = entradaRepository;
+        this.saidaRepository = saidaRepository;
+        this.investimentoRepository = investimentoRepository;
     }
 
-    public List<MovimentacaoResponse> quatroMove(
-            String token,
-            LocalDateTime data
-    ) {
-        Long id = tokenLoginRepositorio.getId(token);
+    // =====================================================
+    // LISTAGENS
+    // =====================================================
 
-        List<Object[]> resultado =
-                repositorioMove.buscarUltimasMovimentacoes(id, data);
+    public List<MovimentacaoResponse> quatroMove(String token, LocalDateTime data) {
+
+        Long id = tokenLoginRepositorio.getId(token);
+        LocalDateTime fim = data.toLocalDate().plusDays(1).atStartOfDay();
 
         List<MovimentacaoResponse> movimentacoes = new ArrayList<>();
 
-        for (Object[] dados : resultado) {
+        for (Object[] dados : repositorioMove.buscarUltimasMovimentacoes(id, fim)) {
             movimentacoes.add(
                     new MovimentacaoResponse(
                             String.valueOf(dados[0]),
                             String.valueOf(dados[1]),
                             String.valueOf(dados[2]),
                             String.valueOf(dados[3])
-                    )
+                    ).comCategoria(texto(dados[4]), texto(dados[5]), texto(dados[6]), texto(dados[7]), texto(dados[8]))
             );
         }
 
         return movimentacoes;
     }
 
-    public List<TodasMovimentacoesResponse> buscarTodasMovimentacoes(
-            String token,
-            LocalDateTime data
-    ) {
+    public List<TodasMovimentacoesResponse> buscarTodasMovimentacoes(String token, LocalDateTime data) {
+
         Long idUsuario = tokenLoginRepositorio.getId(token);
+        LocalDateTime inicio = data.toLocalDate().withDayOfMonth(1).atStartOfDay();
+        LocalDateTime fim = inicio.plusMonths(1);
 
-        List<Object[]> resultado =
-                repositorioMove.buscarTodasMovimentacoes(idUsuario, data);
+        List<TodasMovimentacoesResponse> movimentacoes = new ArrayList<>();
 
-        List<TodasMovimentacoesResponse> movimentacoes =
-                new ArrayList<>();
-
-        for (Object[] movimento : resultado) {
-            Long id = ((Number) movimento[0]).longValue();
-
-            String nome = String.valueOf(movimento[1]);
-            String dataRegistro = String.valueOf(movimento[2]);
-            String valor = String.valueOf(movimento[3]);
-            String tipo = String.valueOf(movimento[4]);
-            String tabela = String.valueOf(movimento[5]);
-
-            String obs = movimento[6] == null
-                    ? null
-                    : String.valueOf(movimento[6]);
-
+        for (Object[] m : repositorioMove.buscarTodasMovimentacoes(idUsuario, inicio, fim)) {
             movimentacoes.add(
                     new TodasMovimentacoesResponse(
-                            id,
-                            nome,
-                            dataRegistro,
-                            valor,
-                            tipo,
-                            tabela,
-                            obs
+                            ((Number) m[0]).longValue(),
+                            String.valueOf(m[1]),
+                            String.valueOf(m[2]),
+                            String.valueOf(m[3]),
+                            String.valueOf(m[4]),
+                            String.valueOf(m[5]),
+                            texto(m[6])
                     )
+                    .comCategoria(texto(m[7]), texto(m[8]), texto(m[9]), texto(m[10]), texto(m[11]))
+                    .comInvestimento(texto(m[12]), texto(m[13]),
+                            m[14] == null ? null : new BigDecimal(m[14].toString()).stripTrailingZeros().toPlainString(),
+                            texto(m[15]),
+                            m[16] == null ? null : ((Number) m[16]).intValue())
+                    .comOrigemTaxa(texto(m[17]))
             );
         }
 
         return movimentacoes;
     }
 
+    // =====================================================
+    // EXCLUSÃO
+    // =====================================================
+
     @Transactional
-    public OperacaoMovimentacaoResponse removerMovimentacao(
-            RemoverMovimentacaoRequest request
-    ) {
+    public OperacaoMovimentacaoResponse removerMovimentacao(RemoverMovimentacaoRequest request) {
         try {
             if (!dadosOriginaisValidos(request)) {
                 return falha("Os dados da movimentação são inválidos.");
             }
 
-            Long idUsuario =
-                    tokenLoginRepositorio.getId(request.getToken());
-
+            Long idUsuario = tokenLoginRepositorio.getId(request.getToken());
             String tabela = normalizarTabela(request.getTabela());
 
-            int linhasAfetadas;
+            int linhasAfetadas = switch (tabela) {
+                case "entrada" -> repositorioMove.removerEntrada(
+                        request.getId(), idUsuario, request.getNomeOriginal(), request.getTipoOriginal(),
+                        request.getValorOriginal(), request.getDataRegistroOriginal(), request.getObsOriginal());
+                case "saida" -> repositorioMove.removerSaida(
+                        request.getId(), idUsuario, request.getNomeOriginal(), request.getTipoOriginal(),
+                        request.getValorOriginal(), request.getDataRegistroOriginal(), request.getObsOriginal());
+                case "investimento" -> repositorioMove.removerInvestimento(
+                        request.getId(), idUsuario, request.getNomeOriginal(),
+                        request.getValorOriginal(), request.getDataRegistroOriginal(), request.getObsOriginal());
+                default -> -1;
+            };
 
-            if ("entrada".equals(tabela)) {
-                linhasAfetadas = repositorioMove.removerEntrada(
-                        request.getId(),
-                        idUsuario,
-                        request.getNomeOriginal(),
-                        request.getTipoOriginal(),
-                        request.getValorOriginal(),
-                        request.getDataRegistroOriginal(),
-                        request.getObsOriginal()
-                );
-            } else if ("saida".equals(tabela)) {
-                linhasAfetadas = repositorioMove.removerSaida(
-                        request.getId(),
-                        idUsuario,
-                        request.getNomeOriginal(),
-                        request.getTipoOriginal(),
-                        request.getValorOriginal(),
-                        request.getDataRegistroOriginal(),
-                        request.getObsOriginal()
-                );
-            } else {
+            if (linhasAfetadas == -1) {
                 return falha("Tipo de movimentação inválido.");
             }
 
             if (linhasAfetadas != 1) {
-                return falha(
-                        "A movimentação não foi encontrada ou seus dados foram alterados. Atualize a lista e tente novamente."
-                );
+                return falha("A movimentação não foi encontrada ou seus dados foram alterados. Atualize a lista e tente novamente.");
             }
 
-            return new OperacaoMovimentacaoResponse(
-                    true,
-                    "Movimentação excluída com sucesso."
-            );
+            return new OperacaoMovimentacaoResponse(true, "Movimentação excluída com sucesso.");
 
         } catch (RuntimeException e) {
-            return falha(
-                    "Não foi possível excluir a movimentação. Verifique sua sessão e tente novamente."
-            );
+            return falha("Não foi possível excluir a movimentação. Verifique sua sessão e tente novamente.");
         }
     }
 
+    // =====================================================
+    // ALTERAÇÃO
+    // =====================================================
+
     @Transactional
-    public OperacaoMovimentacaoResponse alterarMovimentacao(
-            AlterarMovimentacaoRequest request
-    ) {
+    public OperacaoMovimentacaoResponse alterarMovimentacao(AlterarMovimentacaoRequest request) {
         try {
-
-        System.out.println(request.getNomeOriginal());
-        System.out.println(request.getValorOriginal());
-        System.out.println(request.getDataRegistroOriginal());
-        System.out.println(request.getObsOriginal());
-        System.out.println(request.getTabela());
-        System.out.println(request.getTipoOriginal());
-        System.out.println(request.getId());
-        System.out.println(request.getNovoTipo());
-
             if (!dadosOriginaisValidos(request)) {
                 return falha("Os dados originais são inválidos.");
             }
 
-            if (!novosDadosValidos(request)) {
-                return falha(
-                        "Confira o nome, o valor, o tipo e a data informados."
-                );
+            String tabela = normalizarTabela(request.getTabela());
+            boolean temNovaCategoria = request.getNovaCategoria() != null && !request.getNovaCategoria().isBlank();
+
+            // Investimento não usa "tipo"; os demais precisam de novoTipo ou novaCategoria
+            if (!novosDadosValidos(request, temNovaCategoria || "investimento".equals(tabela))) {
+                return falha("Confira o nome, o valor, a categoria e a data informados.");
             }
 
-            Long idUsuario =
-                    tokenLoginRepositorio.getId(request.getToken());
-
-            String tabela = normalizarTabela(request.getTabela());
-            String novoTipo = normalizarTipo(request.getNovoTipo());
+            Long idUsuario = tokenLoginRepositorio.getId(request.getToken());
 
             int linhasAfetadas;
 
             if ("entrada".equals(tabela)) {
-                if (!TIPOS_ENTRADA.contains(novoTipo)) {
-                    return falha("Tipo de entrada inválido.");
+                Integer atual = entradaRepository.buscarCategoriaId(request.getId(), idUsuario);
+                Optional<Categoria> categoria = temNovaCategoria
+                        ? categoriaService.resolver(request.getNovaCategoria(), Categoria.ENTRADA)
+                        : categoriaPorTipoAntigo(atual, request.getNovoTipo(), true);
+
+                if (categoria.isEmpty()) {
+                    return falha("Categoria de entrada inválida.");
+                }
+
+                int investimentoId = 0;
+                if (categoriaService.ehRendimento(categoria.get())) {
+                    investimentoId = categoriaService
+                            .resolver(request.getNovaCategoriaInvestimento(), Categoria.INVESTIMENTO)
+                            .map(Categoria::getId)
+                            .or(() -> Optional.ofNullable(entradaRepository.buscarCategoriaInvestimentoId(request.getId(), idUsuario)))
+                            .or(() -> categoriaService.porCodigo(CategoriaService.OUTROS_INVESTIMENTOS).map(Categoria::getId))
+                            .orElse(0);
                 }
 
                 linhasAfetadas = repositorioMove.alterarEntrada(
-                        request.getId(),
-                        idUsuario,
-                        request.getNomeOriginal(),
-                        request.getTipoOriginal(),
-                        request.getValorOriginal(),
-                        request.getDataRegistroOriginal(),
-                        request.getObsOriginal(),
-                        request.getNovoNome().trim(),
-                        request.getNovoValor(),
-                        novoTipo,
-                        request.getNovaDataRegistro(),
-                        request.getNovaObs()
-                );
+                        request.getId(), idUsuario,
+                        request.getNomeOriginal(), request.getTipoOriginal(), request.getValorOriginal(),
+                        request.getDataRegistroOriginal(), request.getObsOriginal(),
+                        request.getNovoNome().trim(), request.getNovoValor(),
+                        categoriaService.tipoLegado(categoria.get()),
+                        request.getNovaDataRegistro(), request.getNovaObs(),
+                        categoria.get().getId(), investimentoId);
 
             } else if ("saida".equals(tabela)) {
-                if (!TIPOS_SAIDA.contains(novoTipo)) {
-                    return falha("Tipo de saída inválido.");
+                if (!temNovaCategoria && categoriaService.ehInvestimentoLegado(request.getNovoTipo())) {
+                    return falha("Investimento não é gasto. Cadastre-o em Investimentos e exclua este gasto.");
+                }
+
+                Integer atual = saidaRepository.buscarCategoriaId(request.getId(), idUsuario);
+                Optional<Categoria> categoria = temNovaCategoria
+                        ? categoriaService.resolver(request.getNovaCategoria(), Categoria.GASTO)
+                        : categoriaPorTipoAntigo(atual, request.getNovoTipo(), false);
+
+                if (categoria.isEmpty()) {
+                    return falha("Categoria de gasto inválida.");
                 }
 
                 linhasAfetadas = repositorioMove.alterarSaida(
-                        request.getId(),
-                        idUsuario,
-                        request.getNomeOriginal(),
-                        request.getTipoOriginal(),
-                        request.getValorOriginal(),
-                        request.getDataRegistroOriginal(),
-                        request.getObsOriginal(),
-                        request.getNovoNome().trim(),
-                        request.getNovoValor(),
-                        novoTipo,
-                        request.getNovaDataRegistro(),
-                        request.getNovaObs()
-                );
+                        request.getId(), idUsuario,
+                        request.getNomeOriginal(), request.getTipoOriginal(), request.getValorOriginal(),
+                        request.getDataRegistroOriginal(), request.getObsOriginal(),
+                        request.getNovoNome().trim(), request.getNovoValor(),
+                        categoriaService.tipoLegado(categoria.get()),
+                        request.getNovaDataRegistro(), request.getNovaObs(),
+                        categoria.get().getId());
+
+            } else if ("investimento".equals(tabela)) {
+                Optional<Categoria> categoria = temNovaCategoria
+                        ? categoriaService.resolver(request.getNovaCategoria(), Categoria.INVESTIMENTO)
+                        : categoriaService.porId(investimentoRepository.buscarCategoriaId(request.getId(), idUsuario));
+
+                if (categoria.isEmpty()) {
+                    return falha("Tipo de investimento inválido.");
+                }
+
+                linhasAfetadas = repositorioMove.alterarInvestimento(
+                        request.getId(), idUsuario,
+                        request.getNomeOriginal(), request.getValorOriginal(),
+                        request.getDataRegistroOriginal(), request.getObsOriginal(),
+                        request.getNovoNome().trim(), request.getNovoValor(),
+                        request.getNovaDataRegistro(), request.getNovaObs(),
+                        categoria.get().getId());
 
             } else {
                 return falha("Tipo de movimentação inválido.");
             }
 
             if (linhasAfetadas != 1) {
-                return falha(
-                        "A movimentação não foi encontrada ou seus dados foram alterados. Atualize a lista e tente novamente."
-                );
+                return falha("A movimentação não foi encontrada ou seus dados foram alterados. Atualize a lista e tente novamente.");
             }
 
-            return new OperacaoMovimentacaoResponse(
-                    true,
-                    "Movimentação alterada com sucesso."
-            );
+            return new OperacaoMovimentacaoResponse(true, "Movimentação alterada com sucesso.");
 
         } catch (RuntimeException e) {
-            return falha(
-                    "Não foi possível alterar a movimentação. Verifique os dados e sua sessão."
-            );
+            return falha("Não foi possível alterar a movimentação. Verifique os dados e sua sessão.");
         }
     }
 
-    private boolean dadosOriginaisValidos(
-            RemoverMovimentacaoRequest request
-    ) {
+    /*
+     * Tela antiga enviou só o tipo (SALARIO, FIXA...).
+     * Se o tipo não mudou, mantém a categoria detalhada atual (ex.: Aluguéis);
+     * se mudou, usa a categoria correspondente ao tipo antigo.
+     */
+    private Optional<Categoria> categoriaPorTipoAntigo(Integer categoriaAtualId, String novoTipo, boolean entrada) {
+        Optional<Categoria> atual = categoriaService.porId(categoriaAtualId);
+        String tipo = categoriaService.normalizarTipoLegado(novoTipo);
+
+        if (atual.isPresent() && categoriaService.tipoLegado(atual.get()).equals(tipo)) {
+            return atual;
+        }
+        return entrada
+                ? categoriaService.categoriaDeEntradaLegada(tipo)
+                : categoriaService.categoriaDeGastoLegado(tipo);
+    }
+
+    // =====================================================
+    // VALIDAÇÕES
+    // =====================================================
+
+    private boolean dadosOriginaisValidos(RemoverMovimentacaoRequest request) {
         return request != null
                 && request.getToken() != null
                 && !request.getToken().isBlank()
@@ -272,15 +286,13 @@ public class MovimentacoesService {
                 && request.getId() > 0
                 && request.getNomeOriginal() != null
                 && !request.getNomeOriginal().isBlank()
-                && request.getTipoOriginal() != null
+                && (request.getTipoOriginal() != null || "investimento".equals(normalizarTabela(request.getTabela())))
                 && request.getValorOriginal() != null
                 && request.getValorOriginal().compareTo(BigDecimal.ZERO) > 0
                 && request.getDataRegistroOriginal() != null;
     }
 
-    private boolean dadosOriginaisValidos(
-            AlterarMovimentacaoRequest request
-    ) {
+    private boolean dadosOriginaisValidos(AlterarMovimentacaoRequest request) {
         return request != null
                 && request.getToken() != null
                 && !request.getToken().isBlank()
@@ -289,35 +301,28 @@ public class MovimentacoesService {
                 && request.getId() > 0
                 && request.getNomeOriginal() != null
                 && !request.getNomeOriginal().isBlank()
-                && request.getTipoOriginal() != null
+                && (request.getTipoOriginal() != null || "investimento".equals(normalizarTabela(request.getTabela())))
                 && request.getValorOriginal() != null
                 && request.getValorOriginal().compareTo(BigDecimal.ZERO) > 0
                 && request.getDataRegistroOriginal() != null;
     }
 
-    private boolean novosDadosValidos(
-            AlterarMovimentacaoRequest request
-    ) {
+    private boolean novosDadosValidos(AlterarMovimentacaoRequest request, boolean dispensaTipo) {
         return request.getNovoNome() != null
                 && !request.getNovoNome().isBlank()
                 && request.getNovoNome().trim().length() <= 150
                 && request.getNovoValor() != null
                 && request.getNovoValor().compareTo(BigDecimal.ZERO) > 0
-                && request.getNovoTipo() != null
-                && !request.getNovoTipo().isBlank()
+                && (dispensaTipo || (request.getNovoTipo() != null && !request.getNovoTipo().isBlank()))
                 && request.getNovaDataRegistro() != null;
     }
 
     private String normalizarTabela(String tabela) {
-        return tabela == null
-                ? ""
-                : tabela.trim().toLowerCase(Locale.ROOT);
+        return tabela == null ? "" : tabela.trim().toLowerCase(Locale.ROOT);
     }
 
-    private String normalizarTipo(String tipo) {
-        return tipo == null
-                ? ""
-                : tipo.trim().toUpperCase(Locale.ROOT);
+    private static String texto(Object valor) {
+        return valor == null ? null : String.valueOf(valor);
     }
 
     private OperacaoMovimentacaoResponse falha(String mensagem) {

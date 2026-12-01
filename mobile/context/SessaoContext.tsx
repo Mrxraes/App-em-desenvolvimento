@@ -42,7 +42,9 @@ async function validarNoServidor(token: string): Promise<boolean | null> {
     const resposta = await response.json();
     return resposta?.tokenValido === true;
   } catch (erro) {
-    console.error('Não foi possível validar a sessão:', erro);
+    // Servidor fora do ar ou reiniciando: não é erro do app. O token salvo é
+    // mantido e a validação é tentada de novo na próxima abertura.
+    console.warn('Servidor indisponível; a sessão será validada na próxima abertura.', erro);
     return null;
   }
 }

@@ -124,4 +124,26 @@ public class AlterarMovimentacaoRequest {
     public void setNovaObs(String novaObs) {
         this.novaObs = novaObs;
     }
+
+    // Nova categoria (código). Se vazia, usa o novoTipo antigo.
+    private String novaCategoria;
+
+    // Rendimentos: qual investimento rendeu (código)
+    private String novaCategoriaInvestimento;
+
+    public String getNovaCategoria() {
+        return novaCategoria;
+    }
+
+    public void setNovaCategoria(String novaCategoria) {
+        this.novaCategoria = novaCategoria;
+    }
+
+    public String getNovaCategoriaInvestimento() {
+        return novaCategoriaInvestimento;
+    }
+
+    public void setNovaCategoriaInvestimento(String novaCategoriaInvestimento) {
+        this.novaCategoriaInvestimento = novaCategoriaInvestimento;
+    }
 }

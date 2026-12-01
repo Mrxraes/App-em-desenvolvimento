@@ -57,12 +57,21 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
             """, nativeQuery = true)  
     String pegarCod(@Param("codigo") String codigo, @Param("dataCriada") LocalDateTime dataCriada); 
 
+    // Apaga SOMENTE o código de login que acabou de ser validado.
+    // (Antes era "DELETE FROM codigoTemporario" sem WHERE, que apagava os
+    // códigos de todos os usuários a cada login.)
     @Modifying // Informa ao spring que isso faz uma modificação no banco de dados e não é apenas um select
     @Transactional // Se a operação nao ocorrer da forma correta ele corta tudo
     @Query(value = """
-            DELETE FROM codigoTemporario;
+            DELETE FROM codigoTemporario
+            WHERE cod = :codigo
+            AND dataCriada = :dataCriada
+            AND finalidade = 'AUTENTICACAO'
             """, nativeQuery = true)
-    void excluirCod();           
+    int excluirCodigoAutenticacao(
+        @Param("codigo") String codigo,
+        @Param("dataCriada") LocalDateTime dataCriada
+    );
 
     @Modifying // tudo que altera no banco de dados precisa disso, e não pode retornar string
     @Transactional
@@ -243,5 +252,168 @@ List<Object[]> carregarDadosPessoais(@Param("id") Long id);
         @Param("id") Long id,
         @Param("senha") String senha
     );
-        
+
+    // =====================================================
+    // LOGIN COM GOOGLE
+    // =====================================================
+
+    // Busca o usuário pelo ID fixo da conta Google (campo "sub")
+    @Query(value = """
+        SELECT id
+        FROM usuario
+        WHERE google_id = :googleId
+        """, nativeQuery = true)
+    Long buscarIdPorGoogleId(@Param("googleId") String googleId);
+
+    // Google ID já vinculado a este usuário (nulo se nunca entrou com o Google)
+    @Query(value = """
+        SELECT google_id
+        FROM usuario
+        WHERE id = :id
+        """, nativeQuery = true)
+    String buscarGoogleIdPorId(@Param("id") Long id);
+
+    // Vincula a conta Google a um usuário que já existia (cadastro LOCAL).
+    // Só grava se ainda não houver outro Google ID vinculado.
+    @Modifying
+    @Query(value = """
+        UPDATE usuario
+        SET google_id = :googleId
+        WHERE id = :id
+        AND google_id IS NULL
+        """, nativeQuery = true)
+    int vincularGoogleId(
+        @Param("id") Long id,
+        @Param("googleId") String googleId
+    );
+
+    // Remove a senha de uma conta que nunca confirmou o e-mail.
+    // Usado ao vincular o Google: a senha de uma conta não confirmada
+    // pode ter sido criada por outra pessoa com este e-mail.
+    @Modifying
+    @Query(value = """
+        UPDATE usuario
+        SET senha = NULL
+        WHERE id = :id
+        AND ativo = 0
+        """, nativeQuery = true)
+    int removerSenhaContaNaoConfirmada(@Param("id") Long id);
+
+    // =====================================================
+    // SENHA OPCIONAL (contas Google)
+    // =====================================================
+
+    // De onde veio o cadastro: 'LOCAL' ou 'GOOGLE'
+    @Query(value = """
+        SELECT provedor_login
+        FROM usuario
+        WHERE id = :id
+        """, nativeQuery = true)
+    String consultarProvedor(@Param("id") Long id);
+
+    // Define a senha SOMENTE se a conta ainda não tiver uma.
+    // (Troca de senha existente continua no fluxo com código por e-mail.)
+    @Modifying
+    @Query(value = """
+        UPDATE usuario
+        SET senha = :senha
+        WHERE id = :id
+        AND senha IS NULL
+        """, nativeQuery = true)
+    int definirSenhaSeVazia(
+        @Param("id") Long id,
+        @Param("senha") String senha
+    );
+
+    // =====================================================
+    // EXCLUSÃO DE CONTA
+    // Ordem obrigatória (chaves estrangeiras): primeiro tudo que
+    // aponta para o usuário, por último o próprio usuário.
+    // Todas rodam dentro da MESMA transação do ExclusaoContaService.
+    // =====================================================
+
+    // Invalida códigos anteriores de UM usuário para UMA finalidade
+    // (ex.: ao reenviar o código). @Transactional para também funcionar
+    // quando chamado fora de um Service transacional (ex.: Login).
+    @Modifying
+    @Transactional
+    @Query(value = """
+        DELETE FROM codigoTemporario
+        WHERE fk_user = :id
+        AND finalidade = :finalidade
+        """, nativeQuery = true)
+    int excluirCodigosPorFinalidade(
+        @Param("id") Long id,
+        @Param("finalidade") String finalidade
+    );
+
+    // 1) Códigos temporários (todas as finalidades)
+    @Modifying
+    @Query(value = """
+        DELETE FROM codigoTemporario
+        WHERE fk_user = :id
+        """, nativeQuery = true)
+    int excluirCodigosDoUsuario(@Param("id") Long id);
+
+    // 2) Sessões de login
+    @Modifying
+    @Query(value = """
+        DELETE FROM token_login
+        WHERE usuario_id = :id
+        """, nativeQuery = true)
+    int excluirTokensLoginDoUsuario(@Param("id") Long id);
+
+    // 3) Tokens de confirmação de e-mail
+    @Modifying
+    @Query(value = """
+        DELETE FROM token_confirmar_email
+        WHERE usuario_id = :id
+        """, nativeQuery = true)
+    int excluirTokensConfirmarEmailDoUsuario(@Param("id") Long id);
+
+    // 4) Tokens de redefinição de senha
+    @Modifying
+    @Query(value = """
+        DELETE FROM token_redefinir_senha
+        WHERE usuario_id = :id
+        """, nativeQuery = true)
+    int excluirTokensRedefinirSenhaDoUsuario(@Param("id") Long id);
+
+    // 5) Entradas
+    @Modifying
+    @Query(value = """
+        DELETE FROM entrada
+        WHERE fk_user = :id
+        """, nativeQuery = true)
+    int excluirEntradasDoUsuario(@Param("id") Long id);
+
+    // 6) Saídas
+    @Modifying
+    @Query(value = """
+        DELETE FROM saida
+        WHERE fk_user = :id
+        """, nativeQuery = true)
+    int excluirSaidasDoUsuario(@Param("id") Long id);
+
+    // 6b) Investimentos (aportes) — tabela com chave estrangeira para usuario
+    @Modifying
+    @Query(value = """
+        DELETE FROM investimento
+        WHERE fk_user = :id
+        """, nativeQuery = true)
+    int excluirInvestimentosDoUsuario(@Param("id") Long id);
+
+    // 7) Por último, o usuário — filtrado por id E e-mail, para nunca
+    //    apagar outra conta por engano.
+    @Modifying
+    @Query(value = """
+        DELETE FROM usuario
+        WHERE id = :id
+        AND email = :email
+        """, nativeQuery = true)
+    int excluirUsuario(
+        @Param("id") Long id,
+        @Param("email") String email
+    );
+
 }

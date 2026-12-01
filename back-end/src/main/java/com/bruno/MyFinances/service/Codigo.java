@@ -85,7 +85,8 @@ public class Codigo {
                 System.out.println(perfilAtivo);
             
             if (loginSucedido == true) {
-                repositorio.excluirCod();
+                // Apaga só o código que foi usado neste login
+                repositorio.excluirCodigoAutenticacao(codigo, criado);
             }
             
     }

@@ -10,86 +10,58 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+/**
+ * Gastos (consumo). Investimentos NÃO entram aqui: ficam na tabela
+ * investimento. Linhas antigas com tipo INVESTIMENTO(S) que ainda não foram
+ * movidas pelo script 003 são ignoradas nas somas de gastos.
+ * Períodos sempre como [inicio, fim) — calculados no Service.
+ */
 public interface SaidaRepository extends JpaRepository<Saida, Long> {
 
-    // Total de todas as saídas do primeiro dia do mês até a data informada
+    // Total de GASTOS no período (sem investimentos)
     @Query(value = """
-        SELECT SUM(valor)
-        FROM saida
-        WHERE fk_user = :fk_user
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE));
+        SELECT COALESCE(SUM(s.valor), 0)
+        FROM saida s
+        WHERE s.fk_user = :fk_user
+          AND s.data_registro >= :inicio
+          AND s.data_registro < :fim
+          AND (s.categoria_id IS NOT NULL
+               OR UPPER(s.tipo) NOT IN ('INVESTIMENTO', 'INVESTIMENTOS'))
         """, nativeQuery = true)
-    BigDecimal contarValores(
+    BigDecimal somarGastos(
         @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
+        @Param("inicio") LocalDateTime inicio,
+        @Param("fim") LocalDateTime fim
     );
 
-     @Query(value = """
-        SELECT SUM(valor)
-        FROM saida
-        WHERE fk_user = :fk_user
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(MONTH, 1, (DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)))
-        """, nativeQuery = true)
-    BigDecimal contarValoresBeforeMonth(
-        @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
-    );
-
-     @Query(value = """
-        SELECT SUM(valor)
-        FROM saida
-        WHERE fk_user = :fk_user
-          AND tipo = 'INVESTIMENTOS'
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(MONTH, 1, (DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)))
-        """, nativeQuery = true)
-    BigDecimal contarValoresBeforeMonthInvestimentos(
-        @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
-    );
-
-    // Total de saídas fixas no período
+    // Total de gastos por natureza (FIXA / VARIAVEL)
     @Query(value = """
-        SELECT SUM(valor)
-        FROM saida
-        WHERE fk_user = :fk_user
-          AND tipo = 'FIXA'
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE));
+        SELECT COALESCE(SUM(s.valor), 0)
+        FROM saida s
+        JOIN categoria c ON c.id = s.categoria_id
+        WHERE s.fk_user = :fk_user
+          AND s.data_registro >= :inicio
+          AND s.data_registro < :fim
+          AND c.movimento = 'GASTO'
+          AND c.natureza = :natureza
         """, nativeQuery = true)
-    BigDecimal valoresFixo(
+    BigDecimal somarGastosPorNatureza(
         @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
+        @Param("inicio") LocalDateTime inicio,
+        @Param("fim") LocalDateTime fim,
+        @Param("natureza") String natureza
     );
 
-    // Total de saídas variáveis no período
+    // Categoria atual de um gasto do usuário (usada na edição)
     @Query(value = """
-        SELECT SUM(valor)
+        SELECT categoria_id
         FROM saida
-        WHERE fk_user = :fk_user
-          AND tipo = 'VARIAVEL'
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE));
+        WHERE id = :id
+          AND fk_user = :fk_user
         """, nativeQuery = true)
-    BigDecimal valoresVariavel(
-        @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
-    );
-
-    // Total de investimentos no período
-    @Query(value = """
-        SELECT SUM(valor)
-        FROM saida
-        WHERE fk_user = :fk_user
-          AND tipo = 'INVESTIMENTOS'
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE));
-        """, nativeQuery = true)
-    BigDecimal valoresInvestimentos(
-        @Param("fk_user") Long fk_user,
-        @Param("data") LocalDateTime data
+    Integer buscarCategoriaId(
+        @Param("id") Long id,
+        @Param("fk_user") Long fk_user
     );
 
     // Lista todas as saídas do período
@@ -106,7 +78,7 @@ public interface SaidaRepository extends JpaRepository<Saida, Long> {
         @Param("data") LocalDateTime data
     );
 
-        // Todas as saídas entre dataInicial (inclusive) e dataFinal (exclusive)
+    // Todas as saídas entre dataInicial (inclusive) e dataFinal (exclusive)
     @Query(value = """
         SELECT *
         FROM saida
@@ -121,4 +93,3 @@ public interface SaidaRepository extends JpaRepository<Saida, Long> {
         @Param("dataFinal") LocalDateTime dataFinal
     );
 }
-

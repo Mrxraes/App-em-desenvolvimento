@@ -112,23 +112,28 @@ public class Token {
     private Long fk;
     private String tokenBD;
 
+    // Token válido = existe no banco, não foi revogado e não expirou.
+    // Token vazio, inexistente (ex.: conta excluída) ou com dados incompletos
+    // responde false — nunca erro 500 — para o app apagar o token salvo e
+    // voltar ao login.
     public boolean validarToken(String token) {
 
-        boolean tokenValido = false;
-        boolean revogado = true;
-        LocalDateTime expira_em = null;
-
-        if (token != null) {
-            Optional<TokenLogin> resultado = tokenLoginRepository.dadosTokenLogin(token);
-            revogado = resultado.get().getRevogado();
-            expira_em = resultado.get().getExpiraEm();
+        if (token == null || token.isBlank()) {
+            return false;
         }
 
-        if (!revogado && expira_em.isAfter(LocalDateTime.now())) {
-            tokenValido = true;
+        Optional<TokenLogin> resultado = tokenLoginRepository.dadosTokenLogin(token);
+
+        if (resultado.isEmpty()) {
+            return false;
         }
 
-        return tokenValido;
+        TokenLogin tokenLogin = resultado.get();
+        LocalDateTime expira_em = tokenLogin.getExpiraEm();
+
+        return !tokenLogin.getRevogado()
+                && expira_em != null
+                && expira_em.isAfter(LocalDateTime.now());
     }
 
 

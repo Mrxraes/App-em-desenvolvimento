@@ -36,6 +36,20 @@ import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useTheme } from "@/context/ThemeContext";
 import type { Tema } from "@/context/ThemeContext";
 import NumeroAnimado from "@/components/NumeroAnimado";
+import IconeCategoria from "@/components/IconeCategoria";
+import {
+    carregarCategorias,
+    categoriasDoGrupo,
+    corDoGrupo,
+    grupoDe,
+    iconeDoGrupo,
+    RENDIMENTOS_INVESTIMENTOS,
+    type ArvoreCategorias,
+    type Categoria,
+    type Movimento,
+    type Natureza,
+    type NomeIcone,
+} from "@/services/categorias";
 
 
 /* ───────────────────────── TIPOS ───────────────────────── */
@@ -45,8 +59,36 @@ type Movimentacao = {
     dataRegistro: string;
     valor: string;
     tipo: string;
-    tabela: string;
+    tabela: string; // entrada | saida | investimento
     obs: string | null;
+    // Categoria (nulos em registros antigos ainda sem categoria)
+    categoria: string | null;
+    categoriaNome: string | null;
+    icone: string | null;
+    natureza: string | null;
+    movimento: string | null;
+    // Rendimentos: qual investimento rendeu
+    categoriaInvestimento: string | null;
+    categoriaInvestimentoNome: string | null;
+    // Aportes: dados opcionais da projeção
+    taxaPercentual: string | null;
+    periodoTaxa: string | null;
+    prazoMeses: number | null;
+    // USUARIO (informada) | REFERENCIA (taxa do Banco Central)
+    origemTaxa: string | null;
+};
+
+type Filtro = "TODAS" | "ENTRADAS" | "GASTOS" | "INVESTIMENTOS";
+type FiltroNatureza = "TODAS" | Natureza;
+
+/** Desempenho por tipo de investimento (POST /api/resumoCategorias). */
+type Desempenho = {
+    codigo: string;
+    nome: string;
+    icone: string;
+    aportado: number | string;
+    rendido: number | string;
+    rentabilidadePercentual: number | string | null;
 };
 
 type TipoPopup = "visualizar" | "editar" | "excluir";
@@ -78,17 +120,11 @@ type Espectro = {
     pink: string;
 };
 
-const TIPOS_ENTRADA = [
-    { label: "Salário", value: "SALARIO" },
-    { label: "Extra", value: "EXTRA" },
-    { label: "Rendimentos", value: "RENDIMENTOS" },
-];
-
-const TIPOS_SAIDA = [
-    { label: "Fixa", value: "FIXA" },
-    { label: "Variável", value: "VARIAVEL" },
-    { label: "Investimentos", value: "INVESTIMENTOS" },
-];
+/** tabela → movimento da categoria */
+function movimentoDaTabela(tabela: string): Movimento {
+    if (tabela === "investimento") return "INVESTIMENTO";
+    return tabela === "entrada" ? "ENTRADA" : "GASTO";
+}
 
 /* ───────────────────────── VALIDAÇÃO DO TEMA ───────────────────────── */
 const TEMAS_VALIDOS: Tema[] = ["claro", "escuro", "colorido"];
@@ -633,7 +669,33 @@ export default function Transacoes() {
 
     const [dataSelecionada, setDataSelecionada] = useState(new Date());
 
-    const [filtro, setFiltro] = useState<"TODAS" | "ENTRADAS" | "SAIDAS">("TODAS");
+    const [filtro, setFiltroPrincipal] = useState<Filtro>("TODAS");
+    const [filtroNatureza, setFiltroNatureza] = useState<FiltroNatureza>("TODAS");
+    const [filtroCategoria, setFiltroCategoria] = useState<string | null>(null);
+
+    // Trocar o filtro principal limpa os filtros detalhados
+    function setFiltro(novo: Filtro) {
+        setFiltroPrincipal(novo);
+        setFiltroNatureza("TODAS");
+        setFiltroCategoria(null);
+    }
+
+    // Árvore de categorias (ícones, nomes e grupos)
+    const [arvore, setArvore] = useState<ArvoreCategorias | null>(null);
+
+    useEffect(() => {
+        let ativo = true;
+        carregarCategorias()
+            .then((dados) => { if (ativo) setArvore(dados); })
+            .catch((erro) => console.warn("Não foi possível carregar as categorias:", erro));
+        return () => { ativo = false; };
+    }, []);
+
+    const categoriaPorCodigo = useMemo(() => {
+        const mapa = new Map<string, Categoria>();
+        arvore?.categorias.forEach((c) => mapa.set(c.codigo, c));
+        return mapa;
+    }, [arvore]);
 
     const [modoGerenciamento, setModoGerenciamento] = useState(false);
 
@@ -667,6 +729,9 @@ export default function Transacoes() {
     const [novoNome, setNovoNome] = useState("");
     const [novoValor, setNovoValor] = useState("");
     const [novoTipo, setNovoTipo] = useState("");
+    const [novaNatureza, setNovaNatureza] = useState<Natureza | null>(null);
+    const [novaCategoria, setNovaCategoria] = useState("");
+    const [novaCategoriaInvestimento, setNovaCategoriaInvestimento] = useState("");
     const [novaObservacao, setNovaObservacao] = useState("");
 
     const [novaData, setNovaData] = useState(new Date());
@@ -712,6 +777,17 @@ export default function Transacoes() {
                 tipo: movimento.tipo ?? "",
                 tabela: normalizarTabela(movimento.tabela ?? ""),
                 obs: movimento.obs ?? null,
+                categoria: movimento.categoria ?? null,
+                categoriaNome: movimento.categoriaNome ?? null,
+                icone: movimento.icone ?? null,
+                natureza: movimento.natureza ?? null,
+                movimento: movimento.movimento ?? null,
+                categoriaInvestimento: movimento.categoriaInvestimento ?? null,
+                categoriaInvestimentoNome: movimento.categoriaInvestimentoNome ?? null,
+                taxaPercentual: movimento.taxaPercentual ?? null,
+                periodoTaxa: movimento.periodoTaxa ?? null,
+                prazoMeses: movimento.prazoMeses ?? null,
+                origemTaxa: movimento.origemTaxa ?? null,
             }));
 
             dadosTratados.sort(
@@ -745,17 +821,108 @@ export default function Transacoes() {
         }, [])
     );
     
+    // Categoria usada no filtro: em Investimentos, rendimentos contam pelo investimento que rendeu
+    const categoriaParaFiltro = useCallback(
+        (m: Movimentacao) =>
+            filtro === "INVESTIMENTOS" && m.tabela === "entrada" ? m.categoriaInvestimento : m.categoria,
+        [filtro]
+    );
+
+    // 1) Entradas / Gastos / Investimentos (+ Fixa / Variável)
+    const movimentacoesDoGrupo = useMemo(() => {
+        let lista = movimentacoes;
+
+        if (filtro === "ENTRADAS") lista = lista.filter((m) => m.tabela === "entrada");
+        else if (filtro === "GASTOS") lista = lista.filter((m) => m.tabela === "saida");
+        else if (filtro === "INVESTIMENTOS") {
+            lista = lista.filter((m) => m.tabela === "investimento" || m.categoria === RENDIMENTOS_INVESTIMENTOS);
+        }
+
+        if ((filtro === "ENTRADAS" || filtro === "GASTOS") && filtroNatureza !== "TODAS") {
+            lista = lista.filter((m) => m.natureza === filtroNatureza);
+        }
+
+        return lista;
+    }, [movimentacoes, filtro, filtroNatureza]);
+
+    // 2) Categorias presentes no mês (chips de filtro)
+    const categoriasDoMes = useMemo(() => {
+        const vistas = new Map<string, { codigo: string; nome: string; icone: NomeIcone; movimento: string | null; natureza: string | null }>();
+        movimentacoesDoGrupo.forEach((m) => {
+            const codigo = categoriaParaFiltro(m);
+            if (!codigo || vistas.has(codigo)) return;
+            const daArvore = categoriaPorCodigo.get(codigo);
+            vistas.set(codigo, {
+                codigo,
+                nome: daArvore?.nome ?? (filtro === "INVESTIMENTOS" && m.tabela === "entrada" ? m.categoriaInvestimentoNome : m.categoriaNome) ?? codigo,
+                icone: (daArvore?.icone ?? m.icone ?? "ellipse-outline") as NomeIcone,
+                movimento: daArvore?.movimento ?? m.movimento,
+                natureza: daArvore?.natureza ?? m.natureza,
+            });
+        });
+        return Array.from(vistas.values());
+    }, [movimentacoesDoGrupo, categoriaParaFiltro, categoriaPorCodigo, filtro]);
+
+    // 3) Filtro por categoria
     const movimentacoesFiltradas = useMemo(() => {
-        if (filtro === "ENTRADAS") {
-            return movimentacoes.filter((movimento) => movimento.tabela === "entrada");
-        }
+        if (!filtroCategoria) return movimentacoesDoGrupo;
+        return movimentacoesDoGrupo.filter((m) => categoriaParaFiltro(m) === filtroCategoria);
+    }, [movimentacoesDoGrupo, filtroCategoria, categoriaParaFiltro]);
 
-        if (filtro === "SAIDAS") {
-            return movimentacoes.filter((movimento) => movimento.tabela === "saida");
-        }
+    // =====================================================
+    // ABA INVESTIMENTOS: totais do mês + desempenho acumulado
+    // =====================================================
 
-        return movimentacoes;
-    }, [movimentacoes, filtro]);
+    const totaisInvestimento = useMemo(() => {
+        let aplicado = 0;
+        let rendido = 0;
+        movimentacoes.forEach((m) => {
+            const v = Number(m.valor) || 0;
+            if (m.tabela === "investimento") aplicado += v;
+            else if (m.categoria === RENDIMENTOS_INVESTIMENTOS) rendido += v;
+        });
+        return { aplicado, rendido };
+    }, [movimentacoes]);
+
+    // Desempenho carregado para um mês (chave = data enviada ao servidor)
+    const chaveDesempenho = filtro === "INVESTIMENTOS" && token ? formatarDataHora(dataSelecionada) : null;
+    const [desempenhoCarregado, setDesempenhoCarregado] = useState<{ chave: string | null; lista: Desempenho[] }>({
+        chave: null,
+        lista: [],
+    });
+    const desempenho = desempenhoCarregado.lista;
+    const carregandoDesempenho = chaveDesempenho !== null && desempenhoCarregado.chave !== chaveDesempenho;
+
+    useEffect(() => {
+        if (!chaveDesempenho || !token) return;
+
+        let ativo = true;
+
+        fetch(`${API_URL}/resumoCategorias`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token, data: chaveDesempenho }),
+        })
+            .then(async (response) => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const dados = await response.json();
+                if (!ativo) return;
+                const lista: Desempenho[] = Array.isArray(dados?.desempenhoTotal) ? dados.desempenhoTotal : [];
+                // Quem rende mais primeiro (sem rentabilidade calculada vai para o fim)
+                lista.sort((a, b) => {
+                    const ra = a.rentabilidadePercentual === null ? -Infinity : Number(a.rentabilidadePercentual);
+                    const rb = b.rentabilidadePercentual === null ? -Infinity : Number(b.rentabilidadePercentual);
+                    return rb - ra;
+                });
+                setDesempenhoCarregado({ chave: chaveDesempenho, lista });
+            })
+            .catch((erro) => {
+                console.warn("Não foi possível carregar o desempenho dos investimentos:", erro);
+                if (ativo) setDesempenhoCarregado({ chave: chaveDesempenho, lista: [] });
+            });
+
+        return () => { ativo = false; };
+    }, [chaveDesempenho, token]);
 
     function mudarMes(diferenca: number) {
         setDataSelecionada((dataAtual) => {
@@ -780,6 +947,9 @@ export default function Transacoes() {
         setNovoNome(movimento.nome);
         setNovoValor(String(movimento.valor).replace(".", ","));
         setNovoTipo(movimento.tipo);
+        setNovaNatureza((movimento.natureza as Natureza | null) ?? null);
+        setNovaCategoria(movimento.categoria ?? "");
+        setNovaCategoriaInvestimento(movimento.categoriaInvestimento ?? "");
         setNovaObservacao(movimento.obs ?? "");
 
         setNovaData(converterData(movimento.dataRegistro));
@@ -824,7 +994,7 @@ export default function Transacoes() {
             return false;
         }
 
-        if (!novoTipo.trim()) {
+        if (!novaCategoria) {
             exibirPopup(false, "Campo obrigatório", "Selecione uma categoria para a movimentação.");
             return false;
         }
@@ -859,6 +1029,10 @@ export default function Transacoes() {
             novoNome: novoNome.trim(),
             novoValor: valorNumerico,
             novoTipo,
+            novaCategoria,
+            novaCategoriaInvestimento: novaCategoria === RENDIMENTOS_INVESTIMENTOS && novaCategoriaInvestimento
+                ? novaCategoriaInvestimento
+                : null,
             novaDataRegistro: formatarDataHora(novaData),
             novaObs: novaObservacao.trim() || null,
         };
@@ -981,8 +1155,138 @@ export default function Transacoes() {
         }
     }
 
-    const tiposDisponiveis =
-        movimentacaoSelecionada?.tabela === "entrada" ? TIPOS_ENTRADA : TIPOS_SAIDA;
+    /** Grade de categorias (ícone na cor do grupo). */
+    function renderizarGradeCategorias(
+        lista: Categoria[],
+        selecionado: string,
+        aoEscolher: (codigo: string) => void,
+        prefixo: string
+    ) {
+        return (
+            <View style={estilos.categoriaGrade}>
+                {lista.map((c) => {
+                    const cor = corDoGrupo(c.movimento, c.natureza, P.cores);
+                    const ativa = selecionado === c.codigo;
+                    return (
+                        <Pressable
+                            key={`${prefixo}-${c.codigo}`}
+                            onPress={() => aoEscolher(c.codigo)}
+                            style={[estilos.categoriaItem, ativa && { borderColor: cor, backgroundColor: comAlfa(cor, 0.12) }]}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected: ativa }}
+                            accessibilityLabel={c.nome}
+                        >
+                            <IconeCategoria icone={c.icone} cor={cor} tamanho={36} destaque={ativa} />
+                            <Text style={[estilos.categoriaTexto, ativa && { color: P.texto }]} numberOfLines={2}>
+                                {c.nome}
+                            </Text>
+                        </Pressable>
+                    );
+                })}
+            </View>
+        );
+    }
+
+    /** Natureza (Fixa / Variável) → categoria, conforme a tabela da movimentação. */
+    function renderizarEscolhaCategoria() {
+        if (!movimentacaoSelecionada) return null;
+
+        if (!arvore) {
+            return <ActivityIndicator color={P.textoSuave} style={{ marginVertical: 8 }} />;
+        }
+
+        const movimento = movimentoDaTabela(movimentacaoSelecionada.tabela);
+        const ehInvestimento = movimento === "INVESTIMENTO";
+
+        const naturezas: { valor: Natureza; rotulo: string }[] = movimento === "GASTO"
+            ? [{ valor: "FIXA", rotulo: "Gasto fixo" }, { valor: "VARIAVEL", rotulo: "Gasto variável" }]
+            : [{ valor: "FIXA", rotulo: "Entrada fixa" }, { valor: "VARIAVEL", rotulo: "Entrada variável" }];
+
+        const lista = ehInvestimento || novaNatureza ? categoriasDoGrupo(arvore, movimento, novaNatureza) : [];
+
+        return (
+            <View>
+                {!ehInvestimento && (
+                    <View style={estilos.naturezaContainer}>
+                        {naturezas.map((n) => {
+                            const cor = corDoGrupo(movimento, n.valor, P.cores);
+                            const ativa = novaNatureza === n.valor;
+                            const grupo = grupoDe(arvore, movimento, n.valor);
+                            return (
+                                <Pressable
+                                    key={n.valor}
+                                    onPress={() => {
+                                        setNovaNatureza(n.valor);
+                                        setNovaCategoria("");
+                                        setNovaCategoriaInvestimento("");
+                                    }}
+                                    style={[estilos.naturezaBotao, ativa && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) }]}
+                                    accessibilityRole="radio"
+                                    accessibilityState={{ selected: ativa }}
+                                >
+                                    <Ionicons
+                                        name={grupo?.icone ?? iconeDoGrupo(movimento, n.valor)}
+                                        size={17}
+                                        color={ativa ? cor : P.textoSuave}
+                                    />
+                                    <Text style={[estilos.naturezaTexto, ativa && { color: cor }]}>{n.rotulo}</Text>
+                                </Pressable>
+                            );
+                        })}
+                    </View>
+                )}
+
+                {renderizarGradeCategorias(lista, novaCategoria, (codigo) => {
+                    setNovaCategoria(codigo);
+                    if (codigo !== RENDIMENTOS_INVESTIMENTOS) setNovaCategoriaInvestimento("");
+                }, "edit")}
+
+                {novaCategoria === RENDIMENTOS_INVESTIMENTOS && (
+                    <View style={estilos.subSecao}>
+                        <Text style={estilos.label}>Qual investimento rendeu? (opcional)</Text>
+                        {renderizarGradeCategorias(
+                            categoriasDoGrupo(arvore, "INVESTIMENTO", null),
+                            novaCategoriaInvestimento,
+                            (codigo) => setNovaCategoriaInvestimento(novaCategoriaInvestimento === codigo ? "" : codigo),
+                            "editInv"
+                        )}
+                    </View>
+                )}
+            </View>
+        );
+    }
+
+    /** Ícone de uma movimentação: categoria na cor do grupo + selo do grupo (ou visual antigo). */
+    function iconeMovimentacao(item: Movimentacao, tamanho: number, chave: string) {
+        if (item.categoria && item.icone) {
+            const cor = corDoGrupo(item.movimento, item.natureza, P.cores);
+            return (
+                <IconeCategoria
+                    icone={item.icone as NomeIcone}
+                    cor={cor}
+                    tamanho={tamanho}
+                    iconeGrupo={iconeDoGrupo(item.movimento, item.natureza)}
+                    corFundo={P.superficie}
+                />
+            );
+        }
+
+        const corIcone = corCategoria(item, P);
+        return (
+            <View style={[estilos.movIcone, { width: tamanho, height: tamanho, borderRadius: tamanho / 2, backgroundColor: comAlfa(corIcone, 0.14) }]}>
+                {P.colorido && <Mescla id={chave} cores={[corIcone, P.cores.pink]} opacidade={0.22} />}
+                <Ionicons name={obterIconeMovimentacao(item)} size={Math.round(tamanho * 0.5)} color={corIcone} />
+            </View>
+        );
+    }
+
+    const nomeGrupo = (item: Movimentacao) => {
+        if (item.tabela === "investimento") return "Investimento";
+        const base = item.tabela === "entrada" ? "Entrada" : "Gasto";
+        if (item.natureza === "FIXA") return `${base} ${item.tabela === "entrada" ? "fixa" : "fixo"}`;
+        if (item.natureza === "VARIAVEL") return `${base} variável`;
+        return base;
+    };
 
     /* ───── Renderizadores do modal ───── */
     function renderizarCampo(
@@ -1020,28 +1324,43 @@ export default function Transacoes() {
 
         const movimento = movimentacaoSelecionada;
         const ehEntrada = movimento.tabela === "entrada";
-        const corIcone = corCategoria(movimento, P);
-        const corValor = ehEntrada ? P.verde : P.vermelho;
+        const ehInvestimento = movimento.tabela === "investimento";
+        const corValor = ehInvestimento ? P.cores.violet : ehEntrada ? P.verde : P.vermelho;
 
         return (
             <View>
                 <View style={estilos.detalheDestaque}>
-                    <View style={[estilos.iconeGrande, { backgroundColor: comAlfa(corIcone, 0.14) }]}>
-                        <Ionicons name={obterIconeMovimentacao(movimento)} size={28} color={corIcone} />
+                    <View style={estilos.iconeDestaque}>
+                        {iconeMovimentacao(movimento, 60, "iconeDetalhe")}
                     </View>
 
                     <Text style={estilos.detalheNome}>{movimento.nome}</Text>
 
                     <Text style={[estilos.detalheValor, { color: corValor }]}>
-                        {ehEntrada ? "+ " : "- "}
+                        {ehInvestimento ? "" : ehEntrada ? "+ " : "- "}
                         <NumeroAnimado valor={movimento.valor} formatar={formatarMoeda} />
                     </Text>
 
-                    <Text style={estilos.detalheSubtitulo}>{ehEntrada ? "Entrada" : "Saída"}</Text>
+                    <Text style={estilos.detalheSubtitulo}>{nomeGrupo(movimento)}</Text>
                 </View>
 
                 <View style={estilos.detalhesLista}>
-                    <LinhaDetalhe P={P} estilos={estilos} icone="pricetag-outline" titulo="Categoria" valor={obterNomeTipo(movimento.tipo)} />
+                    <LinhaDetalhe P={P} estilos={estilos} icone="pricetag-outline" titulo="Categoria" valor={movimento.categoriaNome ?? obterNomeTipo(movimento.tipo)} />
+                    <LinhaDetalhe P={P} estilos={estilos} icone={iconeDoGrupo(movimento.movimento ?? movimentoDaTabela(movimento.tabela), movimento.natureza)} titulo="Grupo" valor={nomeGrupo(movimento)} />
+                    {movimento.categoria === RENDIMENTOS_INVESTIMENTOS && (
+                        <LinhaDetalhe P={P} estilos={estilos} icone="rocket-outline" titulo="Investimento que rendeu" valor={movimento.categoriaInvestimentoNome ?? "Não informado"} />
+                    )}
+                    {ehInvestimento && (
+                        <LinhaDetalhe
+                            P={P}
+                            estilos={estilos}
+                            icone="trending-up-outline"
+                            titulo={movimento.origemTaxa === "REFERENCIA" ? "Rendimento estimado" : "Rendimento informado"}
+                            valor={movimento.taxaPercentual
+                                ? `${movimento.taxaPercentual.replace(".", ",")}% ${movimento.periodoTaxa === "MES" ? "ao mês" : "ao ano"}${movimento.prazoMeses ? ` por ${movimento.prazoMeses} meses` : ""}${movimento.origemTaxa === "REFERENCIA" ? " (taxa de referência do Banco Central — informe a sua para mais precisão)" : ""}`
+                                : "Não informado — informe na próxima vez para o MyFinances projetar seus ganhos"}
+                        />
+                    )}
                     <LinhaDetalhe P={P} estilos={estilos} icone="calendar-outline" titulo="Data" valor={formatarData(movimento.dataRegistro)} />
                     <LinhaDetalhe P={P} estilos={estilos} icone="time-outline" titulo="Horário" valor={formatarHorario(movimento.dataRegistro)} />
                     <LinhaDetalhe
@@ -1057,7 +1376,7 @@ export default function Transacoes() {
                         estilos={estilos}
                         icone="server-outline"
                         titulo="Origem"
-                        valor={ehEntrada ? "Tabela de entradas" : "Tabela de saídas"}
+                        valor={ehInvestimento ? "Tabela de investimentos" : ehEntrada ? "Tabela de entradas" : "Tabela de gastos"}
                     />
                 </View>
 
@@ -1097,30 +1416,11 @@ export default function Transacoes() {
                 {renderizarCampo("Valor (R$)", novoValor, setNovoValor, { teclado: "decimal-pad" })}
 
                 <View style={estilos.campoContainer}>
-                    <Text style={estilos.label}>Categoria</Text>
+                    <Text style={estilos.label}>
+                        {movimentacaoSelecionada.tabela === "investimento" ? "Tipo de investimento" : "Categoria"}
+                    </Text>
 
-                    <View style={estilos.opcoesTipo}>
-                        {tiposDisponiveis.map((tipo) => {
-                            const selecionado = novoTipo === tipo.value;
-
-                            return (
-                                <Pressable
-                                    key={tipo.value}
-                                    onPress={() => setNovoTipo(tipo.value)}
-                                    style={[estilos.opcaoTipo, selecionado && estilos.opcaoTipoSelecionada]}
-                                >
-                                    <Text
-                                        style={[
-                                            estilos.textoOpcaoTipo,
-                                            selecionado && estilos.textoOpcaoTipoSelecionada,
-                                        ]}
-                                    >
-                                        {tipo.label}
-                                    </Text>
-                                </Pressable>
-                            );
-                        })}
-                    </View>
+                    {renderizarEscolhaCategoria()}
                 </View>
 
                 <View style={estilos.campoContainer}>
@@ -1233,20 +1533,15 @@ export default function Transacoes() {
 
     function renderizarMovimentacao(item: Movimentacao, index: number, lista: Movimentacao[]) {
         const ehEntrada = item.tabela === "entrada";
-        const corIcone = corCategoria(item, P);
-        const corValor = ehEntrada ? P.verde : P.vermelho;
+        const ehInvestimento = item.tabela === "investimento";
+        const corValor = ehInvestimento ? P.cores.violet : ehEntrada ? P.verde : P.vermelho;
 
         return (
             <View
                 key={`${item.tabela}-${item.id}`}
                 style={[estilos.linhaMov, index < lista.length - 1 && estilos.linhaMovBorda]}
             >
-                <View style={[estilos.movIcone, { backgroundColor: comAlfa(corIcone, 0.14) }]}>
-                    {P.colorido && (
-                        <Mescla id={`icone${item.tabela}${item.id}`} cores={[corIcone, P.cores.pink]} opacidade={0.22} />
-                    )}
-                    <Ionicons name={obterIconeMovimentacao(item)} size={20} color={corIcone} />
-                </View>
+                {iconeMovimentacao(item, 40, `icone${item.tabela}${item.id}`)}
 
                 <Pressable style={estilos.movInfo} onPress={() => abrirVisualizacao(item)}>
                     <Text style={estilos.movNome} numberOfLines={1}>
@@ -1254,13 +1549,13 @@ export default function Transacoes() {
                     </Text>
 
                     <Text style={estilos.movData}>
-                        {obterNomeTipo(item.tipo)} · {formatarData(item.dataRegistro)} · {formatarHorario(item.dataRegistro)}
+                        {item.categoriaNome ?? obterNomeTipo(item.tipo)} · {formatarData(item.dataRegistro)} · {formatarHorario(item.dataRegistro)}
                     </Text>
                 </Pressable>
 
                 <View style={estilos.movLadoDireito}>
                     <Text style={[estilos.movValor, { color: corValor }]} numberOfLines={1} adjustsFontSizeToFit>
-                        {ehEntrada ? "+ " : "- "}
+                        {ehInvestimento ? "" : ehEntrada ? "+ " : "- "}
                         <NumeroAnimado valor={item.valor} formatar={formatarMoeda} />
                     </Text>
 
@@ -1308,11 +1603,19 @@ export default function Transacoes() {
         );
     }
 
-    const filtros: { label: string; value: "TODAS" | "ENTRADAS" | "SAIDAS" }[] = [
+    const filtros: { label: string; value: Filtro }[] = [
         { label: "Todas", value: "TODAS" },
         { label: "Entradas", value: "ENTRADAS" },
-        { label: "Saídas", value: "SAIDAS" },
+        { label: "Gastos", value: "GASTOS" },
+        { label: "Investimentos", value: "INVESTIMENTOS" },
     ];
+
+    const movimentoDoFiltro: Movimento | null =
+        filtro === "ENTRADAS" ? "ENTRADA" : filtro === "GASTOS" ? "GASTO" : null;
+
+    const melhorInvestimento = desempenho.find(
+        (d) => d.rentabilidadePercentual !== null && Number(d.rentabilidadePercentual) > 0
+    );
 
     return (
         <View style={estilos.container}>
@@ -1428,6 +1731,117 @@ export default function Transacoes() {
                         );
                     })}
                 </View>
+
+                {/* ───── FIXA / VARIÁVEL (Entradas e Gastos) ───── */}
+                {movimentoDoFiltro && (
+                    <View style={estilos.subFiltros}>
+                        {([
+                            { valor: "TODAS", rotulo: "Todas" },
+                            { valor: "FIXA", rotulo: movimentoDoFiltro === "GASTO" ? "Fixos" : "Fixas" },
+                            { valor: "VARIAVEL", rotulo: movimentoDoFiltro === "GASTO" ? "Variáveis" : "Variáveis" },
+                        ] as const).map((op) => {
+                            const ativo = filtroNatureza === op.valor;
+                            const cor = op.valor === "TODAS" ? P.primaria : corDoGrupo(movimentoDoFiltro, op.valor, P.cores);
+                            return (
+                                <Pressable
+                                    key={op.valor}
+                                    onPress={() => { setFiltroNatureza(op.valor); setFiltroCategoria(null); }}
+                                    style={[estilos.subFiltroBotao, ativo && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) }]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Filtrar: ${op.rotulo}`}
+                                >
+                                    {op.valor !== "TODAS" && (
+                                        <Ionicons name={iconeDoGrupo(movimentoDoFiltro, op.valor)} size={15} color={ativo ? cor : P.textoSuave} />
+                                    )}
+                                    <Text style={[estilos.subFiltroTexto, ativo && { color: cor }]}>{op.rotulo}</Text>
+                                </Pressable>
+                            );
+                        })}
+                    </View>
+                )}
+
+                {/* ───── CATEGORIAS DO MÊS ───── */}
+                {filtro !== "TODAS" && categoriasDoMes.length > 0 && (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={estilos.chipsCategorias}>
+                        {categoriasDoMes.map((c) => {
+                            const ativo = filtroCategoria === c.codigo;
+                            const cor = corDoGrupo(c.movimento, c.natureza, P.cores);
+                            return (
+                                <Pressable
+                                    key={c.codigo}
+                                    onPress={() => setFiltroCategoria(ativo ? null : c.codigo)}
+                                    style={[estilos.chipCategoria, ativo && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) }]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Filtrar categoria: ${c.nome}`}
+                                >
+                                    <Ionicons name={c.icone} size={15} color={cor} />
+                                    <Text style={[estilos.chipCategoriaTexto, ativo && { color: P.texto }]} numberOfLines={1}>
+                                        {c.nome}
+                                    </Text>
+                                </Pressable>
+                            );
+                        })}
+                    </ScrollView>
+                )}
+
+                {/* ───── ABA INVESTIMENTOS: resumo + qual rende mais ───── */}
+                {filtro === "INVESTIMENTOS" && (
+                    <Cartao estilos={estilos} style={estilos.investCartao}>
+                        <View style={estilos.investTotais}>
+                            <View style={estilos.investColuna}>
+                                <Text style={estilos.investRotulo}>Aplicado no mês</Text>
+                                <Text style={[estilos.investValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarMoeda(totaisInvestimento.aplicado)}
+                                </Text>
+                            </View>
+                            <View style={estilos.investDivisor} />
+                            <View style={estilos.investColuna}>
+                                <Text style={estilos.investRotulo}>Rendeu no mês</Text>
+                                <Text style={[estilos.investValor, { color: P.verde }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarMoeda(totaisInvestimento.rendido)}
+                                </Text>
+                            </View>
+                        </View>
+
+                        <Text style={estilos.investSubtitulo}>Desempenho por tipo (desde o início)</Text>
+
+                        {carregandoDesempenho ? (
+                            <ActivityIndicator color={P.textoSuave} style={{ marginVertical: 10 }} />
+                        ) : desempenho.length === 0 ? (
+                            <Text style={estilos.investAjuda}>
+                                Registre seus aportes em Investimentos e, quando um investimento render, lance uma
+                                Receita em “Rendimentos de Investimentos” dizendo qual investimento rendeu. Assim o
+                                MyFinances mostra qual dos seus investimentos rende mais.
+                            </Text>
+                        ) : (
+                            desempenho.map((d) => {
+                                const rent = d.rentabilidadePercentual === null ? null : Number(d.rentabilidadePercentual);
+                                const ehMelhor = melhorInvestimento?.codigo === d.codigo;
+                                return (
+                                    <View key={d.codigo} style={estilos.investLinha}>
+                                        <IconeCategoria icone={d.icone as NomeIcone} cor={P.cores.violet} tamanho={36} destaque={ehMelhor} />
+                                        <View style={estilos.investLinhaInfo}>
+                                            <View style={estilos.investLinhaTopo}>
+                                                <Text style={estilos.investLinhaNome} numberOfLines={1}>{d.nome}</Text>
+                                                {ehMelhor && (
+                                                    <View style={[estilos.seloMelhor, { backgroundColor: comAlfa(P.verde, 0.16) }]}>
+                                                        <Text style={[estilos.seloMelhorTexto, { color: P.verde }]}>Rende mais</Text>
+                                                    </View>
+                                                )}
+                                            </View>
+                                            <Text style={estilos.investLinhaTexto} numberOfLines={1}>
+                                                Aplicado {formatarMoeda(d.aportado)} · rendeu {formatarMoeda(d.rendido)}
+                                            </Text>
+                                        </View>
+                                        <Text style={[estilos.investRent, { color: rent !== null && rent > 0 ? P.verde : P.textoSuave }]}>
+                                            {rent === null ? "—" : `${rent > 0 ? "+" : ""}${rent.toFixed(2).replace(".", ",")}%`}
+                                        </Text>
+                                    </View>
+                                );
+                            })
+                        )}
+                    </Cartao>
+                )}
 
                 {/* ───── LISTA ───── */}
                 <View style={estilos.secaoCabecalho}>
@@ -1814,6 +2228,88 @@ function criarEstilos(P: Paleta) {
         },
         inputMultiline: { minHeight: 100, paddingTop: 13 },
         opcoesTipo: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+
+        /* Filtros detalhados */
+        subFiltros: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 },
+        subFiltroBotao: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            paddingHorizontal: 14,
+            minHeight: 36,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+        },
+        subFiltroTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 13, color: P.textoSuave },
+        chipsCategorias: { gap: 8, paddingTop: 12, paddingRight: 8 },
+        chipCategoria: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            paddingHorizontal: 12,
+            minHeight: 34,
+            maxWidth: 220,
+            borderRadius: 17,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.cartaoFundo,
+        },
+        chipCategoriaTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 12, color: P.textoSuave, flexShrink: 1 },
+
+        /* Aba Investimentos */
+        investCartao: { marginTop: 16, padding: 18 },
+        investTotais: { flexDirection: "row", alignItems: "stretch" },
+        investColuna: { flex: 1, minWidth: 0, alignItems: "center" },
+        investDivisor: { width: StyleSheet.hairlineWidth, backgroundColor: P.divisor, marginHorizontal: 8 },
+        investRotulo: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave },
+        investValor: { fontFamily: "PlusJakartaBold", fontSize: 19, marginTop: 4, maxWidth: "100%" },
+        investSubtitulo: { fontFamily: "PlusJakartaBold", fontSize: 13, color: P.texto, marginTop: 18, marginBottom: 6 },
+        investAjuda: { fontFamily: "PlusJakartaMedium", fontSize: 12, lineHeight: 18, color: P.textoSuave },
+        investLinha: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
+        investLinhaInfo: { flex: 1, minWidth: 0 },
+        investLinhaTopo: { flexDirection: "row", alignItems: "center", gap: 8 },
+        investLinhaNome: { fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.texto, flexShrink: 1 },
+        investLinhaTexto: { fontFamily: "PlusJakartaMedium", fontSize: 11.5, color: P.textoSuave, marginTop: 2 },
+        investRent: { fontFamily: "PlusJakartaBold", fontSize: 14 },
+        seloMelhor: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 },
+        seloMelhorTexto: { fontFamily: "PlusJakartaBold", fontSize: 10.5 },
+
+        /* Edição: natureza e categorias */
+        naturezaContainer: { flexDirection: "row", gap: 8, marginBottom: 12 },
+        naturezaBotao: {
+            flex: 1,
+            minHeight: 44,
+            borderRadius: 20,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            paddingHorizontal: 6,
+        },
+        naturezaTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 12.5, color: P.textoSuave },
+        categoriaGrade: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+        categoriaItem: {
+            width: "31%",
+            flexGrow: 1,
+            minHeight: 84,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 5,
+            paddingHorizontal: 4,
+            paddingVertical: 8,
+        },
+        categoriaTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 11, lineHeight: 14, color: P.textoSuave, textAlign: "center" },
+        subSecao: { marginTop: 14, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: P.divisor },
+        iconeDestaque: { marginBottom: 6 },
         opcaoTipo: {
             minHeight: 40,
             justifyContent: "center",

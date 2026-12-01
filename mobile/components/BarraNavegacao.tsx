@@ -19,7 +19,7 @@ import { useDesktop } from '@/hooks/use-desktop';
 // ============================================================
 
 type NomeIcone = ComponentProps<typeof Ionicons>['name'];
-type TipoLancamento = 'RECEITA' | 'DESPESA';
+type TipoLancamento = 'RECEITA' | 'DESPESA' | 'INVESTIMENTO';
 
 /** Ícone de cada aba: [selecionada, normal]. */
 const ICONES: Record<string, [NomeIcone, NomeIcone]> = {
@@ -179,6 +179,7 @@ export default function BarraNavegacao({ state, descriptors, emitter, navigateTo
   const opcoes: { tipo: TipoLancamento; rotulo: string; descricao: string; icone: NomeIcone; cor: string }[] = [
     { tipo: 'RECEITA', rotulo: 'Nova receita', descricao: 'Dinheiro que entrou', icone: 'arrow-down', cor: Colors.success },
     { tipo: 'DESPESA', rotulo: 'Nova despesa', descricao: 'Dinheiro que saiu', icone: 'arrow-up', cor: Colors.error },
+    { tipo: 'INVESTIMENTO', rotulo: 'Novo investimento', descricao: 'Dinheiro aplicado', icone: 'rocket-outline', cor: Colors.primary },
   ];
 
   return (
@@ -305,6 +306,7 @@ function MenuLateral({
   const opcoes: { tipo: TipoLancamento; rotulo: string; icone: NomeIcone; cor: string }[] = [
     { tipo: 'RECEITA', rotulo: 'Nova receita', icone: 'arrow-down', cor: Colors.success },
     { tipo: 'DESPESA', rotulo: 'Nova despesa', icone: 'arrow-up', cor: Colors.error },
+    { tipo: 'INVESTIMENTO', rotulo: 'Novo investimento', icone: 'rocket-outline', cor: Colors.primary },
   ];
 
   return (

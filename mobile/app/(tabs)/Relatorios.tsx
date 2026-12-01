@@ -43,24 +43,10 @@ import Svg, {
 import SeletorData from "@/components/SeletorData";
 import { useFonts } from "@expo-google-fonts/poppins";
 import * as Armazenamento from "@/services/armazenamento";
+import IconeCategoria from "@/components/IconeCategoria";
+import { corDoGrupo, iconeDoGrupo, type NomeIcone } from "@/services/categorias";
 
 /* ───────────────────────── TIPOS ───────────────────────── */
-type entradasDados = {
-    valorTotal: string | number | null;
-    valorSalario: string | number | null;
-    valorExtra: string | number | null;
-    valorRendimento: string | number | null;
-    porcentagemDiferenca: string | number | null;
-};
-
-type saidasDados = {
-    valorTotal: string | number | null;
-    valorFixo: string | number | null;
-    valorVariavel: string | number | null;
-    valorInvestimentos: string | number | null;
-    porcentagemDiferenca: string | number | null;
-};
-
 type MovimentoEvolucao = {
     nome: string;
     dataRegistro: string | number[];
@@ -71,14 +57,47 @@ type MovimentoEvolucao = {
 
 type EvolucaoMensalDados = {
     entradas: MovimentoEvolucao[];
-    saidas: MovimentoEvolucao[];
+    saidas: MovimentoEvolucao[]; // gastos + investimentos (compatibilidade)
+    investimentos?: MovimentoEvolucao[]; // só os aportes
 };
 
 type LinhaEvolucao = {
     mes: string;
     entradas: number;
-    saidas: number;
-    saldo: number;
+    gastos: number; // sem investimentos
+    investido: number;
+    saidas: number; // gastos + investido
+    saldo: number; // entradas − gastos − investido
+};
+
+/** Total de uma categoria no período (POST /api/resumoCategorias). */
+type ItemCategoria = {
+    movimento: "ENTRADA" | "GASTO" | "INVESTIMENTO";
+    natureza: "FIXA" | "VARIAVEL" | null;
+    codigo: string;
+    nome: string;
+    icone: string;
+    total: number | string;
+};
+
+/** Aplicado × rendido por tipo de investimento. */
+type Desempenho = {
+    codigo: string;
+    nome: string;
+    icone: string;
+    aportado: number | string;
+    rendido: number | string;
+    rentabilidadePercentual: number | string | null;
+};
+
+type ResumoCategorias = {
+    totalEntradas: number | string;
+    totalGastos: number | string;
+    totalInvestido: number | string;
+    saldo: number | string;
+    categorias: ItemCategoria[];
+    desempenhoMes: Desempenho[];
+    desempenhoTotal: Desempenho[];
 };
 
 type ModoVisao = "tabela" | "linhas" | "barras" | "saldo";
@@ -150,16 +169,6 @@ function formatarDinheiro(valor: string | number | null | undefined): string {
         style: "currency",
         currency: "BRL",
     });
-}
-
-function formatarPorcentagemFormatada(
-    valorTotal: string | number | null | undefined,
-    valorParte: string | number | null | undefined
-): string {
-    const total = Number(valorTotal ?? 0);
-    const parte = Number(valorParte ?? 0);
-    if (total <= 0) return "0%";
-    return `${((parte / total) * 100).toFixed(2)}%`;
 }
 
 /** 1.250 → "1,3 mil" · 2.000.000 → "2 mi" */
@@ -424,14 +433,21 @@ type Estilos = ReturnType<typeof criarEstilos>;
 type EntradaInsights = {
     linhas: LinhaEvolucao[];
     movSaidas: MovimentoEvolucao[];
-    entradasCat: { salario: number; extra: number; rendimento: number; total: number };
-    saidasCat: { fixo: number; variavel: number; investimento: number; total: number };
+    resumo: ResumoCategorias | null;
     investimentoAnterior: number;
 };
 
+const numero = (v: string | number | null | undefined) => {
+    const n = Number(v ?? 0);
+    return Number.isFinite(n) ? n : 0;
+};
+
+const pct = (parte: number, total: number) => (total > 0 ? (parte / total) * 100 : 0);
+
 /**
- * Gera os insights em ordem de importância. Os do mês usam os dados da evolução
- * (mês cheio); os de categoria usam o resumo do período selecionado.
+ * Gera os insights em ordem de importância.
+ * - Mês a mês: evolução (mês cheio), já separando gastos e investimentos.
+ * - Categorias e investimentos: resumo do período selecionado (/api/resumoCategorias).
  */
 function gerarInsights(p: EntradaInsights): Insight[] {
     const lista: Insight[] = [];
@@ -445,7 +461,14 @@ function gerarInsights(p: EntradaInsights): Insight[] {
     const mesAnterior = MESES_LONGO[(i + 11) % 12];
     const temMovimento = (l: LinhaEvolucao) => l.entradas !== 0 || l.saidas !== 0;
 
-    /* 1. Saldo do mês */
+    const cats = p.resumo?.categorias ?? [];
+    const entradasCat = cats.filter((c) => c.movimento === "ENTRADA" && numero(c.total) > 0);
+    const gastosCat = cats.filter((c) => c.movimento === "GASTO" && numero(c.total) > 0);
+    const totalEntradas = numero(p.resumo?.totalEntradas);
+    const totalGastos = numero(p.resumo?.totalGastos);
+    const totalInvestido = numero(p.resumo?.totalInvestido);
+
+    /* 1. Saldo do mês (entradas − gastos − investido) */
     if (temMovimento(atual)) {
         if (atual.saldo > 0) {
             lista.push({
@@ -453,16 +476,21 @@ function gerarInsights(p: EntradaInsights): Insight[] {
                 icone: "wallet-outline",
                 tom: "bom",
                 titulo: `${mes} está no azul`,
-                texto: "Você gastou menos do que recebeu neste mês.",
+                texto: atual.investido > 0
+                    ? "Mesmo depois de gastar e investir, ainda sobrou dinheiro."
+                    : "Você gastou menos do que recebeu neste mês.",
                 destaque: `+ ${formatarDinheiro(atual.saldo)}`,
             });
         } else if (atual.saldo < 0) {
+            const soInvestimento = atual.entradas - atual.gastos >= 0;
             lista.push({
                 id: "saldo",
                 icone: "alert-circle-outline",
-                tom: "ruim",
+                tom: soInvestimento ? "alerta" : "ruim",
                 titulo: `${mes} está no vermelho`,
-                texto: "Você gastou mais do que recebeu neste mês.",
+                texto: soInvestimento
+                    ? "Seus gastos couberam na renda, mas você investiu mais do que sobrou."
+                    : "Você gastou mais do que recebeu neste mês.",
                 destaque: `- ${formatarDinheiro(Math.abs(atual.saldo))}`,
             });
         } else {
@@ -471,14 +499,14 @@ function gerarInsights(p: EntradaInsights): Insight[] {
                 icone: "swap-vertical-outline",
                 tom: "neutro",
                 titulo: "Mês equilibrado",
-                texto: "Você gastou exatamente o que recebeu.",
+                texto: "Tudo o que entrou foi gasto ou investido.",
             });
         }
     }
 
-    /* 2. Quanto da renda foi guardado */
-    if (atual.entradas > 0 && atual.saldo > 0) {
-        const taxa = (atual.saldo / atual.entradas) * 100;
+    /* 2. Quanto da renda foi guardado ou investido */
+    if (atual.entradas > 0 && atual.entradas - atual.gastos > 0) {
+        const taxa = pct(atual.entradas - atual.gastos, atual.entradas);
         lista.push({
             id: "poupanca",
             icone: "leaf-outline",
@@ -486,15 +514,15 @@ function gerarInsights(p: EntradaInsights): Insight[] {
             titulo: taxa >= 20 ? "Ótima taxa de poupança" : "Quanto você guardou",
             texto:
                 taxa >= 20
-                    ? "Você guardou uma boa parte do que recebeu."
-                    : "Uma meta comum é guardar 20% da renda.",
+                    ? "Você guardou ou investiu uma boa parte do que recebeu."
+                    : "Uma meta comum é guardar ou investir 20% da renda.",
             destaque: `${taxa.toFixed(0)}%`,
         });
     }
 
-    /* 3. Gastos x mês anterior */
-    if (anterior && anterior.saidas > 0) {
-        const variacao = ((atual.saidas - anterior.saidas) / anterior.saidas) * 100;
+    /* 3. Gastos (sem investimentos) x mês anterior */
+    if (anterior && anterior.gastos > 0) {
+        const variacao = ((atual.gastos - anterior.gastos) / anterior.gastos) * 100;
         if (Math.abs(variacao) < 1) {
             lista.push({
                 id: "gastos-mes",
@@ -503,28 +531,183 @@ function gerarInsights(p: EntradaInsights): Insight[] {
                 titulo: "Gastos estáveis",
                 texto: `Seus gastos ficaram iguais aos de ${mesAnterior}.`,
             });
-        } else if (variacao > 0) {
-            lista.push({
-                id: "gastos-mes",
-                icone: "trending-up",
-                tom: "alerta",
-                titulo: "Seus gastos subiram",
-                texto: `Você gastou mais do que em ${mesAnterior}.`,
-                destaque: `+${variacao.toFixed(0)}%`,
-            });
         } else {
             lista.push({
                 id: "gastos-mes",
-                icone: "trending-down",
-                tom: "bom",
-                titulo: "Seus gastos diminuíram",
-                texto: `Você gastou menos do que em ${mesAnterior}.`,
-                destaque: `${variacao.toFixed(0)}%`,
+                icone: variacao > 0 ? "trending-up" : "trending-down",
+                tom: variacao > 0 ? "alerta" : "bom",
+                titulo: variacao > 0 ? "Seus gastos subiram" : "Seus gastos diminuíram",
+                texto: `Em comparação com ${mesAnterior} (investimentos não entram nessa conta).`,
+                destaque: `${variacao > 0 ? "+" : ""}${variacao.toFixed(0)}%`,
             });
         }
     }
 
-    /* 4. Entradas x mês anterior */
+    /* 4. Maior categoria de gasto */
+    if (gastosCat.length > 0 && totalGastos > 0) {
+        const maior = gastosCat.reduce((a, b) => (numero(b.total) > numero(a.total) ? b : a));
+        const parte = pct(numero(maior.total), totalGastos);
+        const ehOutros = maior.codigo.startsWith("OUTROS");
+        lista.push({
+            id: "cat-gasto",
+            icone: (maior.icone as keyof typeof Ionicons.glyphMap) || "pie-chart-outline",
+            tom: parte >= 40 && !ehOutros ? "alerta" : "neutro",
+            titulo: ehOutros
+                ? "Boa parte dos gastos está em “Outros”"
+                : `${maior.nome} é seu maior gasto`,
+            texto: ehOutros
+                ? "Classifique esses gastos em categorias para entender melhor para onde vai seu dinheiro."
+                : parte >= 40
+                    ? `Representa quase metade dos seus gastos. ${maior.natureza === "VARIAVEL" ? "Como é variável, dá para ajustar." : "Vale revisar esse custo fixo."}`
+                    : "É a categoria que mais pesa nos seus gastos deste período.",
+            destaque: `${parte.toFixed(0)}%`,
+        });
+    }
+
+    /* 5. Gastos fixos x renda (regra 50/30/20) */
+    const fixos = gastosCat.filter((c) => c.natureza === "FIXA").reduce((s, c) => s + numero(c.total), 0);
+    if (fixos > 0 && totalEntradas > 0) {
+        const parte = pct(fixos, totalEntradas);
+        if (parte > 50) {
+            lista.push({
+                id: "fixos-renda",
+                icone: "calendar-outline",
+                tom: "alerta",
+                titulo: "Gastos fixos pesam na renda",
+                texto: "Uma referência saudável é manter os gastos fixos em até 50% do que você recebe.",
+                destaque: `${parte.toFixed(0)}%`,
+            });
+        } else if (parte <= 35) {
+            lista.push({
+                id: "fixos-renda",
+                icone: "calendar-outline",
+                tom: "bom",
+                titulo: "Gastos fixos sob controle",
+                texto: "Seus compromissos fixos ocupam uma parte confortável da sua renda.",
+                destaque: `${parte.toFixed(0)}%`,
+            });
+        }
+    }
+
+    /* 6. Principal fonte de renda (e concentração) */
+    if (entradasCat.length > 0 && totalEntradas > 0) {
+        const maior = entradasCat.reduce((a, b) => (numero(b.total) > numero(a.total) ? b : a));
+        const parte = pct(numero(maior.total), totalEntradas);
+        lista.push({
+            id: "fonte-renda",
+            icone: (maior.icone as keyof typeof Ionicons.glyphMap) || "cash-outline",
+            tom: "neutro",
+            titulo: `Principal fonte de renda: ${maior.nome}`,
+            texto: parte >= 85 && entradasCat.length === 1
+                ? "Quase toda a sua renda vem de uma só fonte. Ter outras fontes deixa suas finanças mais seguras."
+                : "É quem mais pesa nas suas entradas deste período.",
+            destaque: `${parte.toFixed(0)}%`,
+        });
+    }
+
+    /* 7. Quanto da renda foi investido */
+    if (totalInvestido > 0 && totalEntradas > 0) {
+        const parte = pct(totalInvestido, totalEntradas);
+        lista.push({
+            id: "invest-renda",
+            icone: "rocket-outline",
+            tom: parte >= 10 ? "bom" : "neutro",
+            titulo: parte >= 10 ? "Você está investindo bem" : "Parte da renda foi investida",
+            texto: parte >= 10
+                ? "Investir 10% ou mais da renda ajuda a construir patrimônio."
+                : "Aumentar aos poucos o quanto você investe faz diferença no longo prazo.",
+            destaque: `${parte.toFixed(0)}%`,
+        });
+    }
+
+    /* 8. Investimentos x mês anterior */
+    const investAnt = p.investimentoAnterior;
+    if (totalInvestido === 0 && investAnt > 0) {
+        lista.push({
+            id: "invest",
+            icone: "analytics-outline",
+            tom: "alerta",
+            titulo: "Você não investiu neste período",
+            texto: `Em ${mesAnterior} você investiu ${formatarDinheiro(investAnt)}.`,
+        });
+    } else if (investAnt === 0 && totalInvestido > 0) {
+        lista.push({
+            id: "invest",
+            icone: "analytics-outline",
+            tom: "bom",
+            titulo: "Você voltou a investir",
+            texto: `Você investiu ${formatarDinheiro(totalInvestido)} neste período.`,
+        });
+    } else if (totalInvestido > 0 && investAnt > 0) {
+        const dif = ((totalInvestido - investAnt) / investAnt) * 100;
+        if (Math.abs(dif) >= 1) {
+            lista.push({
+                id: "invest",
+                icone: "analytics-outline",
+                tom: dif > 0 ? "bom" : "alerta",
+                titulo: dif > 0 ? "Você investiu mais" : "Você investiu menos",
+                texto: `Em comparação com ${mesAnterior}.`,
+                destaque: `${dif > 0 ? "+" : ""}${dif.toFixed(0)}%`,
+            });
+        }
+    }
+
+    /* 9. Rendimentos: o que rendeu e qual investimento rende mais */
+    const rendidoMes = (p.resumo?.desempenhoMes ?? []).reduce((s, d) => s + numero(d.rendido), 0);
+    if (rendidoMes > 0) {
+        lista.push({
+            id: "rendeu",
+            icone: "trending-up-outline",
+            tom: "bom",
+            titulo: "Seus investimentos renderam",
+            texto: "Valor que entrou na sua conta vindo de investimentos neste período.",
+            destaque: `+ ${formatarDinheiro(rendidoMes)}`,
+        });
+    }
+
+    const comRentabilidade = (p.resumo?.desempenhoTotal ?? []).filter(
+        (d) => d.rentabilidadePercentual !== null && numero(d.rentabilidadePercentual) > 0
+    );
+    if (comRentabilidade.length > 0) {
+        const melhor = comRentabilidade.reduce((a, b) =>
+            numero(b.rentabilidadePercentual) > numero(a.rentabilidadePercentual) ? b : a
+        );
+        lista.push({
+            id: "melhor-invest",
+            icone: (melhor.icone as keyof typeof Ionicons.glyphMap) || "trophy-outline",
+            tom: "bom",
+            titulo: `${melhor.nome} é o que mais rende`,
+            texto: `Rendeu ${formatarDinheiro(melhor.rendido)} sobre ${formatarDinheiro(melhor.aportado)} aplicados, desde o início.`,
+            destaque: `+${numero(melhor.rentabilidadePercentual).toFixed(1).replace(".", ",")}%`,
+        });
+    } else if (totalInvestido > 0 || (p.resumo?.desempenhoTotal ?? []).some((d) => numero(d.aportado) > 0)) {
+        lista.push({
+            id: "dica-rendimento",
+            icone: "sparkles-outline",
+            tom: "neutro",
+            titulo: "Descubra qual investimento rende mais",
+            texto: "Quando um investimento render, lance uma Receita em “Rendimentos de Investimentos” dizendo qual rendeu. O MyFinances compara para você.",
+        });
+    }
+
+    /* 10. Gastos x média dos meses anteriores */
+    const anteriores = linhas.slice(0, i).filter((l) => l.gastos > 0);
+    if (anteriores.length >= 2 && atual.gastos > 0) {
+        const media = anteriores.reduce((s, l) => s + l.gastos, 0) / anteriores.length;
+        const dif = ((atual.gastos - media) / media) * 100;
+        if (Math.abs(dif) >= 10) {
+            lista.push({
+                id: "media",
+                icone: "speedometer-outline",
+                tom: dif > 0 ? "alerta" : "bom",
+                titulo: dif > 0 ? "Gastos acima da sua média" : "Gastos abaixo da sua média",
+                texto: `Você costuma gastar ${formatarDinheiro(media)} por mês.`,
+                destaque: `${dif > 0 ? "+" : ""}${dif.toFixed(0)}%`,
+            });
+        }
+    }
+
+    /* 11. Entradas x mês anterior */
     if (anterior && anterior.entradas > 0) {
         const variacao = ((atual.entradas - anterior.entradas) / anterior.entradas) * 100;
         if (Math.abs(variacao) >= 1) {
@@ -539,77 +722,44 @@ function gerarInsights(p: EntradaInsights): Insight[] {
         }
     }
 
-    /* 5. Gastos x média dos meses anteriores */
-    const anteriores = linhas.slice(0, i).filter((l) => l.saidas > 0);
-    if (anteriores.length >= 2 && atual.saidas > 0) {
-        const media = anteriores.reduce((s, l) => s + l.saidas, 0) / anteriores.length;
-        const dif = ((atual.saidas - media) / media) * 100;
-        if (dif >= 10) {
-            lista.push({
-                id: "media",
-                icone: "speedometer-outline",
-                tom: "alerta",
-                titulo: "Gastos acima da sua média",
-                texto: `Você costuma gastar ${formatarDinheiro(media)} por mês.`,
-                destaque: `+${dif.toFixed(0)}%`,
-            });
-        } else if (dif <= -10) {
-            lista.push({
-                id: "media",
-                icone: "speedometer-outline",
-                tom: "bom",
-                titulo: "Gastos abaixo da sua média",
-                texto: `Você costuma gastar ${formatarDinheiro(media)} por mês.`,
-                destaque: `${dif.toFixed(0)}%`,
-            });
-        }
-    }
-
-    /* 6. Maior gasto do mês */
+    /* 12. Maior gasto individual do mês (sem investimentos) */
     const gastosDoMes = p.movSaidas.filter(
-        (m) => mesDoRegistro(m.dataRegistro) === i && Number(m.valor ?? 0) > 0
+        (m) =>
+            mesDoRegistro(m.dataRegistro) === i &&
+            Number(m.valor ?? 0) > 0 &&
+            !String(m.tipo ?? "").toUpperCase().startsWith("INVESTIMENTO")
     );
-    if (gastosDoMes.length > 0 && atual.saidas > 0) {
+    if (gastosDoMes.length > 0 && atual.gastos > 0) {
         const maior = gastosDoMes.reduce((a, b) => (Number(b.valor) > Number(a.valor) ? b : a));
-        const parte = (Number(maior.valor) / atual.saidas) * 100;
         lista.push({
             id: "maior-gasto",
             icone: "receipt-outline",
             tom: "neutro",
             titulo: `Maior gasto: ${maior.nome || "Saída"}`,
-            texto: `Representa ${parte.toFixed(0)}% das suas saídas do mês.`,
+            texto: `Representa ${pct(Number(maior.valor), atual.gastos).toFixed(0)}% dos seus gastos do mês.`,
             destaque: formatarDinheiro(maior.valor),
         });
     }
 
-    /* 7. Melhor mês do ano */
+    /* 13. Melhor mês do ano */
     const comMovimento = linhas.map((l, idx) => ({ l, idx })).filter((x) => temMovimento(x.l));
     if (comMovimento.length >= 2) {
         const melhor = comMovimento.reduce((a, b) => (b.l.saldo > a.l.saldo ? b : a));
         if (melhor.l.saldo > 0) {
-            if (melhor.idx === i) {
-                lista.push({
-                    id: "melhor-mes",
-                    icone: "medal-outline",
-                    tom: "bom",
-                    titulo: "Seu melhor mês do ano",
-                    texto: "Nenhum outro mês teve saldo maior até agora.",
-                    destaque: formatarDinheiro(melhor.l.saldo),
-                });
-            } else {
-                lista.push({
-                    id: "melhor-mes",
-                    icone: "medal-outline",
-                    tom: "neutro",
-                    titulo: `Seu melhor mês foi ${MESES_LONGO[melhor.idx]}`,
-                    texto: "É o mês com o maior saldo do ano até agora.",
-                    destaque: formatarDinheiro(melhor.l.saldo),
-                });
-            }
+            lista.push({
+                id: "melhor-mes",
+                icone: "medal-outline",
+                tom: melhor.idx === i ? "bom" : "neutro",
+                titulo: melhor.idx === i ? "Seu melhor mês do ano" : `Seu melhor mês foi ${MESES_LONGO[melhor.idx]}`,
+                texto: melhor.idx === i
+                    ? "Nenhum outro mês teve saldo maior até agora."
+                    : "É o mês com o maior saldo do ano até agora.",
+                destaque: formatarDinheiro(melhor.l.saldo),
+            });
         }
     }
 
-    /* 8. Sequência no azul */
+    /* 14. Sequência no azul */
     let sequencia = 0;
     for (let k = i; k >= 0; k--) {
         if (temMovimento(linhas[k]) && linhas[k].saldo > 0) sequencia += 1;
@@ -621,85 +771,7 @@ function gerarInsights(p: EntradaInsights): Insight[] {
             icone: "flame-outline",
             tom: "bom",
             titulo: `${sequencia} meses seguidos no azul`,
-            texto: `De ${MESES_LONGO[i - sequencia + 1]} a ${mes} você gastou menos do que recebeu.`,
-        });
-    }
-
-    /* 9. Principal fonte de renda */
-    const ec = p.entradasCat;
-    if (ec.total > 0) {
-        const fontes = [
-            { nome: "Salário", valor: ec.salario },
-            { nome: "Extra", valor: ec.extra },
-            { nome: "Rendimento", valor: ec.rendimento },
-        ];
-        const maior = fontes.reduce((a, b) => (b.valor > a.valor ? b : a));
-        if (maior.valor > 0) {
-            lista.push({
-                id: "fonte-renda",
-                icone: "cash-outline",
-                tom: "neutro",
-                titulo: `Principal fonte de renda: ${maior.nome}`,
-                texto: "É quem mais pesa nas suas entradas deste período.",
-                destaque: `${((maior.valor / ec.total) * 100).toFixed(0)}%`,
-            });
-        }
-    }
-
-    /* 10. Maior categoria de gasto */
-    const sc = p.saidasCat;
-    if (sc.total > 0) {
-        const cats = [
-            { nome: "Fixo", valor: sc.fixo },
-            { nome: "Variável", valor: sc.variavel },
-            { nome: "Investimento", valor: sc.investimento },
-        ];
-        const maior = cats.reduce((a, b) => (b.valor > a.valor ? b : a));
-        if (maior.valor > 0) {
-            lista.push({
-                id: "cat-gasto",
-                icone: "pie-chart-outline",
-                tom: "neutro",
-                titulo: `Maior categoria de gasto: ${maior.nome}`,
-                texto: "É a que mais pesa nas suas saídas deste período.",
-                destaque: `${((maior.valor / sc.total) * 100).toFixed(0)}%`,
-            });
-        }
-    }
-
-    /* 11. Investimentos x mês anterior */
-    const investAtual = sc.investimento;
-    const investAnt = p.investimentoAnterior;
-    if (investAtual === 0 && investAnt > 0) {
-        lista.push({
-            id: "invest",
-            icone: "analytics-outline",
-            tom: "alerta",
-            titulo: "Você não investiu neste período",
-            texto: `Em ${mesAnterior} você destinou ${formatarDinheiro(investAnt)} para investimentos.`,
-        });
-    } else if (investAnt === 0 && investAtual > 0) {
-        lista.push({
-            id: "invest",
-            icone: "analytics-outline",
-            tom: "bom",
-            titulo: "Você começou a investir",
-            texto: `Você destinou ${formatarDinheiro(investAtual)} para investimentos.`,
-        });
-    } else if (investAtual > 0 && investAnt > 0) {
-        const dif = ((investAtual - investAnt) / investAnt) * 100;
-        lista.push({
-            id: "invest",
-            icone: "analytics-outline",
-            tom: dif > 0 ? "bom" : dif < 0 ? "alerta" : "neutro",
-            titulo:
-                dif > 0
-                    ? "Seus investimentos aumentaram"
-                    : dif < 0
-                      ? "Seus investimentos diminuíram"
-                      : "Seus investimentos se mantiveram",
-            texto: `Em comparação com ${mesAnterior}.`,
-            destaque: dif === 0 ? undefined : `${dif > 0 ? "+" : ""}${dif.toFixed(0)}%`,
+            texto: `De ${MESES_LONGO[i - sequencia + 1]} a ${mes} sobrou dinheiro depois de gastar e investir.`,
         });
     }
 
@@ -822,6 +894,10 @@ function AnelCategorias({
     estilos,
     tamanho = 214,
     espessura = 14,
+    mostrarCentro = true,
+    compacto = false,
+    centroTitulo,
+    centroTexto,
 }: {
     segmentos: Segmento[];
     total: number;
@@ -829,6 +905,13 @@ function AnelCategorias({
     estilos: Estilos;
     tamanho?: number;
     espessura?: number;
+    /** false: o anel externo da rosca dupla não desenha o texto central. */
+    mostrarCentro?: boolean;
+    /** Texto central menor (anel interno). */
+    compacto?: boolean;
+    /** Substitui o texto central padrão (maior categoria deste anel). */
+    centroTitulo?: string;
+    centroTexto?: string;
 }) {
     const progresso = useRef(new Animated.Value(0)).current;
 
@@ -922,8 +1005,8 @@ function AnelCategorias({
     // Texto do centro: a categoria que mais pesa.
     const maior = validos.length > 0 ? validos.reduce((a, b) => (b.valor > a.valor ? b : a)) : null;
     const pctMaior = maior ? (maior.valor / total) * 100 : 0;
-    const titulo = maior ? (pctMaior > 0 && pctMaior < 1 ? "<1%" : `${Math.round(pctMaior)}%`) : "—";
-    const texto = maior ? maior.nome : "sem dados";
+    const titulo = centroTitulo ?? (maior ? (pctMaior > 0 && pctMaior < 1 ? "<1%" : `${Math.round(pctMaior)}%`) : "—");
+    const texto = centroTexto ?? (maior ? maior.nome : "sem dados");
 
     return (
         <View
@@ -994,10 +1077,18 @@ function AnelCategorias({
                 </Animated.View>
             )}
 
-            <Animated.View style={[estilos.anelCentro, { opacity: temArco ? opacidadeCentro : 1 }]}>
-                <Text style={estilos.anelTitulo}>{titulo}</Text>
-                <Text style={estilos.anelTexto} numberOfLines={1}>{texto}</Text>
-            </Animated.View>
+            {mostrarCentro && (
+                <Animated.View
+                    style={[estilos.anelCentro, compacto && estilos.anelCentroCompacto, { opacity: temArco ? opacidadeCentro : 1 }]}
+                >
+                    <Text style={[estilos.anelTitulo, compacto && estilos.anelTituloCompacto]} numberOfLines={1} adjustsFontSizeToFit>
+                        {titulo}
+                    </Text>
+                    <Text style={[estilos.anelTexto, compacto && estilos.anelTextoCompacto]} numberOfLines={2}>
+                        {texto}
+                    </Text>
+                </Animated.View>
+            )}
         </View>
     );
 }
@@ -1022,12 +1113,13 @@ function GraficoEvolucao({
     const pad = { t: 14, r: 8, b: 28, l: 46 };
     const n = linhas.length;
 
-    const series =
+    const series: { chave: "saldo" | "entradas" | "gastos" | "investido"; cor: string; area: string }[] =
         modo === "saldo"
-            ? [{ chave: "saldo" as const, cor: P.corSaldo }]
+            ? [{ chave: "saldo", cor: P.corSaldo, area: "" }]
             : [
-                  { chave: "entradas" as const, cor: P.corEntrada },
-                  { chave: "saidas" as const, cor: P.corSaida },
+                  { chave: "entradas", cor: P.corEntrada, area: "url(#areaEntradas)" },
+                  { chave: "gastos", cor: P.corSaida, area: "url(#areaSaidas)" },
+                  { chave: "investido", cor: P.cores.violet, area: "url(#areaInvest)" },
               ];
 
     // Escala vertical com números "redondos".
@@ -1053,7 +1145,7 @@ function GraficoEvolucao({
     const yZero = y(0);
 
     const fonteMes = n > 8 ? 9 : 10;
-    const larguraBarra = Math.min(slot * 0.3, 14);
+    const larguraBarra = Math.min(slot * 0.24, 11);
 
     return (
         <View
@@ -1072,6 +1164,10 @@ function GraficoEvolucao({
                         <LinearGradient id="areaSaidas" x1="0" y1="0" x2="0" y2="1">
                             <Stop offset="0" stopColor={P.corSaida} stopOpacity={0.22} />
                             <Stop offset="1" stopColor={P.corSaida} stopOpacity={0} />
+                        </LinearGradient>
+                        <LinearGradient id="areaInvest" x1="0" y1="0" x2="0" y2="1">
+                            <Stop offset="0" stopColor={P.cores.violet} stopOpacity={0.16} />
+                            <Stop offset="1" stopColor={P.cores.violet} stopOpacity={0} />
                         </LinearGradient>
                     </Defs>
 
@@ -1127,8 +1223,9 @@ function GraficoEvolucao({
                     {modo === "barras" &&
                         linhas.map((l, i) => {
                             const barras = [
-                                { v: l.entradas, cor: P.corEntrada, dx: -larguraBarra - 1 },
-                                { v: l.saidas, cor: P.corSaida, dx: 1 },
+                                { v: l.entradas, cor: P.corEntrada, dx: -larguraBarra * 1.5 - 1.5 },
+                                { v: l.gastos, cor: P.corSaida, dx: -larguraBarra / 2 },
+                                { v: l.investido, cor: P.cores.violet, dx: larguraBarra / 2 + 1.5 },
                             ];
                             return barras.map((b, k) => {
                                 if (b.v === 0) return null;
@@ -1161,7 +1258,7 @@ function GraficoEvolucao({
                                             ? `${caminhoSuave(pts)} L${pts[pts.length - 1].x},${yZero} L${pts[0].x},${yZero} Z`
                                             : ""
                                     }
-                                    fill={s.chave === "entradas" ? "url(#areaEntradas)" : "url(#areaSaidas)"}
+                                    fill={s.area}
                                 />
                             );
                         })}
@@ -1314,24 +1411,17 @@ export default function Relatorios() {
     const [refreshKey, setRefreshKey] = useState(0);
     const requestId = useRef(0);
 
-    // Entradas do período
-    const [valorTotalEntrada, setValorTotalEntrada] = useState("");
-    const [valorSalario, setValorSalario] = useState("");
-    const [valorExtra, setValorExtra] = useState("");
-    const [valorRendimento, setValorRendimento] = useState("");
+    // Resumo do período por categoria (POST /api/resumoCategorias):
+    // totais de entradas, gastos e investido + categorias + desempenho dos investimentos
+    const [resumo, setResumo] = useState<ResumoCategorias | null>(null);
 
-    // Saídas do período
-    const [valorTotalSaida, setValorTotalSaida] = useState("");
-    const [valorFixo, setValorFixo] = useState("");
-    const [valorVariavel, setValorVariavel] = useState("");
-    const [valorInvestimento, setValorInvestimento] = useState("");
-
-    // Investimento do mês anterior (usado nos insights)
+    // Investido no mês anterior (usado nos insights)
     const [investimentoAnterior, setInvestimentoAnterior] = useState(0);
 
     // Evolução mensal
     const [evolucaoEntradas, setEvolucaoEntradas] = useState<MovimentoEvolucao[]>([]);
     const [evolucaoSaidas, setEvolucaoSaidas] = useState<MovimentoEvolucao[]>([]);
+    const [evolucaoInvestimentos, setEvolucaoInvestimentos] = useState<MovimentoEvolucao[]>([]);
     const [erroEvolucao, setErroEvolucao] = useState("");
     const requestIdEvolucao = useRef(0);
     const [modoVisao, setModoVisao] = useState<ModoVisao>("linhas");
@@ -1396,25 +1486,15 @@ export default function Relatorios() {
         setErro("");
 
         try {
-            const [entradas, saidas, investimento] = await Promise.all([
-                requisicaoPost<entradasDados>("/api/dadosEntrada"),
-                requisicaoPost<saidasDados>("/api/dadosSaida"),
-                requisicaoPost<saidasDados>("/api/dadosInvestimentoBefore"),
+            const [dadosResumo, investimento] = await Promise.all([
+                requisicaoPost<ResumoCategorias>("/api/resumoCategorias"),
+                requisicaoPost<{ valorInvestimentos: string | number | null }>("/api/dadosInvestimentoBefore"),
             ]);
 
             // Ignora respostas antigas caso o período tenha sido alterado.
             if (idAtual !== requestId.current) return;
 
-            setValorTotalEntrada(String(entradas.valorTotal ?? 0));
-            setValorSalario(String(entradas.valorSalario ?? 0));
-            setValorExtra(String(entradas.valorExtra ?? 0));
-            setValorRendimento(String(entradas.valorRendimento ?? 0));
-
-            setValorTotalSaida(String(saidas.valorTotal ?? 0));
-            setValorFixo(String(saidas.valorFixo ?? 0));
-            setValorVariavel(String(saidas.valorVariavel ?? 0));
-            setValorInvestimento(String(saidas.valorInvestimentos ?? 0));
-
+            setResumo(dadosResumo);
             setInvestimentoAnterior(Number(investimento.valorInvestimentos ?? 0));
         } catch (error) {
             if (idAtual === requestId.current) {
@@ -1441,6 +1521,7 @@ export default function Relatorios() {
 
             setEvolucaoEntradas(resposta.entradas ?? []);
             setEvolucaoSaidas(resposta.saidas ?? []);
+            setEvolucaoInvestimentos(resposta.investimentos ?? []);
         } catch (error) {
             if (idAtual === requestIdEvolucao.current) {
                 console.error("Erro ao carregar evolução mensal:", error);
@@ -1536,15 +1617,23 @@ export default function Relatorios() {
             return totais;
         };
         const ent = somar(evolucaoEntradas);
+        // "saidas" do servidor = gastos + investimentos; "investimentos" = só os aportes
         const sai = somar(evolucaoSaidas);
+        const inv = somar(evolucaoInvestimentos);
 
-        return Array.from({ length: ultimoMes + 1 }, (_, i) => ({
-            mes: MESES_ABREV[i],
-            entradas: ent[i],
-            saidas: sai[i],
-            saldo: ent[i] - sai[i],
-        }));
-    }, [evolucaoEntradas, evolucaoSaidas, dataReferencia]);
+        return Array.from({ length: ultimoMes + 1 }, (_, i) => {
+            const investido = inv[i];
+            const gastos = Math.max(sai[i] - investido, 0);
+            return {
+                mes: MESES_ABREV[i],
+                entradas: ent[i],
+                gastos,
+                investido,
+                saidas: gastos + investido,
+                saldo: ent[i] - gastos - investido,
+            };
+        });
+    }, [evolucaoEntradas, evolucaoSaidas, evolucaoInvestimentos, dataReferencia]);
 
     const semMovimentoNoAno = linhasEvolucao.every((l) => l.entradas === 0 && l.saidas === 0);
 
@@ -1559,10 +1648,12 @@ export default function Relatorios() {
             linhasEvolucao.reduce(
                 (acc, l) => ({
                     entradas: acc.entradas + l.entradas,
+                    gastos: acc.gastos + l.gastos,
+                    investido: acc.investido + l.investido,
                     saidas: acc.saidas + l.saidas,
                     saldo: acc.saldo + l.saldo,
                 }),
-                { entradas: 0, saidas: 0, saldo: 0 }
+                { entradas: 0, gastos: 0, investido: 0, saidas: 0, saldo: 0 }
             ),
         [linhasEvolucao]
     );
@@ -1576,33 +1667,10 @@ export default function Relatorios() {
             gerarInsights({
                 linhas: linhasEvolucao,
                 movSaidas: evolucaoSaidas,
-                entradasCat: {
-                    salario: Number(valorSalario) || 0,
-                    extra: Number(valorExtra) || 0,
-                    rendimento: Number(valorRendimento) || 0,
-                    total: Number(valorTotalEntrada) || 0,
-                },
-                saidasCat: {
-                    fixo: Number(valorFixo) || 0,
-                    variavel: Number(valorVariavel) || 0,
-                    investimento: Number(valorInvestimento) || 0,
-                    total: Number(valorTotalSaida) || 0,
-                },
+                resumo,
                 investimentoAnterior,
             }),
-        [
-            linhasEvolucao,
-            evolucaoSaidas,
-            valorSalario,
-            valorExtra,
-            valorRendimento,
-            valorTotalEntrada,
-            valorFixo,
-            valorVariavel,
-            valorInvestimento,
-            valorTotalSaida,
-            investimentoAnterior,
-        ]
+        [linhasEvolucao, evolucaoSaidas, resumo, investimentoAnterior]
     );
 
     const insightsVisiveis = verTodosInsights ? insights : insights.slice(0, 4);
@@ -1662,41 +1730,279 @@ export default function Relatorios() {
     // RENDERIZAR CATEGORIA
     //////////////////
 
-    const renderizarCategoria = (
-        nome: string,
-        valor: string,
-        total: string,
-        cor: string,
-        ultima = false
+    //////////////////
+    // DISTRIBUIÇÃO POR CATEGORIA (ROSCAS EM DOIS ANÉIS)
+    //////////////////
+
+    /** Tons do mesmo grupo: a 1ª categoria usa a cor do grupo; as seguintes clareiam/escurecem. */
+    const tomDaCategoria = (base: string, indice: number) => {
+        if (indice === 0) return base;
+        const passo = Math.ceil(indice / 2);
+        return indice % 2 === 1
+            ? misturar(base, P.texto, Math.min(0.2 * passo, 0.55))
+            : misturar(base, P.fundoBase, Math.min(0.25 * passo, 0.6));
+    };
+
+    /** Porcentagem inteira ("<1%" para valores muito pequenos). */
+    const pctTexto = (total: number, parte: number) => {
+        const v = total > 0 ? (parte / total) * 100 : 0;
+        return v > 0 && v < 1 ? "<1%" : `${Math.round(v)}%`;
+    };
+
+    /** Cores distintas para os tipos de investimento. */
+    const CORES_INVESTIMENTO = [P.cores.violet, P.cores.cyan, P.cores.emerald, P.cores.amber, P.cores.coral, P.cores.pink, P.primaria];
+
+    const rotuloNatureza = (movimento: "ENTRADA" | "GASTO", natureza: "FIXA" | "VARIAVEL") =>
+        movimento === "GASTO"
+            ? natureza === "FIXA" ? "Gastos fixos" : "Gastos variáveis"
+            : natureza === "FIXA" ? "Entradas fixas" : "Entradas variáveis";
+
+    /** Rosca dupla: anel externo = categorias, anel interno = outro recorte (natureza ou rendimentos). */
+    const renderizarRoscaDupla = (
+        externo: Segmento[],
+        totalExterno: number,
+        interno: Segmento[],
+        totalInterno: number,
+        centroTitulo: string,
+        centroTexto: string
     ) => (
-        <View
-            style={[
-                styles.categoryRow,
-                ultima && styles.lastCategoryRow,
-            ]}
-        >
-            <View style={styles.categoryName}>
-                <View
-                    style={[
-                        styles.categoryDot,
-                        { backgroundColor: cor },
-                    ]}
+        <View style={styles.chartContainer}>
+            <View style={styles.roscaDupla}>
+                <AnelCategorias
+                    segmentos={externo}
+                    total={totalExterno}
+                    P={P}
+                    estilos={styles}
+                    tamanho={236}
+                    mostrarCentro={false}
                 />
-
-                <Text style={styles.categoryLabel}>
-                    {nome}
-                </Text>
+                <View style={styles.roscaInterna} pointerEvents="none">
+                    <AnelCategorias
+                        segmentos={interno}
+                        total={totalInterno}
+                        P={P}
+                        estilos={styles}
+                        tamanho={166}
+                        espessura={12}
+                        compacto
+                        centroTitulo={centroTitulo}
+                        centroTexto={centroTexto}
+                    />
+                </View>
             </View>
-
-            <Text style={styles.categoryValue}>
-                {formatarDinheiro(valor)}
-            </Text>
-
-            <Text style={styles.categoryPercentage}>
-                {formatarPorcentagemFormatada(total, valor)}
-            </Text>
         </View>
     );
+
+    /** Entradas ou Gastos: anel interno Fixa × Variável, externo por categoria. */
+    const renderizarDistribuicao = (movimento: "ENTRADA" | "GASTO") => {
+        const itens = (resumo?.categorias ?? []).filter(
+            (c) => c.movimento === movimento && numero(c.total) > 0 && (c.natureza === "FIXA" || c.natureza === "VARIAVEL")
+        );
+
+        const grupos = (["FIXA", "VARIAVEL"] as const).map((natureza) => {
+            const base = corDoGrupo(movimento, natureza, P.cores);
+            const lista = itens
+                .filter((c) => c.natureza === natureza)
+                .sort((a, b) => numero(b.total) - numero(a.total))
+                .map((c, indice) => ({ ...c, valor: numero(c.total), cor: tomDaCategoria(base, indice) }));
+            return {
+                natureza,
+                base,
+                lista,
+                total: lista.reduce((s, c) => s + c.valor, 0),
+            };
+        });
+
+        const total = grupos.reduce((s, g) => s + g.total, 0);
+        const todos = grupos.flatMap((g) => g.lista);
+        const maior = todos.length > 0 ? todos.reduce((a, b) => (b.valor > a.valor ? b : a)) : null;
+
+        if (total <= 0) {
+            return (
+                <View style={styles.estadoContainer}>
+                    <Ionicons name="pie-chart-outline" size={30} color={P.textoSuave} />
+                    <Text style={styles.estadoTitulo}>Sem {movimento === "GASTO" ? "gastos" : "entradas"} neste período</Text>
+                    <Text style={styles.estadoTexto}>
+                        Registre {movimento === "GASTO" ? "seus gastos" : "suas entradas"} com categoria para ver a distribuição.
+                    </Text>
+                </View>
+            );
+        }
+
+        return (
+            <>
+                {renderizarRoscaDupla(
+                    todos.map((c) => ({ nome: c.nome, valor: c.valor, cor: c.cor })),
+                    total,
+                    grupos.map((g) => ({ nome: g.natureza === "FIXA" ? "Fixas" : "Variáveis", valor: g.total, cor: g.base })),
+                    total,
+                    maior ? pctTexto(total, maior.valor) : "—",
+                    maior ? maior.nome : "sem dados"
+                )}
+
+                <Text style={styles.roscaLegenda}>
+                    Anel interno: fixas × variáveis · anel externo: categorias
+                </Text>
+
+                {grupos.filter((g) => g.lista.length > 0).map((g) => (
+                    <View key={g.natureza} style={styles.grupoBloco}>
+                        <View style={styles.grupoCabecalho}>
+                            <View style={[styles.grupoIcone, { backgroundColor: comAlfa(g.base, 0.16) }]}>
+                                <Ionicons name={iconeDoGrupo(movimento, g.natureza)} size={15} color={g.base} />
+                            </View>
+                            <Text style={styles.grupoTitulo}>{rotuloNatureza(movimento, g.natureza)}</Text>
+                            <Text style={[styles.grupoValor, { color: g.base }]}>{formatarDinheiro(g.total)}</Text>
+                            <Text style={styles.grupoPct}>{pctTexto(total, g.total)}</Text>
+                        </View>
+
+                        {g.lista.map((c) => (
+                            <View key={c.codigo} style={styles.catLinha}>
+                                <IconeCategoria icone={c.icone as NomeIcone} cor={c.cor} tamanho={30} />
+                                <Text style={styles.catNome} numberOfLines={1}>{c.nome}</Text>
+                                <Text style={styles.catValor} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarDinheiro(c.valor)}
+                                </Text>
+                                <Text style={styles.catPct}>{pctTexto(total, c.valor)}</Text>
+                            </View>
+                        ))}
+                    </View>
+                ))}
+            </>
+        );
+    };
+
+    /** Investimentos: anel externo = quanto foi aplicado por tipo; interno = quanto rendeu por tipo. */
+    const renderizarInvestimentos = () => {
+        const aplicados = (resumo?.categorias ?? []).filter((c) => c.movimento === "INVESTIMENTO" && numero(c.total) > 0);
+        const rendMes = (resumo?.desempenhoMes ?? []).filter((d) => numero(d.rendido) > 0);
+        const acumulado = resumo?.desempenhoTotal ?? [];
+
+        // Uma cor fixa por tipo de investimento (mesma nos dois anéis e na lista)
+        const ordem: string[] = [];
+        [...aplicados.map((a) => a.codigo), ...rendMes.map((r) => r.codigo), ...acumulado.map((d) => d.codigo)].forEach((c) => {
+            if (!ordem.includes(c)) ordem.push(c);
+        });
+        const corDe = (codigo: string) => CORES_INVESTIMENTO[Math.max(ordem.indexOf(codigo), 0) % CORES_INVESTIMENTO.length];
+
+        const totalAplicado = aplicados.reduce((s, c) => s + numero(c.total), 0);
+        const totalRendido = rendMes.reduce((s, d) => s + numero(d.rendido), 0);
+
+        const principalRend = rendMes.length > 0 ? rendMes.reduce((a, b) => (numero(b.rendido) > numero(a.rendido) ? b : a)) : null;
+        const principalAplic = aplicados.length > 0 ? aplicados.reduce((a, b) => (numero(b.total) > numero(a.total) ? b : a)) : null;
+
+        const melhor = acumulado
+            .filter((d) => d.rentabilidadePercentual !== null && numero(d.rentabilidadePercentual) > 0)
+            .reduce<Desempenho | null>((a, b) => (!a || numero(b.rentabilidadePercentual) > numero(a.rentabilidadePercentual) ? b : a), null);
+
+        // Linhas da lista: todos os tipos com aplicação ou rendimento (mês ou acumulado)
+        const linhasLista = ordem.map((codigo) => {
+            const aplic = aplicados.find((a) => a.codigo === codigo);
+            const rend = (resumo?.desempenhoMes ?? []).find((d) => d.codigo === codigo);
+            const acum = acumulado.find((d) => d.codigo === codigo);
+            return {
+                codigo,
+                nome: aplic?.nome ?? rend?.nome ?? acum?.nome ?? codigo,
+                icone: (aplic?.icone ?? rend?.icone ?? acum?.icone ?? "rocket-outline") as NomeIcone,
+                aplicadoMes: numero(aplic?.total),
+                rendidoMes: numero(rend?.rendido),
+                rentabilidade: acum?.rentabilidadePercentual === null || acum?.rentabilidadePercentual === undefined
+                    ? null
+                    : numero(acum.rentabilidadePercentual),
+            };
+        });
+
+        if (totalAplicado <= 0 && totalRendido <= 0 && acumulado.length === 0) {
+            return (
+                <View style={styles.estadoContainer}>
+                    <Ionicons name="rocket-outline" size={30} color={P.textoSuave} />
+                    <Text style={styles.estadoTitulo}>Nenhum investimento ainda</Text>
+                    <Text style={styles.estadoTexto}>
+                        Registre seus aportes em Investimentos. Informando quanto rendem e por quanto tempo, o MyFinances
+                        projeta seus ganhos e mostra qual investimento rende mais.
+                    </Text>
+                </View>
+            );
+        }
+
+        const centroBase = principalRend
+            ? { titulo: pctTexto(totalRendido, numero(principalRend.rendido)), texto: principalRend.nome }
+            : principalAplic
+                ? { titulo: pctTexto(totalAplicado, numero(principalAplic.total)), texto: principalAplic.nome }
+                : { titulo: "—", texto: "sem dados" };
+
+        return (
+            <>
+                {renderizarRoscaDupla(
+                    aplicados.map((c) => ({ nome: c.nome, valor: numero(c.total), cor: corDe(c.codigo) })),
+                    totalAplicado,
+                    rendMes.map((d) => ({ nome: d.nome, valor: numero(d.rendido), cor: corDe(d.codigo) })),
+                    totalRendido,
+                    centroBase.titulo,
+                    centroBase.texto
+                )}
+
+                <Text style={styles.roscaLegenda}>
+                    Anel externo: quanto você aplicou · anel interno: quanto rendeu
+                </Text>
+
+                <View style={styles.investPills}>
+                    <View style={[styles.investPill, { borderColor: comAlfa(P.cores.violet, 0.4) }]}>
+                        <Text style={styles.investPillRotulo}>Aplicado no mês</Text>
+                        <Text style={[styles.investPillValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                            {formatarDinheiro(totalAplicado)}
+                        </Text>
+                    </View>
+                    <View style={[styles.investPill, { borderColor: comAlfa(P.corEntrada, 0.4) }]}>
+                        <Text style={styles.investPillRotulo}>Rendeu no mês</Text>
+                        <Text style={[styles.investPillValor, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
+                            {formatarDinheiro(totalRendido)}
+                        </Text>
+                    </View>
+                </View>
+
+                {linhasLista.map((l) => {
+                    const ehMelhor = melhor?.codigo === l.codigo;
+                    return (
+                        <View key={l.codigo} style={styles.catLinha}>
+                            <IconeCategoria icone={l.icone} cor={corDe(l.codigo)} tamanho={30} destaque={ehMelhor} />
+                            <View style={styles.investInfo}>
+                                <View style={styles.investTopo}>
+                                    <Text style={styles.catNome} numberOfLines={1}>{l.nome}</Text>
+                                    {ehMelhor && (
+                                        <View style={[styles.seloMelhor, { backgroundColor: comAlfa(P.corEntrada, 0.16) }]}>
+                                            <Text style={[styles.seloMelhorTexto, { color: P.corEntrada }]}>Rende mais</Text>
+                                        </View>
+                                    )}
+                                </View>
+                                <Text style={styles.investDetalhe} numberOfLines={1}>
+                                    Aplicado {formatarDinheiro(l.aplicadoMes)} · rendeu {formatarDinheiro(l.rendidoMes)}
+                                </Text>
+                            </View>
+                            <Text
+                                style={[styles.catPct, styles.investRent, { color: l.rentabilidade !== null && l.rentabilidade > 0 ? P.corEntrada : P.textoSuave }]}
+                            >
+                                {l.rentabilidade === null ? "—" : `${l.rentabilidade > 0 ? "+" : ""}${l.rentabilidade.toFixed(1).replace(".", ",")}%`}
+                            </Text>
+                        </View>
+                    );
+                })}
+
+                <Text style={styles.investNota}>
+                    % = quanto cada tipo já rendeu sobre o total aplicado, desde o início.
+                </Text>
+
+                {totalRendido <= 0 && (
+                    <View style={[styles.dicaBox, { borderColor: comAlfa(P.cores.violet, 0.4), backgroundColor: comAlfa(P.cores.violet, 0.1) }]}>
+                        <Ionicons name="sparkles-outline" size={17} color={P.cores.violet} />
+                        <Text style={styles.dicaTexto}>
+                            Quando um investimento render, lance uma Receita em “Rendimentos de Investimentos” e diga qual
+                            investimento rendeu. Assim o MyFinances analisa a sua principal fonte de rendimento.
+                        </Text>
+                    </View>
+                )}
+            </>
+        );
+    };
 
     /** Cabeçalho de seção: ícone circular + títulos + total. */
     const renderizarCabecalhoSecao = (
@@ -1908,7 +2214,7 @@ export default function Relatorios() {
                         />
 
                         <Text style={styles.loadingText}>
-                            {valorTotalEntrada || valorTotalSaida
+                            {resumo
                                 ? "Atualizando relatório..."
                                 : "Carregando relatório..."}
                         </Text>
@@ -1972,7 +2278,7 @@ export default function Relatorios() {
                             <Ionicons name="stats-chart-outline" size={30} color={P.textoSuave} />
                             <Text style={styles.estadoTitulo}>Sem movimentações em {dataReferencia.getFullYear()}</Text>
                             <Text style={styles.estadoTexto}>
-                                Registre entradas ou saídas para ver a evolução mês a mês.
+                                Registre entradas, gastos ou investimentos para ver a evolução mês a mês.
                             </Text>
                         </View>
                     ) : modoVisao === "tabela" ? (
@@ -1980,7 +2286,8 @@ export default function Relatorios() {
                             <View style={styles.categoryHeader}>
                                 <Text style={styles.categoryHeaderLabel}>MÊS</Text>
                                 <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>ENTRADAS</Text>
-                                <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>SAÍDAS</Text>
+                                <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>GASTOS</Text>
+                                <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>INVEST.</Text>
                                 <Text style={[styles.categoryHeaderLabel, { textAlign: "right" }]}>SALDO</Text>
                             </View>
 
@@ -1999,7 +2306,11 @@ export default function Relatorios() {
                                     </Text>
 
                                     <Text style={[styles.categoryValue, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
-                                        {formatarDinheiro(linha.saidas)}
+                                        {formatarDinheiro(linha.gastos)}
+                                    </Text>
+
+                                    <Text style={[styles.categoryValue, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                                        {formatarDinheiro(linha.investido)}
                                     </Text>
 
                                     <Text
@@ -2020,7 +2331,11 @@ export default function Relatorios() {
                                 </Text>
 
                                 <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
-                                    {formatarDinheiro(totalAno.saidas)}
+                                    {formatarDinheiro(totalAno.gastos)}
+                                </Text>
+
+                                <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarDinheiro(totalAno.investido)}
                                 </Text>
 
                                 <Text
@@ -2055,7 +2370,11 @@ export default function Relatorios() {
                                         </View>
                                         <View style={styles.legendaItem}>
                                             <View style={[styles.legendaPonto, { backgroundColor: P.corSaida }]} />
-                                            <Text style={styles.legendaTexto}>Saídas</Text>
+                                            <Text style={styles.legendaTexto}>Gastos</Text>
+                                        </View>
+                                        <View style={styles.legendaItem}>
+                                            <View style={[styles.legendaPonto, { backgroundColor: P.cores.violet }]} />
+                                            <Text style={styles.legendaTexto}>Investimentos</Text>
                                         </View>
                                     </>
                                 )}
@@ -2083,9 +2402,16 @@ export default function Relatorios() {
                                         </View>
 
                                         <View style={styles.detalheItem}>
-                                            <Text style={styles.detalheRotulo}>Saídas</Text>
+                                            <Text style={styles.detalheRotulo}>Gastos</Text>
                                             <Text style={[styles.detalheValor, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
-                                                {formatarDinheiro(linhaSelecionada.saidas)}
+                                                {formatarDinheiro(linhaSelecionada.gastos)}
+                                            </Text>
+                                        </View>
+
+                                        <View style={styles.detalheItem}>
+                                            <Text style={styles.detalheRotulo}>Investido</Text>
+                                            <Text style={[styles.detalheValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                                                {formatarDinheiro(linhaSelecionada.investido)}
                                             </Text>
                                         </View>
 
@@ -2118,73 +2444,16 @@ export default function Relatorios() {
                     {renderizarCabecalhoSecao(
                         "iconeEntradas",
                         "trending-up",
-                        P.verde,
+                        P.corEntrada,
                         "Entradas",
                         "De onde vem seu dinheiro",
-                        valorTotalEntrada
+                        String(numero(resumo?.totalEntradas))
                     )}
 
-                    <View style={styles.chartContainer}>
-                        <AnelCategorias
-                            segmentos={[
-                                { nome: "Salário", valor: Number(valorSalario) || 0, cor: P.categoriasEntrada[0] },
-                                { nome: "Extra", valor: Number(valorExtra) || 0, cor: P.categoriasEntrada[1] },
-                                { nome: "Rendimento", valor: Number(valorRendimento) || 0, cor: P.categoriasEntrada[2] },
-                            ]}
-                            total={Number(valorTotalEntrada) || 0}
-                            P={P}
-                            estilos={styles}
-                        />
-                    </View>
-
-                    <View style={styles.categoryHeader}>
-                        <Text style={styles.categoryHeaderLabel}>
-                            CATEGORIA
-                        </Text>
-
-                        <Text
-                            style={[
-                                styles.categoryHeaderLabel,
-                                { textAlign: "center" },
-                            ]}
-                        >
-                            VALOR
-                        </Text>
-
-                        <Text
-                            style={[
-                                styles.categoryHeaderLabel,
-                                styles.percentageHeader,
-                            ]}
-                        >
-                            %
-                        </Text>
-                    </View>
-
-                    {renderizarCategoria(
-                        "Salário",
-                        valorSalario,
-                        valorTotalEntrada,
-                        P.categoriasEntrada[0]
-                    )}
-
-                    {renderizarCategoria(
-                        "Extra",
-                        valorExtra,
-                        valorTotalEntrada,
-                        P.categoriasEntrada[1]
-                    )}
-
-                    {renderizarCategoria(
-                        "Rendimento",
-                        valorRendimento,
-                        valorTotalEntrada,
-                        P.categoriasEntrada[2],
-                        true
-                    )}
+                    {renderizarDistribuicao("ENTRADA")}
                 </Cartao>
 
-                {/* SAÍDAS */}
+                {/* GASTOS */}
 
                 <Cartao estilos={styles} style={styles.sectionCard}>
                     {P.colorido && (
@@ -2196,70 +2465,34 @@ export default function Relatorios() {
                     {renderizarCabecalhoSecao(
                         "iconeSaidas",
                         "trending-down",
-                        P.vermelho,
-                        "Saídas",
+                        P.corSaida,
+                        "Gastos",
                         "Para onde vai seu dinheiro",
-                        valorTotalSaida
+                        String(numero(resumo?.totalGastos))
                     )}
 
-                    <View style={styles.chartContainer}>
-                        <AnelCategorias
-                            segmentos={[
-                                { nome: "Fixo", valor: Number(valorFixo) || 0, cor: P.categoriasSaida[0] },
-                                { nome: "Variável", valor: Number(valorVariavel) || 0, cor: P.categoriasSaida[1] },
-                                { nome: "Investimento", valor: Number(valorInvestimento) || 0, cor: P.categoriasSaida[2] },
-                            ]}
-                            total={Number(valorTotalSaida) || 0}
-                            P={P}
-                            estilos={styles}
-                        />
-                    </View>
+                    {renderizarDistribuicao("GASTO")}
+                </Cartao>
 
-                    <View style={styles.categoryHeader}>
-                        <Text style={styles.categoryHeaderLabel}>
-                            CATEGORIA
-                        </Text>
+                {/* INVESTIMENTOS */}
 
-                        <Text
-                            style={[
-                                styles.categoryHeaderLabel,
-                                { textAlign: "center" },
-                            ]}
-                        >
-                            VALOR
-                        </Text>
-
-                        <Text
-                            style={[
-                                styles.categoryHeaderLabel,
-                                styles.percentageHeader,
-                            ]}
-                        >
-                            %
-                        </Text>
-                    </View>
-
-                    {renderizarCategoria(
-                        "Fixo",
-                        valorFixo,
-                        valorTotalSaida,
-                        P.categoriasSaida[0]
+                <Cartao estilos={styles} style={styles.sectionCard}>
+                    {P.colorido && (
+                        <View style={styles.faixa}>
+                            <Mescla id="faixaInvest" cores={[P.cores.violet, P.cores.cyan, P.cores.pink]} direcao="horizontal" />
+                        </View>
                     )}
 
-                    {renderizarCategoria(
-                        "Variável",
-                        valorVariavel,
-                        valorTotalSaida,
-                        P.categoriasSaida[1]
+                    {renderizarCabecalhoSecao(
+                        "iconeInvest",
+                        "rocket-outline",
+                        P.cores.violet,
+                        "Investimentos",
+                        "Onde você aplica e o que mais rende",
+                        String(numero(resumo?.totalInvestido))
                     )}
 
-                    {renderizarCategoria(
-                        "Investimento",
-                        valorInvestimento,
-                        valorTotalSaida,
-                        P.categoriasSaida[2],
-                        true
-                    )}
+                    {renderizarInvestimentos()}
                 </Cartao>
 
                 {/* INSIGHTS */}
@@ -2512,6 +2745,48 @@ function criarEstilos(P: Paleta) {
         anelCentro: { position: "absolute", alignItems: "center", justifyContent: "center", width: 130 },
         anelTitulo: { fontFamily: P.fonteNumero, fontSize: 40, color: P.texto },
         anelTexto: { fontFamily: "PlusJakartaMedium", fontSize: 13, color: P.textoSuave, marginTop: 2 },
+        anelCentroCompacto: { width: 108 },
+        anelTituloCompacto: { fontSize: 28 },
+        anelTextoCompacto: { fontSize: 11.5, textAlign: "center", lineHeight: 15 },
+
+        /* Rosca dupla (anel externo + interno) */
+        roscaDupla: { width: 236, height: 236, alignItems: "center", justifyContent: "center" },
+        roscaInterna: { position: "absolute", alignItems: "center", justifyContent: "center" },
+        roscaLegenda: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoFraco, textAlign: "center", marginBottom: 14 },
+
+        /* Lista por grupo / categoria */
+        grupoBloco: { marginTop: 6, marginBottom: 6 },
+        grupoCabecalho: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingVertical: 8,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: P.divisor,
+        },
+        grupoIcone: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center" },
+        grupoTitulo: { flex: 1, fontFamily: "PlusJakartaBold", fontSize: 13, color: P.texto },
+        grupoValor: { fontFamily: "PlusJakartaBold", fontSize: 13 },
+        grupoPct: { width: 44, textAlign: "right", fontFamily: "PlusJakartaSemiBold", fontSize: 12, color: P.textoSuave },
+        catLinha: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
+        catNome: { flex: 1, minWidth: 0, fontFamily: "PlusJakartaMedium", fontSize: 13, color: P.texto },
+        catValor: { fontFamily: "PlusJakartaSemiBold", fontSize: 13, color: P.texto, maxWidth: 120 },
+        catPct: { width: 44, textAlign: "right", fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave },
+
+        /* Investimentos */
+        investPills: { flexDirection: "row", gap: 10, marginBottom: 10 },
+        investPill: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: 18, paddingVertical: 10, paddingHorizontal: 12, alignItems: "center" },
+        investPillRotulo: { fontFamily: "PlusJakartaMedium", fontSize: 11.5, color: P.textoSuave },
+        investPillValor: { fontFamily: "PlusJakartaBold", fontSize: 17, marginTop: 2, maxWidth: "100%" },
+        investInfo: { flex: 1, minWidth: 0 },
+        investTopo: { flexDirection: "row", alignItems: "center", gap: 6 },
+        investDetalhe: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoSuave, marginTop: 2 },
+        investRent: { width: 58, fontFamily: "PlusJakartaBold" },
+        investNota: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoFraco, marginTop: 6 },
+        seloMelhor: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 9 },
+        seloMelhorTexto: { fontFamily: "PlusJakartaBold", fontSize: 10 },
+        dicaBox: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 12, marginTop: 12, borderRadius: 18, borderWidth: 1 },
+        dicaTexto: { flex: 1, fontFamily: "PlusJakartaMedium", fontSize: 12, lineHeight: 18, color: P.texto },
 
         /* Categorias e tabela */
         categoryHeader: {

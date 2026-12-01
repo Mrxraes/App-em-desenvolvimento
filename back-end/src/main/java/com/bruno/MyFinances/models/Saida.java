@@ -38,6 +38,21 @@ public class Saida {
         this.fk_user = id;
     }
 
+    // Com categoria (script 002). "tipo" continua sendo gravado para compatibilidade.
+    public Saida(String nome, LocalDateTime registro, String tipo, BigDecimal valor, String obs, Long id,
+                 Integer categoriaId) {
+        this(nome, registro, tipo, valor, obs, id);
+        this.categoriaId = categoriaId;
+    }
+
+    // Categoria do gasto (Moradia, Alimentação...)
+    @Column(name = "categoria_id")
+    private Integer categoriaId;
+
+    public Integer getCategoriaId() {
+        return categoriaId;
+    }
+
     public String getNome() {
         return nome;
     }

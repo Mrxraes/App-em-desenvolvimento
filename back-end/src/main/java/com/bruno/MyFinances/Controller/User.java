@@ -17,6 +17,8 @@ import com.bruno.MyFinances.dto.DadosPessoaisResponseStatus;
 import com.bruno.MyFinances.dto.EnviarCodigoAlteracaoRequest;
 import com.bruno.MyFinances.dto.ValidarCodigoAlteracaoRequest;
 import com.bruno.MyFinances.dto.DadosPessoaisRequest;
+import com.bruno.MyFinances.dto.DefinirSenhaRequest;
+import com.bruno.MyFinances.dto.StatusSenhaResponse;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -171,6 +173,26 @@ public class User {
                 request.get("codigo"),
                 request.get("novaSenha")
         );
+        }
+
+        //////////////////////////////
+        // SENHA OPCIONAL (contas Google)
+        //////////////////////////////
+
+        // A conta tem senha? De onde veio o cadastro?
+        @PostMapping("/statusSenha")
+        public StatusSenhaResponse statusSenha(@RequestBody UserRequest request) {
+                return userService.statusSenha(request.getToken());
+        }
+
+        // Define a senha de uma conta que ainda não tem
+        @PostMapping("/definirSenha")
+        public DadosPessoaisResponseStatus definirSenha(@RequestBody DefinirSenhaRequest request) {
+                return userService.definirSenha(
+                        request.getToken(),
+                        request.getNovaSenha(),
+                        request.getConfirmarSenha()
+                );
         }
 
 }

@@ -36,6 +36,8 @@ import { useFonts } from '@expo-google-fonts/poppins';
 import { useData } from '../../context/DataContext';
 import ChatFinanceiro from '../../components/ChatFinanceiro';
 import NumeroAnimado from '../../components/NumeroAnimado';
+import IconeCategoria from '../../components/IconeCategoria';
+import { corDoGrupo, iconeDoGrupo, type NomeIcone } from '../../services/categorias';
 
 
 /* ───────────────────────── TIPOS ───────────────────────── */
@@ -55,12 +57,22 @@ type Movimentacao = {
   data: string;
   valor: string | number;
   tipo: string;
-  tabela: string;
+  tabela: string; // entrada | saida | investimento
+  // Categoria (nulos em registros antigos)
+  categoria?: string | null;
+  categoriaNome?: string | null;
+  icone?: string | null;
+  natureza?: string | null;
+  movimento?: string | null;
 };
 
 type ResumoFinanceiro = {
   valorTotal: string | number | null;
   porcentagemDiferenca: string | number | null;
+  // Somente em /dadosSaida: gastos e investido separados
+  valorTotalGastos?: string | number | null;
+  valorTotalInvestido?: string | number | null;
+  porcentagemGastos?: string | number | null;
 };
 
 /* ───────────────────────── UTILITÁRIOS DE COR ───────────────────────── */
@@ -658,6 +670,8 @@ export default function HomeScreen() {
   const [porcentagemEntradaMonth, setPorcentagemEntradaMonth] = useState('0');
   const [saidasValorTotal, setSaidasValorTotal] = useState('0');
   const [porcentagemSaidaMonth, setPorcentagemSaidaMonth] = useState('0');
+  const [gastosValorTotal, setGastosValorTotal] = useState('0');
+  const [investidoValorTotal, setInvestidoValorTotal] = useState('0');
   const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
   const [mostrarPicker, setMostrarPicker] = useState(false);
   const [ocultarValores, setOcultarValores] = useState(false);
@@ -683,13 +697,18 @@ export default function HomeScreen() {
   );
 
   const entradas = Number(entradasValorTotal) || 0;
+  // Tudo que saiu da conta (gastos + investido): usado só no saldo.
   const saidas = Number(saidasValorTotal) || 0;
+  // Investimento não é gasto: os dois aparecem separados.
+  const gastos = Number(gastosValorTotal) || 0;
+  const investido = Number(investidoValorTotal) || 0;
   const saldoAtual = entradas - saidas;
   const saldoPositivo = saldoAtual >= 0;
 
   const semDados = entradas === 0 && saidas === 0;
-  const base = Math.max(entradas, saidas);
-  const fracaoGasto = base > 0 ? saidas / base : 0;
+  // Anel: quanto das entradas foi GASTO (o que foi investido não conta como gasto).
+  const base = Math.max(entradas, gastos);
+  const fracaoGasto = base > 0 ? gastos / base : 0;
   const coresAnel =
     fracaoGasto >= 0.9 ? [P.vermelho] : fracaoGasto >= 0.7 ? [P.amarelo] : P.colorido ? P.espectro : [P.primaria];
 
@@ -743,7 +762,9 @@ export default function HomeScreen() {
       setEntradasValorTotal(String(resEntradas.valorTotal ?? 0));
       setPorcentagemEntradaMonth(String(resEntradas.porcentagemDiferenca ?? 0));
       setSaidasValorTotal(String(resSaidas.valorTotal ?? 0));
-      setPorcentagemSaidaMonth(String(resSaidas.porcentagemDiferenca ?? 0));
+      setGastosValorTotal(String(resSaidas.valorTotalGastos ?? resSaidas.valorTotal ?? 0));
+      setInvestidoValorTotal(String(resSaidas.valorTotalInvestido ?? 0));
+      setPorcentagemSaidaMonth(String(resSaidas.porcentagemGastos ?? resSaidas.porcentagemDiferenca ?? 0));
       setMovimentacoes(Array.isArray(movimentos) ? movimentos : []);
     } catch (error) {
       console.error('Erro ao carregar dashboard:', error);
@@ -972,13 +993,27 @@ export default function HomeScreen() {
             <View style={styles.resumoColuna}>
               <Text style={styles.resumoRotulo}>Gastos</Text>
               <Text style={styles.resumoValor} numberOfLines={1} adjustsFontSizeToFit>
-                <NumeroAnimado valor={saidas} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+                <NumeroAnimado valor={gastos} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
               </Text>
               <View style={styles.variacao}>
                 <Ionicons name={saidaVariacao.icone} size={12} color={saidaVariacao.cor} />
                 <Text style={[styles.variacaoTexto, { color: saidaVariacao.cor }]}>
                   {mostrarPercentual(porcentagemSaidaMonth)}
                 </Text>
+              </View>
+            </View>
+
+            <View style={styles.resumoDivisor} />
+
+            {/* Investido: separado dos gastos */}
+            <View style={styles.resumoColuna}>
+              <Text style={styles.resumoRotulo}>Investido</Text>
+              <Text style={[styles.resumoValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                <NumeroAnimado valor={investido} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+              </Text>
+              <View style={styles.variacao}>
+                <Ionicons name="rocket-outline" size={12} color={P.cores.violet} />
+                <Text style={[styles.variacaoTexto, { color: P.cores.violet }]}>no mês</Text>
               </View>
             </View>
           </Cartao>
@@ -1033,31 +1068,49 @@ export default function HomeScreen() {
             ) : (
               movimentacoes.slice(0, 4).map((movimento, index, lista) => {
                 const ehEntrada = movimento.tabela === 'entrada';
-                const cor = ehEntrada ? P.verde : P.vermelho;
-                const corIcone = corCategoria(movimento, P);
-                const categoria = formatarCategoria(movimento.tipo);
-                const titulo = categoria === 'Indefinido' ? (ehEntrada ? 'Entrada' : 'Saída') : categoria;
+                const ehInvestimento = movimento.tabela === 'investimento';
+                const cor = ehInvestimento ? P.cores.violet : ehEntrada ? P.verde : P.vermelho;
+                const temCategoria = !!movimento.categoria && !!movimento.icone;
+                // Registros antigos (sem categoria) usam o visual anterior
+                const corIcone = temCategoria
+                  ? corDoGrupo(movimento.movimento, movimento.natureza, P.cores)
+                  : corCategoria(movimento, P);
+                const categoria = temCategoria ? (movimento.categoriaNome ?? '') : formatarCategoria(movimento.tipo);
+                const titulo = !categoria || categoria === 'Indefinido'
+                  ? (ehInvestimento ? 'Investimento' : ehEntrada ? 'Entrada' : 'Saída')
+                  : categoria;
+                const rotuloTipo = ehInvestimento ? 'Investimento' : ehEntrada ? 'Entrada' : 'Gasto';
                 return (
                   <View
                     key={`${movimento.data}-${movimento.tipo}-${index}`}
                     style={[styles.linhaMov, index < lista.length - 1 && styles.linhaMovBorda]}
                   >
-                    <View style={[styles.movIcone, { backgroundColor: comAlfa(corIcone, 0.14) }]}>
-                      {P.colorido && <Mescla id={`iconeMov${index}`} cores={[corIcone, P.cores.pink]} opacidade={0.22} />}
-                      <Ionicons name={obterIconeMovimentacao(movimento)} size={20} color={corIcone} />
-                    </View>
+                    {temCategoria ? (
+                      <IconeCategoria
+                        icone={movimento.icone as NomeIcone}
+                        cor={corIcone}
+                        tamanho={40}
+                        iconeGrupo={iconeDoGrupo(movimento.movimento, movimento.natureza)}
+                        corFundo={P.fundoBase}
+                      />
+                    ) : (
+                      <View style={[styles.movIcone, { backgroundColor: comAlfa(corIcone, 0.14) }]}>
+                        {P.colorido && <Mescla id={`iconeMov${index}`} cores={[corIcone, P.cores.pink]} opacidade={0.22} />}
+                        <Ionicons name={obterIconeMovimentacao(movimento)} size={20} color={corIcone} />
+                      </View>
+                    )}
 
                     <View style={styles.movInfo}>
                       <Text style={styles.movNome} numberOfLines={1}>
                         {titulo}
                       </Text>
                       <Text style={styles.movData}>
-                        {ehEntrada ? 'Entrada' : 'Saída'} · {formatarDataMovimentacao(movimento.data, dataReferencia)}
+                        {rotuloTipo} · {formatarDataMovimentacao(movimento.data, dataReferencia)}
                       </Text>
                     </View>
 
                     <Text style={[styles.movValor, { color: cor }]} numberOfLines={1} adjustsFontSizeToFit>
-                      {ehEntrada ? '+ ' : '- '}
+                      {ehInvestimento ? '' : ehEntrada ? '+ ' : '- '}
                       <NumeroAnimado valor={movimento.valor} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
                     </Text>
                   </View>

@@ -1,121 +1,173 @@
 package com.bruno.MyFinances.service;
 
 import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import com.bruno.MyFinances.dto.EntradaCriadaResponse;
+import com.bruno.MyFinances.dto.EntradaRequest;
+import com.bruno.MyFinances.models.Categoria;
 import com.bruno.MyFinances.models.Entrada;
 import com.bruno.MyFinances.repository.EntradaRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
-import com.bruno.MyFinances.repository.UsuarioRepository;
 
+/**
+ * Entradas: cadastro (com categoria) e totais do mês.
+ */
 @Service
 public class ServiceEntrada {
 
     private final EntradaRepository repoEntrada;
-    private final UsuarioRepository repoUsuario;
-    private final Email email;
     private final TokenLoginRepository tokenLoginRepositorio;
+    private final CategoriaService categoriaService;
 
-    public ServiceEntrada(EntradaRepository repoEntrada, UsuarioRepository repositorio, Email existeEmail, TokenLoginRepository tokenLoginRepositorio) {
+    public ServiceEntrada(EntradaRepository repoEntrada,
+                          TokenLoginRepository tokenLoginRepositorio,
+                          CategoriaService categoriaService) {
         this.repoEntrada = repoEntrada;
-        this.repoUsuario = repositorio;
-        this.email = existeEmail;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
+        this.categoriaService = categoriaService;
     }
 
-    public  List<BigDecimal> entradaTotal(String token, LocalDateTime data) {
-        List<BigDecimal> entradasDivididos = new ArrayList<>();
+    // =====================================================
+    // TOTAIS DO MÊS (do dia 1 até a data informada)
+    // Ordem mantida para as telas atuais:
+    //   0 = fixas (sem rendimentos)   → antigo "salário"
+    //   1 = variáveis (sem rendimentos) → antigo "extra"
+    //   2 = rendimentos de investimentos
+    //   3 = total
+    //   4 = % em relação ao mês anterior inteiro
+    // =====================================================
+
+    public List<BigDecimal> entradaTotal(String token, LocalDateTime data) {
+
         Long id = tokenLoginRepositorio.getId(token);
-        
-        
-        BigDecimal valoresSalario = repoEntrada.valoresSalario(id, data);
-        BigDecimal valoresExtra = repoEntrada.valoresExtra(id, data);
-        BigDecimal valoresRendimento = repoEntrada.valoresRendimentos(id, data);
-        BigDecimal valorTotal = repoEntrada.contarValores(id, data); 
-        BigDecimal valueMonthBefore = repoEntrada.contarValoresMesAnterior(id, data.minusMonths(1)); 
-        if (valoresSalario == null) {
-            valoresSalario = BigDecimal.valueOf(0);
-        } if (valoresExtra == null) {
-            valoresExtra = BigDecimal.valueOf(0);
-        } if (valoresRendimento == null) {
-            valoresRendimento = BigDecimal.valueOf(0);
-        } if (valorTotal == null) {
-            valorTotal = BigDecimal.valueOf(0);
-        } if (valueMonthBefore == null) {
-            valueMonthBefore = BigDecimal.valueOf(0);
-        }
+        Periodo periodo = Periodo.doMesAte(data);
 
-        BigDecimal porcentagemDiferençaBig = null;
+        BigDecimal fixas = repoEntrada.somarPorNaturezaSemRendimentos(id, periodo.inicio(), periodo.fim(), Categoria.FIXA);
+        BigDecimal variaveis = repoEntrada.somarPorNaturezaSemRendimentos(id, periodo.inicio(), periodo.fim(), Categoria.VARIAVEL);
+        BigDecimal rendimentos = repoEntrada.somarPorCodigo(id, periodo.inicio(), periodo.fim(), CategoriaService.RENDIMENTOS_INVESTIMENTOS);
+        BigDecimal total = repoEntrada.somarPeriodo(id, periodo.inicio(), periodo.fim());
 
-        if (valueMonthBefore == BigDecimal.valueOf(0) && valorTotal == BigDecimal.valueOf(0)) {
-            porcentagemDiferençaBig = new BigDecimal(0);
-        } else if (valueMonthBefore == BigDecimal.valueOf(0) && valorTotal != BigDecimal.valueOf(0)) {
-            porcentagemDiferençaBig = valorTotal;
+        Periodo anterior = Periodo.mesAnterior(data);
+        BigDecimal totalAnterior = repoEntrada.somarPeriodo(id, anterior.inicio(), anterior.fim());
+
+        List<BigDecimal> resultado = new ArrayList<>();
+        resultado.add(nz(fixas));
+        resultado.add(nz(variaveis));
+        resultado.add(nz(rendimentos));
+        resultado.add(nz(total));
+        resultado.add(Periodo.variacaoPercentual(nz(total), nz(totalAnterior)));
+        return resultado;
+    }
+
+    // =====================================================
+    // CADASTRO
+    // =====================================================
+
+    @Transactional
+    public EntradaCriadaResponse registrar(EntradaRequest request) {
+
+        String nome = request.getNome() == null ? "" : request.getNome().trim();
+        String obs = request.getObservacao() == null ? "" : request.getObservacao().trim();
+
+        String mensagemNome = "";
+        String mensagemValor = "";
+        String mensagemObs = "";
+
+        boolean nomeCerto = false;
+        boolean valorCerto = false;
+        boolean obsCerto = false;
+
+        if (nome.isEmpty()) {
+            mensagemNome = "O nome da entrada não pode ser vazio";
+        } else if (nome.length() > 255) {
+            mensagemNome = "O nome não pode possuir mais de 255 caracteres";
         } else {
-            Double porcentagemDiferença = 
-            (valorTotal.doubleValue() - valueMonthBefore.doubleValue()) 
-            / valueMonthBefore.doubleValue() * 100;
-            porcentagemDiferençaBig = new BigDecimal(porcentagemDiferença);   
+            nomeCerto = true;
         }
 
-        entradasDivididos.add(valoresSalario);
-        entradasDivididos.add(valoresExtra);
-        entradasDivididos.add(valoresRendimento);
-        entradasDivididos.add(valorTotal);
-        entradasDivididos.add(porcentagemDiferençaBig);
-
-        return entradasDivididos;
-    }
-
-    public void todasEntradas(String token, LocalDateTime dataR) throws InterruptedException {
-        Long id = tokenLoginRepositorio.getId(token);
-        List<Entrada> entradas = repoEntrada.selectTodos(id, dataR);
-        int lista = 0;
-        for (Entrada entrada: entradas) {
-            lista += 1;
-
-            String nome = entrada.getNome();
-
-            LocalDateTime data = entrada.getDataRegistro();
-            DateTimeFormatter dataFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy");
-            String dataPrint =  data.format(dataFormat);
-
-            String tipo = entrada.getTipo();
-
-            BigDecimal valor = entrada.getValor();
-            String valorPrint = String.valueOf(valor);
-
-            String obs = entrada.getObs();
-
+        if (request.getValor() == null) {
+            mensagemValor = "O valor não pode ser vazio.";
+        } else if (request.getValor().signum() <= 0) {
+            mensagemValor = "O valor deve ser maior que zero.";
+        } else {
+            valorCerto = true;
         }
-    }
 
-     private boolean sucesso;
-
-    public void criarEntradas(String nome, LocalDateTime data, BigDecimal valor, String obs, String tipo, String token) {
-        Long fk = tokenLoginRepositorio.getId(token);
-        Entrada criar = new Entrada(nome, data, valor, obs, fk, tipo);
-        try {
-            repoEntrada.save(criar);
-            setEntradaSalva(true);
-        } catch (Exception e) {
-            e.printStackTrace();
-            setEntradaSalva(false);
+        if (obs.isEmpty()) {
+            obs = "Sem observações";
+            obsCerto = true;
+        } else if (obs.length() <= 255) {
+            obsCerto = true;
+        } else {
+            mensagemObs = "A observação não pode possuir mais de 255 caracteres";
         }
+
+        // Categoria: código novo ou, se vazio, o tipo antigo
+        Optional<Categoria> categoria = (request.getCategoria() != null && !request.getCategoria().isBlank())
+                ? categoriaService.resolver(request.getCategoria(), Categoria.ENTRADA)
+                : categoriaService.categoriaDeEntradaLegada(request.getTipo());
+
+        String mensagemCategoria = categoria.isPresent() ? "" : "Escolha a categoria da entrada.";
+
+        // Rendimento: qual investimento rendeu (opcional; "Outros investimentos" se não informado)
+        Integer categoriaInvestimentoId = null;
+        if (categoria.isPresent() && categoriaService.ehRendimento(categoria.get())) {
+            Optional<Categoria> investimento = categoriaService.resolver(request.getCategoriaInvestimento(), Categoria.INVESTIMENTO);
+            if (investimento.isEmpty()) {
+                investimento = categoriaService.porCodigo(CategoriaService.OUTROS_INVESTIMENTOS);
+            }
+            categoriaInvestimentoId = investimento.map(Categoria::getId).orElse(null);
+        }
+
+        Long idUsuario = tokenLoginRepositorio.getId(request.getToken());
+
+        boolean entradaSalva = false;
+        String mensagemSucesso = "";
+
+        if (idUsuario == null) {
+            mensagemSucesso = "Sessão expirada. Entre novamente.";
+        } else if (nomeCerto && valorCerto && obsCerto && request.getData() != null && categoria.isPresent()) {
+            try {
+                repoEntrada.save(new Entrada(
+                        nome,
+                        request.getData(),
+                        request.getValor(),
+                        obs,
+                        idUsuario,
+                        categoriaService.tipoLegado(categoria.get()),
+                        categoria.get().getId(),
+                        categoriaInvestimentoId
+                ));
+                entradaSalva = true;
+                mensagemSucesso = "Entrada registrada com sucesso!";
+            } catch (Exception e) {
+                e.printStackTrace();
+                mensagemSucesso = "Não foi possível registrar essa entrada. Tente novamente.";
+            }
+        } else if (categoria.isEmpty()) {
+            mensagemSucesso = mensagemCategoria;
+        }
+
+        return new EntradaCriadaResponse(
+                mensagemNome,
+                mensagemValor,
+                mensagemObs,
+                mensagemSucesso,
+                nomeCerto,
+                valorCerto,
+                obsCerto,
+                entradaSalva
+        ).comMensagemCategoria(mensagemCategoria);
     }
 
-    public void setEntradaSalva(boolean salvo) {
-        sucesso = salvo;
-    }
-
-    public boolean getEntradaSalva() {
-        return sucesso;
+    private static BigDecimal nz(BigDecimal valor) {
+        return valor == null ? BigDecimal.ZERO : valor;
     }
 }

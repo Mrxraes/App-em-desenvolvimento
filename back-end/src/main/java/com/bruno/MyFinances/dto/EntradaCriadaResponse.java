@@ -68,4 +68,16 @@ public class EntradaCriadaResponse {
     public boolean isEntradaSalva() {
         return entradaSalva;
     }
+
+    // Erro de categoria (ex.: categoria inexistente ou de outro movimento)
+    private String mensagemCategoria = "";
+
+    public EntradaCriadaResponse comMensagemCategoria(String mensagem) {
+        this.mensagemCategoria = mensagem == null ? "" : mensagem;
+        return this;
+    }
+
+    public String getMensagemCategoria() {
+        return mensagemCategoria;
+    }
 }

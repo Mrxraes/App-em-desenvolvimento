@@ -2,6 +2,7 @@ import { API_URL } from '@/constants/api';
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
+    ActivityIndicator,
     Animated,
     Dimensions,
     Easing,
@@ -29,6 +30,52 @@ import {
 } from "@/context/ThemeContext";
 import type { Tema } from "@/context/ThemeContext";
 import { useSessao } from "@/context/SessaoContext";
+import IconeCategoria from "@/components/IconeCategoria";
+import {
+    carregarCategorias,
+    categoriasDoGrupo,
+    corDoGrupo,
+    grupoDe,
+    iconeDoGrupo,
+    RENDIMENTOS_INVESTIMENTOS,
+    type ArvoreCategorias,
+    type Categoria,
+    type Movimento,
+    type Natureza,
+} from "@/services/categorias";
+
+// =====================================================
+// TIPOS
+// =====================================================
+
+type TipoLancamento = "DESPESA" | "RECEITA" | "INVESTIMENTO";
+
+/** Referência de um tipo de investimento (GET /api/taxasReferencia). */
+type ReferenciaCategoria = {
+    categoria: string;
+    referenciaCodigo: string;
+    referenciaNome: string;
+    percentual: number | string;
+    taxaAnualEfetiva: number | string;
+    descricao: string;
+};
+
+/** Prévia da projeção (POST /api/simularInvestimento). */
+type Simulacao = {
+    projecao: Projecao | null;
+    origem: "USUARIO" | "REFERENCIA" | "NENHUMA";
+    referenciaDescricao: string | null;
+    mensagem: string;
+};
+
+/** Projeção devolvida por /api/salvarInvestimento (quando a taxa é informada). */
+type Projecao = {
+    valorAplicado: number | string;
+    valorFinal: number | string;
+    rendimento: number | string;
+    prazoMeses: number;
+    taxaMensalPercentual: number | string;
+};
 
 // =====================================================
 // UTILITÁRIOS DE COR (mesmos da Home)
@@ -329,7 +376,7 @@ function AddContent() {
     const {
         escolha
     } = useLocalSearchParams<{
-        escolha?: "DESPESA" | "RECEITA";
+        escolha?: TipoLancamento;
     }>();
 
     // O token vem só da sessão (memória + armazenamento seguro), nunca da URL.
@@ -343,15 +390,130 @@ function AddContent() {
     const [nome, setNome] = useState("");
     const [data, setData] = useState(new Date());
 
-    const [tipoLancamento, setTipoLancamento] = useState<
-        "DESPESA" | "RECEITA"
-    >("DESPESA");
+    const [tipoLancamento, setTipoLancamento] = useState<TipoLancamento>("DESPESA");
 
-    const [tipo, setTipo] = useState("");
+    // Classificação: natureza (Fixa / Variável) → categoria
+    const [natureza, setNatureza] = useState<Natureza | null>(null);
+    const [categoria, setCategoria] = useState("");
+
+    // Rendimentos: qual investimento rendeu (opcional)
+    const [categoriaInvestimento, setCategoriaInvestimento] = useState("");
+
+    // Investimento: dados opcionais da projeção
+    const [taxa, setTaxa] = useState("");
+    const [periodoTaxa, setPeriodoTaxa] = useState<"MES" | "ANO">("ANO");
+    const [prazo, setPrazo] = useState("");
+
     const [valor, setValor] = useState("");
     const [observacao, setObservacao] = useState("");
 
     const [mostrarDatePicker, setMostrarDatePicker] = useState(false);
+
+    // =====================================================
+    // ÁRVORE DE CATEGORIAS (vem do back-end)
+    // =====================================================
+
+    const [arvore, setArvore] = useState<ArvoreCategorias | null>(null);
+    const [erroCategorias, setErroCategorias] = useState(false);
+    const [tentativaCategorias, setTentativaCategorias] = useState(0);
+
+    useEffect(() => {
+        let ativo = true;
+
+        carregarCategorias()
+            .then((dados) => {
+                if (ativo) {
+                    setArvore(dados);
+                    setErroCategorias(false);
+                }
+            })
+            .catch((erro) => {
+                console.warn("Não foi possível carregar as categorias:", erro);
+                if (ativo) setErroCategorias(true);
+            });
+
+        return () => {
+            ativo = false;
+        };
+    }, [tentativaCategorias]);
+
+    // =====================================================
+    // TAXAS DE REFERÊNCIA (Banco Central) E PRÉVIA DA PROJEÇÃO
+    // =====================================================
+
+    const [referencias, setReferencias] = useState<ReferenciaCategoria[]>([]);
+
+    useEffect(() => {
+        let ativo = true;
+
+        fetch(`${API_URL}/taxasReferencia`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((dados) => {
+                if (ativo && Array.isArray(dados?.referencias)) setReferencias(dados.referencias);
+            })
+            .catch((erro) => console.warn("Não foi possível carregar as taxas de referência:", erro));
+
+        return () => {
+            ativo = false;
+        };
+    }, []);
+
+    // Prévia: recalculada (com atraso de 0,5 s) sempre que valor, tipo, taxa ou prazo mudam.
+    // Guarda junto a "chave" dos dados usados, para nunca exibir prévia de dados antigos.
+    const chaveSimulacao =
+        tipoLancamento === "INVESTIMENTO" && categoria
+            ? JSON.stringify({ valor, categoria, taxa, periodoTaxa, prazo })
+            : null;
+
+    const [simulacao, setSimulacao] = useState<{ chave: string; dados: Simulacao } | null>(null);
+
+    useEffect(() => {
+        if (!chaveSimulacao) return;
+
+        const entrada = JSON.parse(chaveSimulacao) as {
+            valor: string; categoria: string; taxa: string; periodoTaxa: "MES" | "ANO"; prazo: string;
+        };
+
+        const paraNumero = (texto: string) => {
+            const limpo = (texto ?? "").trim().replace(/\s/g, "");
+            if (!limpo) return null;
+            const n = Number(limpo.includes(",") ? limpo.replace(/\./g, "").replace(",", ".") : limpo);
+            return Number.isFinite(n) ? n : null;
+        };
+
+        const valorNumero = paraNumero(entrada.valor);
+        if (valorNumero === null || valorNumero <= 0) return;
+
+        const taxaNumero = paraNumero(entrada.taxa);
+        const prazoNumero = paraNumero(entrada.prazo);
+        let ativo = true;
+
+        const espera = setTimeout(() => {
+            fetch(`${API_URL}/simularInvestimento`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    valor: valorNumero,
+                    categoria: entrada.categoria,
+                    taxaPercentual: taxaNumero,
+                    periodoTaxa: taxaNumero === null ? null : entrada.periodoTaxa,
+                    prazoMeses: prazoNumero === null ? null : Math.round(prazoNumero),
+                }),
+            })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((dados: Simulacao | null) => {
+                    if (ativo && dados) setSimulacao({ chave: chaveSimulacao, dados });
+                })
+                .catch((erro) => console.warn("Não foi possível simular o investimento:", erro));
+        }, 500);
+
+        return () => {
+            ativo = false;
+            clearTimeout(espera);
+        };
+    }, [chaveSimulacao]);
+
+    const simulacaoAtual = simulacao && simulacao.chave === chaveSimulacao ? simulacao.dados : null;
 
     // =====================================================
     // MENSAGENS DE ERRO
@@ -366,24 +528,53 @@ function AddContent() {
     const [mostrarMsgObservacao, setMostrarMsgObservacao] = useState(false);
     const [msgObservacao, setMsgObservacao] = useState("");
 
+    const [msgCategoria, setMsgCategoria] = useState("");
+    const [msgTaxa, setMsgTaxa] = useState("");
+    const [msgGeral, setMsgGeral] = useState("");
+
+    const [salvando, setSalvando] = useState(false);
+
     // =====================================================
     // POP-UP DE SUCESSO
     // =====================================================
 
     const [mostrarPopUp, setMostrarPopUp] = useState(false);
-    const [saidaSalva, setSaidaSalva] = useState(false);
-    const [entradaSalva, setEntradaSalva] = useState(false);
+    const [registroSalvo, setRegistroSalvo] = useState(false);
+    const [projecao, setProjecao] = useState<Projecao | null>(null);
+    const [dica, setDica] = useState("");
 
     // =====================================================
-    // ALTERAR DESPESA / RECEITA
+    // ALTERAR DESPESA / RECEITA / INVESTIMENTO
     // =====================================================
 
-    const alterarTipoLancamento = (
-        novoTipo: "DESPESA" | "RECEITA"
-    ) => {
+    const alterarTipoLancamento = (novoTipo: TipoLancamento) => {
 
         setTipoLancamento(novoTipo);
-        setTipo("");
+        setNatureza(null);
+        setCategoria("");
+        setCategoriaInvestimento("");
+        setMsgCategoria("");
+        setMsgTaxa("");
+
+    };
+
+    const escolherNatureza = (nova: Natureza) => {
+
+        setNatureza(nova);
+        setCategoria("");
+        setCategoriaInvestimento("");
+        setMsgCategoria("");
+
+    };
+
+    const escolherCategoria = (codigo: string) => {
+
+        setCategoria(codigo);
+        setMsgCategoria("");
+
+        if (codigo !== RENDIMENTOS_INVESTIMENTOS) {
+            setCategoriaInvestimento("");
+        }
 
     };
 
@@ -405,7 +596,7 @@ function AddContent() {
     };
 
     // =====================================================
-    // FORMATAÇÃO DA DATA
+    // FORMATAÇÃO
     // =====================================================
 
     const formatarData = (data: Date) => {
@@ -418,6 +609,26 @@ function AddContent() {
 
     };
 
+    // "1.234,56" → 1234.56 · "50.5" → 50.5 · vazio/inválido → null
+    const lerNumero = (texto: string): number | null => {
+
+        const limpo = (texto ?? "").trim().replace(/\s/g, "");
+
+        if (limpo === "") return null;
+
+        const normalizado = limpo.includes(",")
+            ? limpo.replace(/\./g, "").replace(",", ".")
+            : limpo;
+
+        const numero = Number(normalizado);
+
+        return Number.isFinite(numero) ? numero : null;
+
+    };
+
+    const formatarDinheiro = (valor: number) =>
+        valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
     // =====================================================
     // SALVAR
     // =====================================================
@@ -427,138 +638,117 @@ function AddContent() {
         if (!token) {
 
             console.error("Token não encontrado.");
+            setMsgGeral("Sessão expirada. Entre novamente.");
 
             return;
 
         }
 
+        if (salvando) return;
+
+        // Validação rápida antes de enviar (o back-end valida tudo de novo)
+        if (!categoria) {
+            setMsgCategoria(
+                tipoLancamento === "INVESTIMENTO"
+                    ? "Escolha o tipo de investimento."
+                    : !natureza
+                        ? (tipoLancamento === "DESPESA"
+                            ? "Escolha se o gasto é fixo ou variável."
+                            : "Escolha se a entrada é fixa ou variável.")
+                        : "Escolha a categoria."
+            );
+            return;
+        }
+
+        setMsgGeral("");
+        setSalvando(true);
+
         try {
 
-            if (tipoLancamento === "DESPESA") {
+            const valorNumero = lerNumero(valor);
 
-                const response = await fetch(
-                    `${API_URL}/salvarSaida`,
-                    {
-                        method: "POST",
+            const corpoBase = {
+                token: token,
+                nome: nome,
+                data: data,
+                valor: valorNumero,
+                observacao: observacao,
+                categoria: categoria,
+            };
 
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
+            let endpoint = "salvarSaida";
+            let corpo: Record<string, unknown> = corpoBase;
 
-                        body: JSON.stringify({
-                            token: token,
-                            nome: nome,
-                            data: data,
-                            tipo: tipo,
-                            valor: valor,
-                            observacao: observacao
-                        })
-                    }
-                );
+            if (tipoLancamento === "RECEITA") {
+                endpoint = "salvarEntrada";
+                corpo = {
+                    ...corpoBase,
+                    categoriaInvestimento: categoria === RENDIMENTOS_INVESTIMENTOS && categoriaInvestimento
+                        ? categoriaInvestimento
+                        : null,
+                };
+            } else if (tipoLancamento === "INVESTIMENTO") {
+                const taxaNumero = lerNumero(taxa);
+                const prazoNumero = lerNumero(prazo);
+                endpoint = "salvarInvestimento";
+                corpo = {
+                    ...corpoBase,
+                    taxaPercentual: taxaNumero,
+                    periodoTaxa: taxaNumero === null ? null : periodoTaxa,
+                    prazoMeses: prazoNumero === null ? null : Math.round(prazoNumero),
+                };
+            }
 
-                const resposta = await response.json();
+            const response = await fetch(`${API_URL}/${endpoint}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(corpo),
+            });
 
-                if (!resposta.nomeCerto) {
+            if (!response.ok) {
+                throw new Error(`Servidor respondeu ${response.status}`);
+            }
 
-                    setMostrarMsgNome(true);
-                    setMsgNome(resposta.mensagemNome);
+            const resposta = await response.json();
 
-                } else {
+            const salvo: boolean = tipoLancamento === "INVESTIMENTO"
+                ? resposta.investimentoSalvo === true
+                : tipoLancamento === "RECEITA"
+                    ? resposta.entradaSalva === true
+                    : resposta.saidaSalva === true;
 
-                    setMostrarMsgNome(false);
+            // Erros por campo (mensagem vazia = campo ok)
+            setMostrarMsgNome(!!resposta.mensagemNome);
+            setMsgNome(resposta.mensagemNome ?? "");
 
-                }
+            setMostrarMsgValor(!!resposta.mensagemValor);
+            setMsgValor(resposta.mensagemValor ?? "");
 
-                if (!resposta.valorCerto) {
+            setMostrarMsgObservacao(!!resposta.mensagemObs);
+            setMsgObservacao(resposta.mensagemObs ?? "");
 
-                    setMostrarMsgValor(true);
-                    setMsgValor(resposta.mensagemValor);
+            setMsgCategoria(resposta.mensagemCategoria ?? "");
+            setMsgTaxa(resposta.mensagemTaxa ?? "");
 
-                } else {
-
-                    setMostrarMsgValor(false);
-
-                }
-
-                if (!resposta.obsCerto) {
-
-                    setMostrarMsgObservacao(true);
-                    setMsgObservacao(resposta.mensagemObs);
-
-                } else {
-
-                    setMostrarMsgObservacao(false);
-
-                }
-
+            if (salvo) {
+                setProjecao(resposta.projecao ?? null);
+                setDica(resposta.dica ?? "");
+                setRegistroSalvo(true);
                 setMostrarPopUp(true);
-                setSaidaSalva(resposta.saidaSalva);
-
-            } else if (tipoLancamento === "RECEITA") {
-
-                const response = await fetch(
-                    `${API_URL}/salvarEntrada`,
-                    {
-                        method: "POST",
-
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-
-                        body: JSON.stringify({
-                            token: token,
-                            nome: nome,
-                            data: data,
-                            tipo: tipo,
-                            valor: valor,
-                            observacao: observacao
-                        })
-                    }
-                );
-
-                const resposta = await response.json();
-
-                if (!resposta.nomeCerto) {
-
-                    setMostrarMsgNome(true);
-                    setMsgNome(resposta.mensagemNome);
-
-                } else {
-
-                    setMostrarMsgNome(false);
-
-                }
-
-                if (!resposta.valorCerto) {
-
-                    setMostrarMsgValor(true);
-                    setMsgValor(resposta.mensagemValor);
-
-                } else {
-
-                    setMostrarMsgValor(false);
-
-                }
-
-                if (!resposta.obsCerto) {
-
-                    setMostrarMsgObservacao(true);
-                    setMsgObservacao(resposta.mensagemObs);
-
-                } else {
-
-                    setMostrarMsgObservacao(false);
-
-                }
-
-                setMostrarPopUp(true);
-                setEntradaSalva(resposta.entradaSalva);
-
+            } else {
+                const temErroCampo = !!(resposta.mensagemNome || resposta.mensagemValor || resposta.mensagemObs
+                    || resposta.mensagemCategoria || resposta.mensagemTaxa);
+                setMsgGeral(temErroCampo ? "" : (resposta.mensagemSucesso || "Não foi possível salvar. Tente novamente."));
             }
 
         } catch (error) {
 
             console.error("Erro ao salvar movimentação:", error);
+            setMsgGeral("Não foi possível se conectar ao servidor. Confira o valor informado e tente novamente.");
+
+        } finally {
+
+            setSalvando(false);
 
         }
 
@@ -572,7 +762,8 @@ function AddContent() {
 
         if (
             escolha === "DESPESA" ||
-            escolha === "RECEITA"
+            escolha === "RECEITA" ||
+            escolha === "INVESTIMENTO"
         ) {
 
             setTipoLancamento(escolha);
@@ -604,23 +795,33 @@ function AddContent() {
     }
 
     // =====================================================
-    // AUXILIARES DE INTERFACE (apenas visual)
+    // AUXILIARES DE INTERFACE
     // =====================================================
 
     const ehDespesa = tipoLancamento === "DESPESA";
-    const corLancamento = ehDespesa ? P.vermelho : P.verde;
+    const ehInvestimento = tipoLancamento === "INVESTIMENTO";
+    const movimento: Movimento = ehInvestimento ? "INVESTIMENTO" : ehDespesa ? "GASTO" : "ENTRADA";
 
-    const categorias = ehDespesa
-        ? [
-            { valor: "FIXO", rotulo: "Fixo", icone: "repeat-outline" as const },
-            { valor: "VARIAVEL", rotulo: "Variável", icone: "swap-vertical-outline" as const },
-            { valor: "INVESTIMENTO", rotulo: "Investimento", icone: "trending-up-outline" as const }
-        ]
-        : [
-            { valor: "SALARIO", rotulo: "Salário", icone: "briefcase-outline" as const },
-            { valor: "EXTRA", rotulo: "Extra", icone: "add-circle-outline" as const },
-            { valor: "RENDIMENTO", rotulo: "Rendimento", icone: "trending-up-outline" as const }
-        ];
+    const naturezas: { valor: Natureza; rotulo: string }[] = ehDespesa
+        ? [{ valor: "FIXA", rotulo: "Gasto fixo" }, { valor: "VARIAVEL", rotulo: "Gasto variável" }]
+        : [{ valor: "FIXA", rotulo: "Entrada fixa" }, { valor: "VARIAVEL", rotulo: "Entrada variável" }];
+
+    const categoriasVisiveis = ehInvestimento || natureza
+        ? categoriasDoGrupo(arvore, movimento, natureza)
+        : [];
+
+    const categoriasInvestimento = categoriasDoGrupo(arvore, "INVESTIMENTO", null);
+
+    const ehRendimento = categoria === RENDIMENTOS_INVESTIMENTOS;
+
+    const referenciaEscolhida = ehInvestimento ? referencias.find((r) => r.categoria === categoria) : undefined;
+
+    const usarTaxaReferencia = () => {
+        if (!referenciaEscolhida) return;
+        setTaxa(Number(referenciaEscolhida.taxaAnualEfetiva).toFixed(2).replace(".", ","));
+        setPeriodoTaxa("ANO");
+        setMsgTaxa("");
+    };
 
     const mensagemErro = (texto: string) => (
         <View style={estilos.errorContainer}>
@@ -632,6 +833,51 @@ function AddContent() {
             <Text style={estilos.errorText}>
                 {texto}
             </Text>
+        </View>
+    );
+
+    // Aviso que incentiva preencher os dados opcionais
+    const avisoOpcional = (texto: string) => (
+        <View style={[estilos.dicaBox, { borderColor: comAlfa(P.cores.violet, 0.4), backgroundColor: comAlfa(P.cores.violet, 0.1) }]}>
+            <Ionicons name="sparkles-outline" size={18} color={P.cores.violet} />
+            <Text style={estilos.dicaTexto}>{texto}</Text>
+        </View>
+    );
+
+    // Grade de categorias (ícone na cor do grupo)
+    const gradeCategorias = (
+        lista: Categoria[],
+        selecionado: string,
+        aoEscolher: (codigo: string) => void,
+        prefixo: string
+    ) => (
+        <View style={estilos.categoriaGrade}>
+            {lista.map((c) => {
+                const cor = corDoGrupo(c.movimento, c.natureza, P.cores);
+                const ativa = selecionado === c.codigo;
+
+                return (
+                    <TouchableOpacity
+                        key={`${prefixo}-${c.codigo}`}
+                        style={[
+                            estilos.categoriaItem,
+                            ativa && { borderColor: cor, backgroundColor: comAlfa(cor, 0.12) },
+                        ]}
+                        onPress={() => aoEscolher(c.codigo)}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: ativa }}
+                        accessibilityLabel={c.nome}
+                    >
+                        <IconeCategoria icone={c.icone} cor={cor} tamanho={40} destaque={ativa} />
+                        <Text
+                            style={[estilos.categoriaTexto, ativa && { color: P.texto, fontFamily: "PlusJakartaBold" }]}
+                            numberOfLines={2}
+                        >
+                            {c.nome}
+                        </Text>
+                    </TouchableOpacity>
+                );
+            })}
         </View>
     );
 
@@ -697,7 +943,7 @@ function AddContent() {
 
                     </View>
 
-                    {/* DESPESA / RECEITA */}
+                    {/* DESPESA / RECEITA / INVESTIMENTO */}
 
                     <Cartao estilos={estilos} style={estilos.secao}>
 
@@ -707,75 +953,43 @@ function AddContent() {
 
                         <View style={estilos.typeContainer}>
 
-                            {/* DESPESA */}
+                            {([
+                                { valor: "DESPESA", rotulo: "Despesa", icone: "arrow-down", cor: P.vermelho, fundo: P.vermelhoFundo },
+                                { valor: "RECEITA", rotulo: "Receita", icone: "arrow-up", cor: P.verde, fundo: P.verdeFundo },
+                                { valor: "INVESTIMENTO", rotulo: "Investimento", icone: "rocket-outline", cor: P.cores.violet, fundo: comAlfa(P.cores.violet, 0.14) },
+                            ] as const).map((opcao) => {
 
-                            <TouchableOpacity
-                                style={[
-                                    estilos.typeButton,
-                                    ehDespesa &&
-                                    estilos.typeButtonSelectedDespesa
-                                ]}
-                                onPress={() =>
-                                    alterarTipoLancamento("DESPESA")
-                                }
-                            >
+                                const ativo = tipoLancamento === opcao.valor;
 
-                                <Ionicons
-                                    name="arrow-down"
-                                    size={20}
-                                    color={
-                                        ehDespesa
-                                            ? P.vermelho
-                                            : P.textoSuave
-                                    }
-                                />
+                                return (
+                                    <TouchableOpacity
+                                        key={opcao.valor}
+                                        style={[
+                                            estilos.typeButton,
+                                            ativo && { backgroundColor: opcao.fundo, borderColor: opcao.cor },
+                                        ]}
+                                        onPress={() => alterarTipoLancamento(opcao.valor)}
+                                        accessibilityRole="radio"
+                                        accessibilityState={{ selected: ativo }}
+                                    >
 
-                                <Text
-                                    style={[
-                                        estilos.typeText,
-                                        ehDespesa &&
-                                        estilos.typeTextSelectedDespesa
-                                    ]}
-                                >
-                                    Despesa
-                                </Text>
+                                        <Ionicons
+                                            name={opcao.icone}
+                                            size={20}
+                                            color={ativo ? opcao.cor : P.textoSuave}
+                                        />
 
-                            </TouchableOpacity>
+                                        <Text
+                                            style={[estilos.typeText, ativo && { color: opcao.cor }]}
+                                            numberOfLines={1}
+                                        >
+                                            {opcao.rotulo}
+                                        </Text>
 
-                            {/* RECEITA */}
+                                    </TouchableOpacity>
+                                );
 
-                            <TouchableOpacity
-                                style={[
-                                    estilos.typeButton,
-                                    !ehDespesa &&
-                                    estilos.typeButtonSelectedReceita
-                                ]}
-                                onPress={() =>
-                                    alterarTipoLancamento("RECEITA")
-                                }
-                            >
-
-                                <Ionicons
-                                    name="arrow-up"
-                                    size={20}
-                                    color={
-                                        !ehDespesa
-                                            ? P.verde
-                                            : P.textoSuave
-                                    }
-                                />
-
-                                <Text
-                                    style={[
-                                        estilos.typeText,
-                                        !ehDespesa &&
-                                        estilos.typeTextSelectedReceita
-                                    ]}
-                                >
-                                    Receita
-                                </Text>
-
-                            </TouchableOpacity>
+                            })}
 
                         </View>
 
@@ -786,7 +1000,7 @@ function AddContent() {
                     <Cartao estilos={estilos} style={estilos.secao}>
 
                         <Text style={estilos.label}>
-                            Nome
+                            {ehInvestimento ? "Qual investimento?" : "Nome"}
                         </Text>
 
                         <View style={estilos.inputWrapper}>
@@ -800,9 +1014,11 @@ function AddContent() {
                             <TextInput
                                 style={estilos.input}
                                 placeholder={
-                                    ehDespesa
-                                        ? "Ex.: Supermercado, Conta de luz..."
-                                        : "Ex.: Salário, Freelance..."
+                                    ehInvestimento
+                                        ? "Ex.: CDB Banco X, Tesouro Selic..."
+                                        : ehDespesa
+                                            ? "Ex.: Supermercado, Conta de luz..."
+                                            : "Ex.: Salário, Freelance..."
                                 }
                                 placeholderTextColor={P.textoSuave}
                                 value={nome}
@@ -868,73 +1084,98 @@ function AddContent() {
 
                     </Cartao>
 
-                    {/* TIPO DA ENTRADA / SAÍDA */}
+                    {/* CLASSIFICAÇÃO: natureza → categoria */}
 
                     <Cartao estilos={estilos} style={estilos.secao}>
 
                         <Text style={estilos.label}>
-                            Tipo
+                            {ehInvestimento ? "Tipo de investimento" : "Classificação"}
                         </Text>
 
-                        <View style={estilos.categoryContainer}>
+                        {erroCategorias ? (
 
-                            {categorias.map((categoria, i) => {
+                            <View style={estilos.erroCategorias}>
+                                <Text style={estilos.errorText}>
+                                    Não foi possível carregar as categorias.
+                                </Text>
+                                <TouchableOpacity
+                                    onPress={() => setTentativaCategorias((n) => n + 1)}
+                                    accessibilityRole="button"
+                                >
+                                    <Text style={[estilos.linkTexto, { color: P.primaria }]}>Tentar de novo</Text>
+                                </TouchableOpacity>
+                            </View>
 
-                                const selecionada = tipo === categoria.valor;
+                        ) : !arvore ? (
 
-                                return (
+                            <ActivityIndicator color={P.textoSuave} style={{ marginVertical: 12 }} />
 
-                                    <TouchableOpacity
-                                        key={categoria.valor}
-                                        style={[
-                                            estilos.categoryButton,
-                                            selecionada && (
-                                                ehDespesa
-                                                    ? estilos.categorySelectedDespesa
-                                                    : estilos.categorySelectedReceita
-                                            )
-                                        ]}
-                                        onPress={() => setTipo(categoria.valor)}
-                                    >
+                        ) : (
+                            <>
+                                {/* Fixa / Variável (com o ícone do grupo) */}
+                                {!ehInvestimento && (
+                                    <View style={estilos.naturezaContainer}>
+                                        {naturezas.map((n) => {
+                                            const cor = corDoGrupo(movimento, n.valor, P.cores);
+                                            const grupo = grupoDe(arvore, movimento, n.valor);
+                                            const ativa = natureza === n.valor;
 
-                                        {P.colorido && selecionada && (
-                                            <Mescla
-                                                id={`categoriaAdd${i}`}
-                                                cores={[corLancamento, P.cores.pink]}
-                                                opacidade={0.14}
-                                            />
-                                        )}
+                                            return (
+                                                <TouchableOpacity
+                                                    key={n.valor}
+                                                    style={[
+                                                        estilos.naturezaButton,
+                                                        ativa && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) },
+                                                    ]}
+                                                    onPress={() => escolherNatureza(n.valor)}
+                                                    accessibilityRole="radio"
+                                                    accessibilityState={{ selected: ativa }}
+                                                >
+                                                    <Ionicons
+                                                        name={grupo?.icone ?? iconeDoGrupo(movimento, n.valor)}
+                                                        size={19}
+                                                        color={ativa ? cor : P.textoSuave}
+                                                    />
+                                                    <Text style={[estilos.naturezaTexto, ativa && { color: cor }]}>
+                                                        {n.rotulo}
+                                                    </Text>
+                                                </TouchableOpacity>
+                                            );
+                                        })}
+                                    </View>
+                                )}
 
-                                        <Ionicons
-                                            name={categoria.icone}
-                                            size={20}
-                                            color={
-                                                selecionada
-                                                    ? corLancamento
-                                                    : P.textoSuave
-                                            }
-                                        />
+                                {!ehInvestimento && !natureza ? (
+                                    <Text style={estilos.ajudaTexto}>
+                                        {ehDespesa
+                                            ? "Fixo: se repete todo mês (aluguel, escola). Variável: muda de mês a mês (mercado, lazer)."
+                                            : "Fixa: entra todo mês (salário, aposentadoria). Variável: entra de vez em quando (vendas, prêmios)."}
+                                    </Text>
+                                ) : (
+                                    gradeCategorias(categoriasVisiveis, categoria, escolherCategoria, "cat")
+                                )}
 
-                                        <Text
-                                            style={[
-                                                estilos.categoryText,
-                                                selecionada && (
-                                                    ehDespesa
-                                                        ? estilos.categoryTextSelectedDespesa
-                                                        : estilos.categoryTextSelectedReceita
-                                                )
-                                            ]}
-                                        >
-                                            {categoria.rotulo}
+                                {/* Rendimento: qual investimento rendeu (opcional) */}
+                                {ehRendimento && (
+                                    <View style={estilos.subSecao}>
+                                        <Text style={estilos.label}>
+                                            Qual investimento rendeu? (opcional)
                                         </Text>
+                                        {gradeCategorias(
+                                            categoriasInvestimento,
+                                            categoriaInvestimento,
+                                            (codigo) => setCategoriaInvestimento(categoriaInvestimento === codigo ? "" : codigo),
+                                            "inv"
+                                        )}
+                                        {avisoOpcional(
+                                            "Informar qual investimento rendeu permite ao MyFinances mostrar qual dos seus investimentos rende mais e analisar melhor as suas finanças."
+                                        )}
+                                    </View>
+                                )}
+                            </>
+                        )}
 
-                                    </TouchableOpacity>
-
-                                );
-
-                            })}
-
-                        </View>
+                        {!!msgCategoria && mensagemErro(msgCategoria)}
 
                     </Cartao>
 
@@ -968,6 +1209,132 @@ function AddContent() {
                         {mostrarMsgValor && mensagemErro(msgValor)}
 
                     </Cartao>
+
+                    {/* INVESTIMENTO: RENDIMENTO E PRAZO (opcionais) */}
+
+                    {ehInvestimento && (
+
+                        <Cartao estilos={estilos} style={estilos.secao}>
+
+                            <Text style={estilos.label}>
+                                Rendimento e prazo (opcional)
+                            </Text>
+
+                            {avisoOpcional(
+                                "Se você informar quanto esse investimento rende e por quanto tempo vai deixá-lo aplicado, o MyFinances projeta seus ganhos e faz uma análise mais completa para ajudar nas suas finanças."
+                            )}
+
+                            {/* Taxa de referência do tipo escolhido (Banco Central) */}
+                            {!!categoria && (
+                                referenciaEscolhida ? (
+                                    <View style={estilos.referenciaBox}>
+                                        <View style={estilos.referenciaTextos}>
+                                            <Text style={estilos.referenciaTitulo}>Taxa de referência</Text>
+                                            <Text style={estilos.referenciaTexto}>{referenciaEscolhida.descricao}</Text>
+                                        </View>
+                                        <TouchableOpacity
+                                            style={[estilos.referenciaBotao, { borderColor: P.cores.violet }]}
+                                            onPress={usarTaxaReferencia}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Usar a taxa de referência"
+                                        >
+                                            <Text style={[estilos.referenciaBotaoTexto, { color: P.cores.violet }]}>Usar essa taxa</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : (
+                                    <Text style={estilos.ajudaTexto}>
+                                        Esse tipo de investimento não tem uma taxa previsível. Informe quanto você espera
+                                        que ele renda para ver a projeção.
+                                    </Text>
+                                )
+                            )}
+
+                            <Text style={[estilos.label, estilos.labelInterno]}>
+                                Quanto rende?
+                            </Text>
+
+                            <View style={estilos.linhaTaxa}>
+
+                                <View style={[estilos.inputWrapper, estilos.taxaWrapper]}>
+                                    <Ionicons name="trending-up-outline" size={21} color={P.textoSuave} />
+                                    <TextInput
+                                        style={estilos.input}
+                                        placeholder="Ex.: 12"
+                                        placeholderTextColor={P.textoSuave}
+                                        value={taxa}
+                                        onChangeText={setTaxa}
+                                        keyboardType="decimal-pad"
+                                        accessibilityLabel="Taxa de rendimento em porcentagem"
+                                    />
+                                    <Text style={estilos.sufixo}>%</Text>
+                                </View>
+
+                                <View style={estilos.periodoContainer}>
+                                    {([
+                                        { valor: "MES", rotulo: "ao mês" },
+                                        { valor: "ANO", rotulo: "ao ano" },
+                                    ] as const).map((p) => {
+                                        const ativo = periodoTaxa === p.valor;
+                                        return (
+                                            <TouchableOpacity
+                                                key={p.valor}
+                                                style={[
+                                                    estilos.periodoButton,
+                                                    ativo && { backgroundColor: comAlfa(P.cores.violet, 0.16), borderColor: P.cores.violet },
+                                                ]}
+                                                onPress={() => setPeriodoTaxa(p.valor)}
+                                                accessibilityRole="radio"
+                                                accessibilityState={{ selected: ativo }}
+                                            >
+                                                <Text style={[estilos.periodoTexto, ativo && { color: P.cores.violet }]}>
+                                                    {p.rotulo}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        );
+                                    })}
+                                </View>
+
+                            </View>
+
+                            <Text style={[estilos.label, estilos.labelInterno]}>
+                                Por quanto tempo vai deixar aplicado?
+                            </Text>
+
+                            <View style={estilos.inputWrapper}>
+                                <Ionicons name="hourglass-outline" size={21} color={P.textoSuave} />
+                                <TextInput
+                                    style={estilos.input}
+                                    placeholder="Ex.: 12"
+                                    placeholderTextColor={P.textoSuave}
+                                    value={prazo}
+                                    onChangeText={(t) => setPrazo(t.replace(/\D/g, ""))}
+                                    keyboardType="number-pad"
+                                    accessibilityLabel="Prazo em meses"
+                                />
+                                <Text style={estilos.sufixo}>meses</Text>
+                            </View>
+
+                            {!!msgTaxa && mensagemErro(msgTaxa)}
+
+                            {/* Prévia da projeção */}
+                            {simulacaoAtual?.projecao ? (
+                                <View style={[estilos.projecaoBox, estilos.previaBox, { borderColor: comAlfa(P.cores.violet, 0.4) }]}>
+                                    <Text style={estilos.projecaoTitulo}>
+                                        Prévia: em {simulacaoAtual.projecao.prazoMeses} {simulacaoAtual.projecao.prazoMeses === 1 ? "mês" : "meses"}
+                                    </Text>
+                                    <Text style={[estilos.projecaoValor, { color: P.cores.violet }]}>
+                                        {formatarDinheiro(Number(simulacaoAtual.projecao.valorFinal))}
+                                    </Text>
+                                    <Text style={estilos.projecaoTexto}>
+                                        Rendimento estimado de {formatarDinheiro(Number(simulacaoAtual.projecao.rendimento))}
+                                        {simulacaoAtual.origem === "REFERENCIA" ? " (pela taxa de referência)" : ""}.
+                                    </Text>
+                                </View>
+                            ) : null}
+
+                        </Cartao>
+
+                    )}
 
                     {/* OBSERVAÇÃO */}
 
@@ -1011,11 +1378,15 @@ function AddContent() {
 
                     {/* SALVAR */}
 
+                    {!!msgGeral && mensagemErro(msgGeral)}
+
                     <TouchableOpacity
-                        style={estilos.saveButton}
+                        style={[estilos.saveButton, salvando && { opacity: 0.7 }]}
                         onPress={salvar}
+                        disabled={salvando}
                         accessibilityRole="button"
                         accessibilityLabel="Salvar"
+                        accessibilityState={{ busy: salvando }}
                     >
 
                         {P.colorido && (
@@ -1025,9 +1396,13 @@ function AddContent() {
                             />
                         )}
 
-                        <Text style={estilos.saveButtonText}>
-                            Salvar
-                        </Text>
+                        {salvando ? (
+                            <ActivityIndicator color={P.textoSobrePrimaria} />
+                        ) : (
+                            <Text style={estilos.saveButtonText}>
+                                Salvar
+                            </Text>
+                        )}
 
                     </TouchableOpacity>
 
@@ -1035,7 +1410,7 @@ function AddContent() {
 
                 {/* POP-UP DE SUCESSO */}
 
-                {mostrarPopUp && (saidaSalva || entradaSalva) && (
+                {mostrarPopUp && registroSalvo && (
 
                     <View style={estilos.overlay}>
 
@@ -1047,22 +1422,39 @@ function AddContent() {
                             />
 
                             <Text style={estilos.titlePop}>
-
-                                {ehDespesa
-                                    ? "Saída"
-                                    : "Entrada"
-                                } registrada com sucesso!
-
+                                {ehInvestimento
+                                    ? "Investimento registrado com sucesso!"
+                                    : ehDespesa
+                                        ? "Saída registrada com sucesso!"
+                                        : "Entrada registrada com sucesso!"}
                             </Text>
 
                             <Text style={estilos.subTitlePop}>
-
-                                Sua {ehDespesa
-                                    ? "saída"
-                                    : "entrada"
-                                } foi adicionada ao seu saldo corretamente.
-
+                                {ehInvestimento
+                                    ? "Seu investimento foi adicionado. Ele não entra no total de gastos."
+                                    : `Sua ${ehDespesa ? "saída" : "entrada"} foi adicionada ao seu saldo corretamente.`}
                             </Text>
+
+                            {ehInvestimento && projecao && (
+                                <View style={[estilos.projecaoBox, { borderColor: comAlfa(P.cores.violet, 0.4) }]}>
+                                    <Text style={estilos.projecaoTitulo}>
+                                        Projeção em {projecao.prazoMeses} {projecao.prazoMeses === 1 ? "mês" : "meses"}
+                                    </Text>
+                                    <Text style={[estilos.projecaoValor, { color: P.cores.violet }]}>
+                                        {formatarDinheiro(Number(projecao.valorFinal))}
+                                    </Text>
+                                    <Text style={estilos.projecaoTexto}>
+                                        {formatarDinheiro(Number(projecao.valorAplicado))} aplicados podem render{" "}
+                                        {formatarDinheiro(Number(projecao.rendimento))}.
+                                    </Text>
+                                </View>
+                            )}
+
+                            {ehInvestimento && !!dica && (
+                                <Text style={[estilos.subTitlePop, estilos.dicaPop]}>
+                                    {dica}
+                                </Text>
+                            )}
 
                             <TouchableOpacity
                                 style={estilos.okButton}
@@ -1308,14 +1700,14 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
 
     typeButton: {
         flex: 1,
-        height: 48,
+        minHeight: 58,
         borderRadius: 22,
         borderWidth: 1,
         borderColor: "transparent",
-        flexDirection: "row",
         justifyContent: "center",
         alignItems: "center",
-        gap: 8,
+        gap: 3,
+        paddingHorizontal: 4,
     },
 
     typeButtonSelectedDespesa: {
@@ -1330,8 +1722,245 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
 
     typeText: {
         fontFamily: "PlusJakartaSemiBold",
+        fontSize: 13,
+        color: P.textoSuave,
+    },
+
+    // CLASSIFICAÇÃO: FIXA / VARIÁVEL
+
+    naturezaContainer: {
+        flexDirection: "row",
+        gap: 8,
+        marginBottom: 14,
+    },
+
+    naturezaButton: {
+        flex: 1,
+        minHeight: 48,
+        borderRadius: 22,
+        borderWidth: 1,
+        borderColor: P.cartaoBorda,
+        backgroundColor: P.botaoSuave,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 7,
+        paddingHorizontal: 8,
+    },
+
+    naturezaTexto: {
+        fontFamily: "PlusJakartaSemiBold",
+        fontSize: 13,
+        color: P.textoSuave,
+    },
+
+    ajudaTexto: {
+        fontFamily: "PlusJakartaMedium",
+        fontSize: 12,
+        lineHeight: 18,
+        color: P.textoSuave,
+    },
+
+    // GRADE DE CATEGORIAS
+
+    categoriaGrade: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: 8,
+    },
+
+    categoriaItem: {
+        width: "31.5%",
+        flexGrow: 1,
+        minHeight: 96,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: P.cartaoBorda,
+        backgroundColor: P.botaoSuave,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        paddingHorizontal: 6,
+        paddingVertical: 10,
+    },
+
+    categoriaTexto: {
+        fontFamily: "PlusJakartaSemiBold",
+        fontSize: 11.5,
+        lineHeight: 15,
+        color: P.textoSuave,
+        textAlign: "center",
+    },
+
+    subSecao: {
+        marginTop: 18,
+        paddingTop: 16,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: P.divisor,
+    },
+
+    erroCategorias: {
+        gap: 8,
+    },
+
+    linkTexto: {
+        fontFamily: "PlusJakartaBold",
+        fontSize: 13,
+    },
+
+    // AVISO DE DADOS OPCIONAIS
+
+    dicaBox: {
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 10,
+        padding: 12,
+        marginTop: 12,
+        borderRadius: 18,
+        borderWidth: 1,
+    },
+
+    dicaTexto: {
+        flex: 1,
+        fontFamily: "PlusJakartaMedium",
+        fontSize: 12,
+        lineHeight: 18,
+        color: P.texto,
+    },
+
+    // INVESTIMENTO: TAXA E PRAZO
+
+    labelInterno: {
+        marginTop: 16,
+        marginBottom: 8,
+    },
+
+    linhaTaxa: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: 8,
+    },
+
+    taxaWrapper: {
+        flex: 1,
+        minWidth: 140,
+    },
+
+    sufixo: {
+        fontFamily: "PlusJakartaSemiBold",
         fontSize: 14,
         color: P.textoSuave,
+        marginLeft: 6,
+    },
+
+    periodoContainer: {
+        flexDirection: "row",
+        gap: 6,
+    },
+
+    periodoButton: {
+        minHeight: 56,
+        paddingHorizontal: 14,
+        borderRadius: 22,
+        borderWidth: 1,
+        borderColor: P.cartaoBorda,
+        backgroundColor: P.botaoSuave,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+
+    periodoTexto: {
+        fontFamily: "PlusJakartaSemiBold",
+        fontSize: 13,
+        color: P.textoSuave,
+    },
+
+    // TAXA DE REFERÊNCIA E PRÉVIA
+
+    referenciaBox: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 10,
+        marginTop: 14,
+        padding: 12,
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: P.cartaoBorda,
+        backgroundColor: P.botaoSuave,
+    },
+
+    referenciaTextos: {
+        flex: 1,
+        minWidth: 180,
+    },
+
+    referenciaTitulo: {
+        fontFamily: "PlusJakartaBold",
+        fontSize: 12,
+        color: P.texto,
+    },
+
+    referenciaTexto: {
+        fontFamily: "PlusJakartaMedium",
+        fontSize: 12,
+        lineHeight: 17,
+        color: P.textoSuave,
+        marginTop: 2,
+    },
+
+    referenciaBotao: {
+        minHeight: 38,
+        paddingHorizontal: 14,
+        borderRadius: 19,
+        borderWidth: 1,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+
+    referenciaBotaoTexto: {
+        fontFamily: "PlusJakartaBold",
+        fontSize: 12,
+    },
+
+    previaBox: {
+        marginTop: 16,
+    },
+
+    // POP-UP: PROJEÇÃO
+
+    projecaoBox: {
+        width: "100%",
+        marginTop: 14,
+        padding: 14,
+        borderRadius: 20,
+        borderWidth: 1,
+        alignItems: "center",
+        gap: 2,
+    },
+
+    projecaoTitulo: {
+        fontFamily: "PlusJakartaSemiBold",
+        fontSize: 12,
+        color: P.textoSuave,
+    },
+
+    projecaoValor: {
+        fontFamily: "PlusJakartaBold",
+        fontSize: 22,
+    },
+
+    projecaoTexto: {
+        fontFamily: "PlusJakartaMedium",
+        fontSize: 12,
+        color: P.textoSuave,
+        textAlign: "center",
+    },
+
+    dicaPop: {
+        marginTop: 10,
+        fontSize: 12,
+        lineHeight: 17,
     },
 
     typeTextSelectedDespesa: {

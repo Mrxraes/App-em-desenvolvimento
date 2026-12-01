@@ -17,6 +17,7 @@ import jakarta.mail.MessagingException;
 
 import com.bruno.MyFinances.dto.DadosPessoaisResponse;
 import com.bruno.MyFinances.dto.DadosPessoaisResponseStatus;
+import com.bruno.MyFinances.dto.StatusSenhaResponse;
 
 // Criptografia
 import org.springframework.security.crypto.bcrypt.BCrypt;
@@ -34,6 +35,7 @@ public class UserService {
     private final Codigo cod;
     private final EnviarEmail enviarEmail;
     private final Password password;
+    private final Token tokenService;
 
 
     // =====================================================
@@ -45,7 +47,8 @@ public class UserService {
             UsuarioRepository usuarioRepository,
             Codigo cod,
             EnviarEmail enviarEmail,
-            Password password
+            Password password,
+            Token tokenService
     ) {
 
         this.tokenLoginRepository = tokenLoginRepository;
@@ -53,6 +56,7 @@ public class UserService {
         this.cod = cod;
         this.enviarEmail = enviarEmail;
         this.password = password;
+        this.tokenService = tokenService;
     }
 
 
@@ -475,5 +479,98 @@ public DadosPessoaisResponseStatus confirmarAlteracaoSenha(
             "Senha alterada com sucesso."
     );
 }
+
+    // =====================================================
+    // SENHA OPCIONAL — STATUS
+    // Informa ao app se a conta já tem senha e de onde veio o cadastro.
+    // =====================================================
+
+    public StatusSenhaResponse statusSenha(String token) {
+
+        Long idUser = idUsuarioValido(token);
+
+        if (idUser == null) {
+            return new StatusSenhaResponse(false, null);
+        }
+
+        String senha = usuarioRepository.consultarSenhaPorId(idUser);
+        String provedor = usuarioRepository.consultarProvedor(idUser);
+
+        return new StatusSenhaResponse(
+                senha != null && !senha.isBlank(),
+                provedor
+        );
+    }
+
+    // =====================================================
+    // SENHA OPCIONAL — DEFINIR
+    // Somente para contas sem senha (ex.: criadas pelo Google).
+    // Depois disso o login Google passa a pedir a senha (Google + senha)
+    // e o login por e-mail e senha também fica disponível.
+    // =====================================================
+
+    @Transactional
+    public DadosPessoaisResponseStatus definirSenha(
+            String token,
+            String novaSenha,
+            String confirmarSenha
+    ) {
+
+        Long idUser = idUsuarioValido(token);
+
+        if (idUser == null) {
+            return new DadosPessoaisResponseStatus(false, "Sessão expirada. Entre novamente.");
+        }
+
+        String senhaAtual = usuarioRepository.consultarSenhaPorId(idUser);
+
+        if (senhaAtual != null && !senhaAtual.isBlank()) {
+            return new DadosPessoaisResponseStatus(
+                    false,
+                    "Sua conta já possui uma senha. Use a opção de alterar senha em Minha conta."
+            );
+        }
+
+        if (novaSenha == null || confirmarSenha == null) {
+            return new DadosPessoaisResponseStatus(false, "Preencha a senha e a confirmação.");
+        }
+
+        String senha = novaSenha.trim();
+        String confirmacao = confirmarSenha.trim();
+
+        // Mesmas regras de senha do cadastro
+        boolean senhaValida;
+
+        try {
+            senhaValida = password.validaSenha(senha, confirmacao);
+        } catch (InterruptedException erro) {
+            Thread.currentThread().interrupt();
+            return new DadosPessoaisResponseStatus(false, "Erro ao validar a senha.");
+        }
+
+        if (!senhaValida) {
+            return new DadosPessoaisResponseStatus(false, password.getMensagem());
+        }
+
+        String senhaHash = BCrypt.hashpw(senha, BCrypt.gensalt());
+
+        int alteracao = usuarioRepository.definirSenhaSeVazia(idUser, senhaHash);
+
+        if (alteracao != 1) {
+            return new DadosPessoaisResponseStatus(false, "Não foi possível definir a senha.");
+        }
+
+        return new DadosPessoaisResponseStatus(true, "Senha definida com sucesso!");
+    }
+
+    // Só aceita token de login existente, não revogado e não expirado.
+    private Long idUsuarioValido(String token) {
+
+        if (!tokenService.validarToken(token)) {
+            return null;
+        }
+
+        return tokenLoginRepository.getId(token);
+    }
 
 }

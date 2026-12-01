@@ -202,16 +202,18 @@ import java.util.ArrayList;
 
     @PostMapping("/enviarEmailAutenticacao") // envia o codigo de 6 digitos
     public void enviarEmail() {
-        repositorio.excluirCod();
         String emailFormatado = getEmailFormatado();
         String emailExiste = getEmailLogin();
         Boolean senhaIguais = getSenhasIguais();
             if (emailExiste.equals("1") && senhaIguais == true) {
                 String primeiro_nome = repositorio.consultarNome(emailFormatado);
                 Long id = repositorio.pegarId(emailFormatado);
+                String finalidade = "AUTENTICACAO";
+                // Invalida só os códigos de login anteriores DESTE usuário
+                // (os códigos de outros usuários e de outras finalidades ficam intactos).
+                repositorio.excluirCodigosPorFinalidade(id, finalidade);
                 String codigo = cod.criarCod();
                 LocalDateTime criadoHora = LocalDateTime.now();
-                String finalidade = "AUTENTICACAO";
                 repositorio.inserirCod(codigo, criadoHora, BigInteger.valueOf(id), finalidade);
                 System.out.println(criadoHora);
                 setCodeHora(criadoHora); 

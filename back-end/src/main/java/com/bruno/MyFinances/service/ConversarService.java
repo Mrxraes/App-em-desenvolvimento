@@ -808,6 +808,9 @@ public class ConversarService {
 
                 if ("entrada".equals(tabela)) {
                     entradas = entradas.add(valor);
+                } else if ("investimento".equals(tabela)) {
+                    // Aportes (tabela própria desde o script 002)
+                    investimentos = investimentos.add(valor);
                 } else if ("saida".equals(tabela)) {
                     switch (tipo) {
                         case "FIXO":

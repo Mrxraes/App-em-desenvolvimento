@@ -76,4 +76,26 @@ public class EntradaRequest {
     public String getObservacao() {
         return observacao;
     }
+
+    // Código da categoria (ex.: SALARIO_TRABALHO). Se vier vazio, usa o "tipo" antigo.
+    private String categoria;
+
+    // Somente para RENDIMENTOS_INVESTIMENTOS: qual investimento rendeu (ex.: RENDA_FIXA)
+    private String categoriaInvestimento;
+
+    public String getCategoria() {
+        return categoria;
+    }
+
+    public void setCategoria(String categoria) {
+        this.categoria = categoria;
+    }
+
+    public String getCategoriaInvestimento() {
+        return categoriaInvestimento;
+    }
+
+    public void setCategoriaInvestimento(String categoriaInvestimento) {
+        this.categoriaInvestimento = categoriaInvestimento;
+    }
 }

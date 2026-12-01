@@ -32,6 +32,31 @@ public class Entrada {
         this.tipo = tipo;
     }
 
+    // Com categoria (script 002). "tipo" continua sendo gravado para compatibilidade
+    // com as telas antigas até todas usarem a categoria.
+    public Entrada(String nome, LocalDateTime data, BigDecimal valor, String obs, Long id, String tipo,
+                   Integer categoriaId, Integer categoriaInvestimentoId) {
+        this(nome, data, valor, obs, id, tipo);
+        this.categoriaId = categoriaId;
+        this.categoriaInvestimentoId = categoriaInvestimentoId;
+    }
+
+    // Categoria da entrada (Salário e Trabalho, Aluguéis...)
+    @Column(name = "categoria_id")
+    private Integer categoriaId;
+
+    // Somente para RENDIMENTOS_INVESTIMENTOS: qual investimento rendeu
+    @Column(name = "categoria_investimento_id")
+    private Integer categoriaInvestimentoId;
+
+    public Integer getCategoriaId() {
+        return categoriaId;
+    }
+
+    public Integer getCategoriaInvestimentoId() {
+        return categoriaInvestimentoId;
+    }
+
      public String getNome() {
         return nome;
     }

@@ -7,10 +7,13 @@ import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } f
 
 import {
     AccessibilityInfo,
+    ActivityIndicator,
     Animated,
     Dimensions,
     Easing,
     Image,
+    Modal,
+    Platform,
     Pressable,
     ScrollView,
     StyleProp,
@@ -32,6 +35,8 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
 import type { Tema } from '@/context/ThemeContext';
 import { useSessao } from '@/context/SessaoContext';
+import { loginGoogle, loginGoogleSenha, obterIdTokenGoogle } from '@/services/googleAuth';
+import BotaoGoogleWeb from '@/components/BotaoGoogleWeb';
 
 // ============================================================
 // TIPOS
@@ -942,6 +947,19 @@ export default function Login() {
     const [popUpMostrar, setPopUpMostrar] = useState(false);
 
     // ========================================================
+    // ESTADOS DO LOGIN COM GOOGLE
+    // ========================================================
+
+    const [carregandoGoogle, setCarregandoGoogle] = useState(false);
+
+    // idToken fica só em memória enquanto a senha é pedida (nunca é salvo).
+    const [idTokenPendente, setIdTokenPendente] = useState<string | null>(null);
+    const [senhaGoogle, setSenhaGoogle] = useState('');
+    const [mostrarSenhaGoogle, setMostrarSenhaGoogle] = useState(false);
+    const [erroSenhaGoogle, setErroSenhaGoogle] = useState('');
+    const [enviandoSenhaGoogle, setEnviandoSenhaGoogle] = useState(false);
+
+    // ========================================================
     // PARÂMETROS DA ROTA
     // ========================================================
 
@@ -1333,6 +1351,155 @@ export default function Login() {
     };
 
     // ========================================================
+    // LOGIN COM GOOGLE
+    // ========================================================
+
+    // Envia o idToken do Google ao servidor (comum ao celular e à web).
+    const processarIdTokenGoogle = async (idToken: string) => {
+
+        const resultado = await loginGoogle(idToken);
+
+        // Conta com senha configurada: Google + senha.
+        if (resultado.exigeSenha) {
+            setSenhaGoogle('');
+            setErroSenhaGoogle('');
+            setMostrarSenhaGoogle(false);
+            setIdTokenPendente(idToken);
+            return;
+        }
+
+        if (resultado.sucesso && resultado.token) {
+            // Libera a sessão; o GuardaRotas (app/_layout.tsx) leva para as abas.
+            await entrar(resultado.token);
+            return;
+        }
+
+        setMsg(resultado.mensagem || 'Não foi possível entrar com o Google.');
+
+    };
+
+    // Passo 1 no CELULAR: abre a escolha de conta nativa do Google.
+    const handleLoginGoogle = async () => {
+
+        if (carregandoGoogle) {
+            return;
+        }
+
+        setMsg('');
+        setCarregandoGoogle(true);
+
+        try {
+
+            const google = await obterIdTokenGoogle();
+
+            if (google.tipo === 'cancelado') {
+                return;
+            }
+
+            if (google.tipo === 'erro') {
+                setMsg(google.mensagem);
+                return;
+            }
+
+            await processarIdTokenGoogle(google.idToken);
+
+        } catch (error) {
+
+            console.log(error);
+            setMsg('Não foi possível se conectar ao servidor');
+
+        } finally {
+
+            setCarregandoGoogle(false);
+
+        }
+
+    };
+
+    // Passo 1 na WEB: o botão oficial do Google já entrega o idToken.
+    const handleIdTokenWeb = async (idToken: string) => {
+
+        if (carregandoGoogle) {
+            return;
+        }
+
+        setMsg('');
+        setCarregandoGoogle(true);
+
+        try {
+
+            await processarIdTokenGoogle(idToken);
+
+        } catch (error) {
+
+            console.log(error);
+            setMsg('Não foi possível se conectar ao servidor');
+
+        } finally {
+
+            setCarregandoGoogle(false);
+
+        }
+
+    };
+
+    // Passo 2: confirma a senha da conta (somente quando exigida).
+    const confirmarSenhaGoogle = async () => {
+
+        if (!idTokenPendente || enviandoSenhaGoogle) {
+            return;
+        }
+
+        if (senhaGoogle.trim() === '') {
+            setErroSenhaGoogle('Digite sua senha.');
+            return;
+        }
+
+        setErroSenhaGoogle('');
+        setEnviandoSenhaGoogle(true);
+
+        try {
+
+            const resultado = await loginGoogleSenha(idTokenPendente, senhaGoogle);
+
+            if (resultado.sucesso && resultado.token) {
+                setIdTokenPendente(null);
+                setSenhaGoogle('');
+                await entrar(resultado.token);
+                return;
+            }
+
+            // Sessão do Google expirou: fecha e pede para entrar de novo.
+            if (!resultado.exigeSenha) {
+                setIdTokenPendente(null);
+                setMsg(resultado.mensagem || 'Entre com o Google novamente.');
+                return;
+            }
+
+            setErroSenhaGoogle(resultado.mensagem || 'Senha incorreta.');
+
+        } catch (error) {
+
+            console.log(error);
+            setErroSenhaGoogle('Não foi possível se conectar ao servidor');
+
+        } finally {
+
+            setEnviandoSenhaGoogle(false);
+
+        }
+
+    };
+
+    const cancelarSenhaGoogle = () => {
+
+        setIdTokenPendente(null);
+        setSenhaGoogle('');
+        setErroSenhaGoogle('');
+
+    };
+
+    // ========================================================
     // NAVEGAÇÃO
     // ========================================================
 
@@ -1652,24 +1819,56 @@ export default function Login() {
 
                         </View>
 
-                        <Pressable
-                            style={({ pressed }) => [
-                                estilos.buttonGoogle,
-                                pressed && estilos.buttonGooglePressed
-                            ]}
-                            accessibilityRole="button"
-                        >
+                        {Platform.OS === 'web' ? (
 
-                            <Image
-                                style={estilos.imgGoolge}
-                                source={require('../../assets/images/google.png')}
-                            />
+                            // WEB: botão oficial do Google (Google Identity Services)
+                            <>
+                                <BotaoGoogleWeb
+                                    onIdToken={handleIdTokenWeb}
+                                    escuro={P.escuro}
+                                    desabilitado={carregandoGoogle}
+                                    style={estilos.googleWeb}
+                                    estiloErro={estilos.TextLine}
+                                />
 
-                            <Text style={estilos.buttonTextGoogle}>
-                                Entrar com Google
-                            </Text>
+                                {carregandoGoogle && (
+                                    <View style={estilos.googleWebCarregando}>
+                                        <ActivityIndicator size="small" color={P.textoSuave} />
+                                        <Text style={estilos.TextLine}>Conectando...</Text>
+                                    </View>
+                                )}
+                            </>
 
-                        </Pressable>
+                        ) : (
+
+                            // CELULAR: botão do app + login nativo do Google
+                            <Pressable
+                                style={({ pressed }) => [
+                                    estilos.buttonGoogle,
+                                    (pressed || carregandoGoogle) && estilos.buttonGooglePressed
+                                ]}
+                                onPress={handleLoginGoogle}
+                                disabled={carregandoGoogle}
+                                accessibilityRole="button"
+                                accessibilityState={{ busy: carregandoGoogle }}
+                            >
+
+                                {carregandoGoogle ? (
+                                    <ActivityIndicator size="small" color={P.texto} />
+                                ) : (
+                                    <Image
+                                        style={estilos.imgGoolge}
+                                        source={require('../../assets/images/google.png')}
+                                    />
+                                )}
+
+                                <Text style={estilos.buttonTextGoogle}>
+                                    {carregandoGoogle ? 'Conectando...' : 'Entrar com Google'}
+                                </Text>
+
+                            </Pressable>
+
+                        )}
 
                         {/* ==================================================
                             CADASTRO
@@ -1718,6 +1917,108 @@ export default function Login() {
                 </View>
 
             </ScrollView>
+
+            {/* ==================================================
+                SENHA DA CONTA (Google + senha)
+                Aparece só quando a conta Google tem senha configurada.
+            ================================================== */}
+
+            <Modal
+                visible={idTokenPendente !== null}
+                transparent
+                animationType="fade"
+                onRequestClose={cancelarSenhaGoogle}
+            >
+
+                <View style={estilos.modalFundo}>
+
+                    <View style={estilos.modalCartao}>
+
+                        <View style={estilos.modalIcone}>
+                            <Ionicons name="lock-closed-outline" size={22} color={P.primaria} />
+                        </View>
+
+                        <Text style={estilos.modalTitulo}>
+                            Confirme sua senha
+                        </Text>
+
+                        <Text style={estilos.modalTexto}>
+                            Sua conta Google está protegida com uma senha do MyFinances. Digite-a para concluir o login.
+                        </Text>
+
+                        <View style={[estilos.inputBloco, estilos.modalInput]}>
+
+                            <Ionicons
+                                style={estilos.simboloInput}
+                                name="key-outline"
+                                size={20}
+                                color={P.textoSuave}
+                            />
+
+                            <TextInput
+                                style={estilos.input}
+                                secureTextEntry={!mostrarSenhaGoogle}
+                                placeholder="Sua senha"
+                                placeholderTextColor={P.textoFraco}
+                                value={senhaGoogle}
+                                onChangeText={setSenhaGoogle}
+                                onSubmitEditing={confirmarSenhaGoogle}
+                                autoFocus
+                            />
+
+                            <Pressable
+                                onPress={() => setMostrarSenhaGoogle(!mostrarSenhaGoogle)}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel={mostrarSenhaGoogle ? 'Ocultar senha' : 'Mostrar senha'}
+                            >
+                                <Ionicons
+                                    style={estilos.buttonEye}
+                                    name={mostrarSenhaGoogle ? 'eye-off-outline' : 'eye-outline'}
+                                    size={20}
+                                    color={P.textoSuave}
+                                />
+                            </Pressable>
+
+                        </View>
+
+                        {!!erroSenhaGoogle && (
+                            <View style={estilos.msgErrorView}>
+                                <Ionicons name="alert-circle-outline" size={18} color={P.vermelho} />
+                                <Text style={estilos.msgError}>{erroSenhaGoogle}</Text>
+                            </View>
+                        )}
+
+                        <Pressable
+                            style={({ pressed }) => [
+                                estilos.button,
+                                (pressed || enviandoSenhaGoogle) && estilos.buttonPressed
+                            ]}
+                            onPress={confirmarSenhaGoogle}
+                            disabled={enviandoSenhaGoogle}
+                            accessibilityRole="button"
+                        >
+                            {enviandoSenhaGoogle ? (
+                                <ActivityIndicator size="small" color={textoSobre(P.primaria)} />
+                            ) : (
+                                <Text style={estilos.buttonText}>Entrar</Text>
+                            )}
+                        </Pressable>
+
+                        <Pressable
+                            style={estilos.modalCancelar}
+                            onPress={cancelarSenhaGoogle}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                        >
+                            <Text style={estilos.TextLine}>Cancelar</Text>
+                        </Pressable>
+
+                    </View>
+
+                </View>
+
+            </Modal>
 
         </View>
 
@@ -1941,6 +2242,18 @@ function criarEstilos(P: Paleta) {
             height: 20,
         },
 
+        googleWeb: {
+            marginTop: 10,
+        },
+
+        googleWebCarregando: {
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 8,
+            marginTop: 8,
+        },
+
         // ====================================================
         // DIVISORES
         // ====================================================
@@ -2058,6 +2371,64 @@ function criarEstilos(P: Paleta) {
             position: 'absolute',
             right: 12,
             top: 12,
+        },
+
+        // ====================================================
+        // MODAL: SENHA DA CONTA GOOGLE
+        // ====================================================
+
+        modalFundo: {
+            flex: 1,
+            backgroundColor: 'rgba(0, 0, 0, 0.55)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 22,
+        },
+
+        modalCartao: {
+            width: '100%',
+            maxWidth: 400,
+            padding: 22,
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.escuro ? P.fundoBase : P.cartaoFundo,
+        },
+
+        modalIcone: {
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignSelf: 'center',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.primariaFundo,
+            marginBottom: 12,
+        },
+
+        modalTitulo: {
+            textAlign: 'center',
+            color: P.texto,
+            fontSize: 18,
+            fontFamily: 'PlusJakartaBold',
+        },
+
+        modalTexto: {
+            textAlign: 'center',
+            color: P.textoSuave,
+            fontSize: 13,
+            lineHeight: 18,
+            marginTop: 6,
+            fontFamily: 'PlusJakartaMedium',
+        },
+
+        modalInput: {
+            marginTop: 18,
+        },
+
+        modalCancelar: {
+            alignSelf: 'center',
+            marginTop: 14,
         },
 
         // ====================================================
