@@ -2,122 +2,120 @@ package com.bruno.MyFinances.Controller;
 
 import java.time.LocalDateTime;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
 
-import com.bruno.MyFinances.dto.ConfirmarCadastroRequest;
+import com.bruno.MyFinances.config.DestinoFrontend;
 import com.bruno.MyFinances.repository.TokenConfirmarEmailRepository;
-import com.bruno.MyFinances.repository.TokenLoginRepository;
 import com.bruno.MyFinances.repository.TokenRedefinirSenhaRepository;
 import com.bruno.MyFinances.repository.UsuarioRepository;
 import com.bruno.MyFinances.service.Token;
-import com.bruno.MyFinances.service.Email;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * RedirecionamentoRedefinicao
+ * Links enviados por e-mail (confirmação de cadastro e redefinição de senha).
+ * Em ambos, o usuário é identificado pelo token do link, consultado no banco.
  */
 @Controller
 @RequestMapping("/api")
 public class RedirecionamentoRedefinicao {
 
     private final TokenRedefinirSenhaRepository TokenRepositorio;
-    private final Email getEmail;
     private final UsuarioRepository UsuarioRepositorio;
     private final TokenConfirmarEmailRepository tokenCE;
     private final Token criarToken;
-    private final TokenLoginRepository tokenLoginRepositorio;
+    private final DestinoFrontend destino; // app no celular, site no computador
 
-    public RedirecionamentoRedefinicao(TokenRedefinirSenhaRepository Token, Email getEmail,  UsuarioRepository UsuarioRepositorio , TokenConfirmarEmailRepository tokenCE, Token criarToken, TokenLoginRepository tokenLoginRepositorio) {
+    public RedirecionamentoRedefinicao(TokenRedefinirSenhaRepository Token, UsuarioRepository UsuarioRepositorio,
+            TokenConfirmarEmailRepository tokenCE, Token criarToken, DestinoFrontend destino) {
         this.TokenRepositorio = Token;
-        this.getEmail = getEmail;
         this.UsuarioRepositorio = UsuarioRepositorio;
         this.tokenCE = tokenCE;
         this.criarToken = criarToken;
-        this.tokenLoginRepositorio = tokenLoginRepositorio;
+        this.destino = destino;
     }
 
+    // =========================================================
+    // LINK DO E-MAIL: REDEFINIÇÃO DE SENHA
+    // =========================================================
+    // O dono do link é descoberto pelo próprio token (consulta no banco),
+    // e não por um e-mail guardado em memória no servidor.
     @GetMapping("/redirecionamentoRedefinition")
-    public String redirecionamentoRedefinition(@RequestParam String token) {
-        System.out.println("Agora é so criar validação e redirecionamento correto");
-        LocalDateTime agora = LocalDateTime.now();
+    public String redirecionamentoRedefinition(@RequestParam String token, HttpServletRequest request) {
 
-        // link = "myfinances://redefinir-senha?token=" + token;
-        Long idEmail = UsuarioRepositorio.pegarId(getEmail.getEmailExiste());
-
+        // 1. O token existe?
         String tokenBd = TokenRepositorio.getToken(token);
-        boolean tokenUsado = TokenRepositorio.getUsado(token);
-        Long id = TokenRepositorio.getId(idEmail);
-        LocalDateTime dateTimeBd = TokenRepositorio.getDate(token);
+        if (tokenBd == null || !tokenBd.equals(token)) {
+            return destino.redirecionar(request, "/login?mensagemErro=Token%20nao%20corresponde");
+        }
 
-        if (!token.equals(tokenBd)) {   
-            return "redirect:exp://192.168.15.6:8081/--/login?mensagemErro=Token%20nao%20corresponde";
-        } else if (!agora.isBefore(dateTimeBd) || tokenUsado == true) {
-            return "redirect:exp://192.168.15.6:8081/--/login?mensagemErro=Token%20expirado";
-        } else if (token.equals(tokenBd) && agora.isBefore(dateTimeBd) && idEmail == id && tokenUsado == false) {
-            return "redirect:exp://192.168.15.6:8081/--/redefinir-senha?token=" + token;
+        // 2. Ainda é válido? (não expirou e não foi usado)
+        LocalDateTime expiracao = TokenRepositorio.getDate(token);
+        boolean usado = Boolean.TRUE.equals(TokenRepositorio.getUsado(token));
+        if (usado || expiracao == null || !LocalDateTime.now().isBefore(expiracao)) {
+            return destino.redirecionar(request, "/login?mensagemErro=Token%20expirado");
         }
-        else {
-            return "redirect:exp://192.168.15.6:8081/--/login?mensagemErro=Algo%20inesperado%20aconteceu";
+
+        // 3. O token pertence a um usuário cadastrado?
+        String emailDono = TokenRepositorio.pegarEmailToken(token);
+        if (emailDono == null || UsuarioRepositorio.pegarId(emailDono) == null) {
+            return destino.redirecionar(request, "/login?mensagemErro=Algo%20inesperado%20aconteceu");
         }
+
+        // Tudo certo: abre a tela de nova senha. A troca em si (/redefinirSenha)
+        // também é feita a partir do token.
+        return destino.redirecionar(request, "/redefinir-senha?token=" + token);
     }
 
-    
+    // =========================================================
+    // LINK DO E-MAIL: CONFIRMAÇÃO DE CADASTRO
+    // =========================================================
+    // O token do link identifica de quem é a conta. É ele que decide qual
+    // usuário é ativado — nunca o último e-mail que passou pelo servidor.
     @GetMapping("/redirecionamentoConfirmMail")
-    public String redirecionamentoConfirmMail(@RequestParam String token, @RequestParam String loginSucedido) {
-        
-        LocalDateTime agora = LocalDateTime.now();
+    public String redirecionamentoConfirmMail(@RequestParam String token, @RequestParam String loginSucedido, HttpServletRequest request) {
 
-        Long idEmail = UsuarioRepositorio.pegarId(getEmail.getEmail());
-    
-        String tokenBdCe = tokenCE.getToken(token);
-        boolean tokenUsadoCE = tokenCE.getUsado(token);
-        Long idCE = tokenCE.getId(idEmail);
-        LocalDateTime dateTimeCE = tokenCE.getDate(token);
+        // 1. O token existe?
+        String tokenBd = tokenCE.getToken(token);
+        if (tokenBd == null || !tokenBd.equals(token)) {
+            return destino.redirecionar(request, "/login?mensagemErro=Token%20nao%20corresponde");
+        }
 
-        if (!token.equals(tokenBdCe)) {   
-            return "redirect:exp://192.168.15.6:8081/--/login?mensagemErro=Token%20nao%20corresponde";
-        } else if (!agora.isBefore(dateTimeCE) || tokenUsadoCE == true) {
-            return "redirect:exp://192.168.15.6:8081/--/login?mensagemErro=Token%20expirado";
-        } else if (token.equals(tokenBdCe) && agora.isBefore(dateTimeCE) && idEmail == idCE && tokenUsadoCE == false) {
-            if (loginSucedido.equals("true")) {
-                try {
-                    tokenCE.usadoTrue(token);
-                    UsuarioRepositorio.usuarioAtivo(idEmail);
-                    String emailFormatado = UsuarioRepositorio.getEmail(idEmail);
-                        criarToken.criarTokenLogin(emailFormatado);
-                        Long id = UsuarioRepositorio.pegarId(emailFormatado);
-                        String tokenParam = tokenLoginRepositorio.getToken(id); // colocar no link e ter duas formas, uma pega o dado enviado e a outro as parametros
-                        // mandar pro pag login que vai verificar essa parte
-                    //atualizar a data de login so no front
-                    System.out.println("Criou no back-end");
-                    System.out.println(tokenParam);
-                    return "redirect:exp://192.168.15.6:8081/--/login?tokenLogin=" + tokenParam ;
-                } catch (Exception e) {
-                    e.printStackTrace(); 
-                    System.out.println("Não foi possível tornar" + getEmail.getEmail() + "ativo.");
-                    return "redirect:exp://192.168.15.6:8081/--/login?mensagemErro=Algo%20inesperado%20aconteceu";
-                } 
-            } else {
-                try {
-                tokenCE.usadoTrue(token);
-                UsuarioRepositorio.usuarioAtivo(idEmail);
-                return "redirect:exp://192.168.15.6:8081/--/login?sucessoCadastro=true";
-                } catch (Exception e) {
-                    e.printStackTrace(); 
-                    System.out.println("Não foi possível tornar" + getEmail.getEmail() + "ativo");
-                    return "redirect:exp://192.168.15.6:8081/--/login?mensagemErro=Algo%20inesperado%20aconteceu";
-                }
+        // 2. Ainda é válido? (não expirou e não foi usado)
+        LocalDateTime expiracao = tokenCE.getDate(token);
+        boolean usado = Boolean.TRUE.equals(tokenCE.getUsado(token));
+        if (usado || expiracao == null || !LocalDateTime.now().isBefore(expiracao)) {
+            return destino.redirecionar(request, "/login?mensagemErro=Token%20expirado");
+        }
+
+        // 3. Quem é o dono deste token?
+        String emailDono = tokenCE.pegarEmailToken(token);
+        Long idUsuario = emailDono == null ? null : UsuarioRepositorio.pegarId(emailDono);
+        if (idUsuario == null) {
+            return destino.redirecionar(request, "/login?mensagemErro=Algo%20inesperado%20aconteceu");
+        }
+
+        // 4. Marca o token como usado e ativa exatamente esse usuário.
+        try {
+            tokenCE.usadoTrue(token);
+            UsuarioRepositorio.usuarioAtivo(idUsuario);
+
+            if ("true".equals(loginSucedido)) {
+                // Veio do login: já entra direto, com uma sessão nova para esse usuário.
+                String tokenLogin = criarToken.criarTokenLogin(emailDono);
+                return destino.redirecionar(request, "/login?tokenLogin=" + tokenLogin);
             }
-          
-        } 
-        else {
-            return "redirect:exp://192.168.15.6:8081/--/login?mensagemErro=Algo%20inesperado%20aconteceu";
+
+            // Veio do cadastro: volta ao login com a mensagem de sucesso.
+            return destino.redirecionar(request, "/login?sucessoCadastro=true");
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            System.out.println("Não foi possível ativar o usuário de id " + idUsuario + ".");
+            return destino.redirecionar(request, "/login?mensagemErro=Algo%20inesperado%20aconteceu");
         }
     }
 }

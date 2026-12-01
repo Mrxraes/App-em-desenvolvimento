@@ -1,3 +1,4 @@
+import { API_URL } from '@/constants/api';
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -18,7 +19,7 @@ import {
 } from "react-native";
 
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import SeletorData from "@/components/SeletorData";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 
@@ -27,6 +28,7 @@ import {
     useTheme
 } from "@/context/ThemeContext";
 import type { Tema } from "@/context/ThemeContext";
+import { useSessao } from "@/context/SessaoContext";
 
 // =====================================================
 // UTILITÁRIOS DE COR (mesmos da Home)
@@ -325,12 +327,14 @@ function AddContent() {
     // =====================================================
 
     const {
-        escolha,
-        token
+        escolha
     } = useLocalSearchParams<{
         escolha?: "DESPESA" | "RECEITA";
-        token?: string;
     }>();
+
+    // O token vem só da sessão (memória + armazenamento seguro), nunca da URL.
+    const sessao = useSessao();
+    const token = sessao.token ?? undefined;
 
     // =====================================================
     // DADOS DOS INPUTS
@@ -433,7 +437,7 @@ function AddContent() {
             if (tipoLancamento === "DESPESA") {
 
                 const response = await fetch(
-                    "http://192.168.15.6:8080/api/salvarSaida",
+                    `${API_URL}/salvarSaida`,
                     {
                         method: "POST",
 
@@ -493,7 +497,7 @@ function AddContent() {
             } else if (tipoLancamento === "RECEITA") {
 
                 const response = await fetch(
-                    "http://192.168.15.6:8080/api/salvarEntrada",
+                    `${API_URL}/salvarEntrada`,
                     {
                         method: "POST",
 
@@ -844,7 +848,7 @@ function AddContent() {
 
                         {mostrarDatePicker && (
 
-                            <DateTimePicker
+                            <SeletorData
                                 value={data}
                                 mode="date"
                                 display={
@@ -1127,6 +1131,10 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
         paddingHorizontal: 22,
         paddingTop: 58,
         paddingBottom: 48,
+        // No computador o formulário fica centralizado e estreito.
+        width: "100%",
+        maxWidth: 640,
+        alignSelf: "center",
     },
 
     // CARTÃO (mesma receita da Home)
@@ -1170,6 +1178,7 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
         borderWidth: 1,
         borderColor: P.cartaoBorda,
         width: "76%",
+        maxWidth: 380, // no computador não estica pela tela toda
         padding: 24,
         borderRadius: 28,
         backgroundColor: P.popFundo,
@@ -1272,6 +1281,7 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
 
     input: {
         flex: 1,
+        minWidth: 0, // na web o <input> não encolhe sem isso
         fontFamily: "PlusJakartaMedium",
         fontSize: 15,
         color: P.texto,

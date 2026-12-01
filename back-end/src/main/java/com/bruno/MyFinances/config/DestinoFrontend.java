@@ -1,0 +1,56 @@
+package com.bruno.MyFinances.config;
+
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+/**
+ * Decide para onde mandar o usuário depois que ele clica num link do e-mail
+ * (confirmação de cadastro e redefinição de senha).
+ *
+ * O link é aberto no navegador de quem clicou. Pelo User-Agent sabemos o dispositivo:
+ * - Celular (Android, iPhone, iPad...) → app (deep link do Expo).
+ * - Computador                          → versão web do MyFinances.
+ *
+ * Os endereços podem ser trocados no application.properties, sem mexer no código:
+ *   app.frontend.url-app=exp://192.168.15.6:8081/--
+ *   app.frontend.url-web=http://localhost:8081
+ */
+@Component
+public class DestinoFrontend {
+
+    private static final Pattern CELULAR =
+            Pattern.compile("android|iphone|ipad|ipod|mobile", Pattern.CASE_INSENSITIVE);
+
+    private final String urlApp;
+    private final String urlWeb;
+
+    public DestinoFrontend(
+            @Value("${app.frontend.url-app:exp://192.168.15.6:8081/--}") String urlApp,
+            @Value("${app.frontend.url-web:http://localhost:8081}") String urlWeb) {
+        this.urlApp = semBarraNoFim(urlApp);
+        this.urlWeb = semBarraNoFim(urlWeb);
+    }
+
+    /** true se o link foi aberto num celular ou tablet. */
+    public boolean ehCelular(HttpServletRequest request) {
+        String userAgent = request.getHeader("User-Agent");
+        return userAgent != null && CELULAR.matcher(userAgent).find();
+    }
+
+    /**
+     * Monta o redirecionamento para a tela certa.
+     * @param caminho caminho da tela com a query, ex.: "/login?sucessoCadastro=true"
+     */
+    public String redirecionar(HttpServletRequest request, String caminho) {
+        String base = ehCelular(request) ? urlApp : urlWeb;
+        return "redirect:" + base + caminho;
+    }
+
+    private static String semBarraNoFim(String url) {
+        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    }
+}

@@ -1,0 +1,116 @@
+// ============================================================
+// SESSÃO DO USUÁRIO (login) — vale para celular e web
+// ============================================================
+//
+// Fonte única da verdade sobre "a pessoa está logada?":
+// 1. Ao abrir o app, lê o token salvo (cofre do celular ou localStorage da web,
+//    via services/armazenamento) e confirma no servidor se ainda é válido.
+// 2. `entrar(token)` é chamado depois do login (e-mail + senha + código):
+//    salva o token e libera as telas protegidas.
+// 3. `sair()` apaga o token e volta para a autenticação.
+//
+// O redirecionamento entre telas fica no GuardaRotas (app/_layout.tsx).
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+
+import { API_URL } from '@/constants/api';
+import * as Armazenamento from '@/services/armazenamento';
+
+const CHAVE_TOKEN = 'tokenLogin';
+
+export type StatusSessao = 'verificando' | 'autenticado' | 'anonimo';
+
+type SessaoContextType = {
+  status: StatusSessao;
+  token: string | null;
+  entrar: (token: string) => Promise<void>;
+  sair: () => Promise<void>;
+};
+
+const SessaoContext = createContext<SessaoContextType | null>(null);
+
+/** Pergunta ao servidor se o token ainda vale. `null` = não foi possível verificar. */
+async function validarNoServidor(token: string): Promise<boolean | null> {
+  try {
+    const response = await fetch(`${API_URL}/validarTokenLogin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    if (!response.ok) return null;
+    const resposta = await response.json();
+    return resposta?.tokenValido === true;
+  } catch (erro) {
+    console.error('Não foi possível validar a sessão:', erro);
+    return null;
+  }
+}
+
+export function SessaoProvider({ children }: { children: ReactNode }) {
+  const [status, setStatus] = useState<StatusSessao>('verificando');
+  const [token, setToken] = useState<string | null>(null);
+
+  // Verificação inicial: existe token salvo e ele ainda é válido?
+  useEffect(() => {
+    let ativo = true;
+
+    (async () => {
+      let salvo: string | null = null;
+      try {
+        salvo = await Armazenamento.getItemAsync(CHAVE_TOKEN);
+      } catch (erro) {
+        console.error('Erro ao recuperar token:', erro);
+      }
+
+      if (!salvo || salvo.trim() === '') {
+        if (ativo) setStatus('anonimo');
+        return;
+      }
+
+      const valido = await validarNoServidor(salvo);
+      if (!ativo) return;
+
+      if (valido) {
+        setToken(salvo);
+        setStatus('autenticado');
+        return;
+      }
+
+      // Recusado pelo servidor (expirado/revogado): apaga. Se o servidor só estava
+      // fora do ar (null), mantém o token salvo para tentar de novo depois.
+      if (valido === false) {
+        await Armazenamento.deleteItemAsync(CHAVE_TOKEN).catch(() => {});
+      }
+      setStatus('anonimo');
+    })();
+
+    return () => {
+      ativo = false;
+    };
+  }, []);
+
+  const entrar = useCallback(async (novoToken: string) => {
+    await Armazenamento.setItemAsync(CHAVE_TOKEN, novoToken);
+    setToken(novoToken);
+    setStatus('autenticado');
+  }, []);
+
+  const sair = useCallback(async () => {
+    await Armazenamento.deleteItemAsync(CHAVE_TOKEN).catch(() => {});
+    setToken(null);
+    setStatus('anonimo');
+  }, []);
+
+  const valor = useMemo(() => ({ status, token, entrar, sair }), [status, token, entrar, sair]);
+
+  return <SessaoContext.Provider value={valor}>{children}</SessaoContext.Provider>;
+}
+
+export function useSessao(): SessaoContextType {
+  const contexto = useContext(SessaoContext);
+  if (!contexto) {
+    throw new Error('useSessao precisa estar dentro de <SessaoProvider>.');
+  }
+  return contexto;
+}

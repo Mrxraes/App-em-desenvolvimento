@@ -1,3 +1,4 @@
+import { API_URL } from '@/constants/api';
 // ============================================================
 // IMPORTS
 // ============================================================
@@ -428,7 +429,7 @@ export default function SolicitarRedefinicao() {
         try {
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/socilitarRedefinicao',
+                `${API_URL}/socilitarRedefinicao`,
                 {
                     method: 'POST',
 
@@ -801,6 +802,7 @@ function criarEstilos(P: Paleta) {
 
         input: {
             flex: 1,
+            minWidth: 0, // na web o <input> não encolhe sem isso
             color: P.texto,
             fontFamily: 'PlusJakartaMedium',
             fontSize: 14,

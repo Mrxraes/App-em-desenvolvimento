@@ -23,7 +23,6 @@ public class Email {
     private String mensagemParam;
     private boolean valida;
     private String emailExistente;
-    private String emailRun;
     private Boolean perfilAtivo;
 
     public void resultado(boolean valida, String existe, String mensagem, Boolean perfilAtivo) {
@@ -129,13 +128,6 @@ public class Email {
 //request.getCodigo() -- Entender esse codigo e corrijir para que receba e valide o codigo, o envio deve ficar responsavel pelo LOGIN
    
 
-     public void setEmail(String email) {
-        this.emailRun = email;
-    }
-
-    public String getEmail() {
-        return emailRun;
-    }
 
     
 }

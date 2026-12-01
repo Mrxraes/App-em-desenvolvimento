@@ -1,7 +1,9 @@
+import { API_BASE_URL as API_URL } from '@/constants/api';
 import { useTheme } from '../../context/ThemeContext';
 import type { Tema } from '../../context/ThemeContext';
+import { useSessao } from '../../context/SessaoContext';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import {
   ReactNode,
   createContext,
@@ -18,6 +20,7 @@ import {
   Animated,
   Dimensions,
   Easing,
+  Platform,
   Pressable,
   ScrollView,
   StyleProp,
@@ -28,13 +31,12 @@ import {
   ViewStyle,
 } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import SeletorData from '@/components/SeletorData';
 import { useFonts } from '@expo-google-fonts/poppins';
 import { useData } from '../../context/DataContext';
 import ChatFinanceiro from '../../components/ChatFinanceiro';
 import NumeroAnimado from '../../components/NumeroAnimado';
 
-const API_URL = 'http://192.168.15.6:8080';
 
 /* ───────────────────────── TIPOS ───────────────────────── */
 type CoresTema = {
@@ -498,6 +500,18 @@ function Mescla({
 const CirculoAnimado = Animated.createAnimatedComponent(Circle);
 
 /**
+ * Gira um elemento do SVG em volta de (cx, cy).
+ * - Celular: rotation + origin (como sempre foi).
+ * - Web: o react-native-svg converte `origin` no atributo "transform-origin", que o React
+ *   rejeita; então usamos o transform padrão do SVG, rotate(ângulo cx cy), que faz o mesmo giro.
+ */
+function girarEmVolta(angulo: number, cx: number, cy: number) {
+  return Platform.OS === 'web'
+    ? { transform: `rotate(${angulo} ${cx} ${cy})` }
+    : { rotation: angulo, origin: `${cx}, ${cy}` };
+}
+
+/**
  * Um único traço luminoso: mostra quanto do que entrou já foi usado.
  * Na entrada da tela uma faísca percorre o anel e o desenha; ao terminar,
  * o ponto de luz fica parado na ponta. Com várias cores (tema colorido) o traço
@@ -575,8 +589,7 @@ function AnelLuz({
                 opacity={intensidadeBrilho}
                 strokeDasharray={`${p.comprimento} ${circunferencia}`}
                 strokeDashoffset={deslocamento(p)}
-                rotation={p.rotacao}
-                origin={`${centro}, ${centro}`}
+                {...girarEmVolta(p.rotacao, centro, centro)}
               />
             ))}
           </Svg>
@@ -599,8 +612,7 @@ function AnelLuz({
               opacity={visivel(p)}
               strokeDasharray={`${p.comprimento} ${circunferencia}`}
               strokeDashoffset={deslocamento(p)}
-              rotation={p.rotacao}
-              origin={`${centro}, ${centro}`}
+              {...girarEmVolta(p.rotacao, centro, centro)}
             />
           ))}
       </Svg>
@@ -636,8 +648,10 @@ export default function HomeScreen() {
   const styles = useMemo(() => criarEstilos(P), [P]);
   const visual = useMemo(() => ({ P, styles }), [P, styles]);
 
-  const { token } = useLocalSearchParams<{ token?: string | string[] }>();
-  const tokenAtual = Array.isArray(token) ? token[0] : token;
+  // O token vem só da sessão (memória + armazenamento seguro), nunca da URL.
+  const sessao = useSessao();
+
+  const tokenAtual = sessao.token ?? undefined;
 
   const [nameUser, setNameUser] = useState('');
   const [entradasValorTotal, setEntradasValorTotal] = useState('0');
@@ -786,23 +800,23 @@ export default function HomeScreen() {
 
   /* ───── Navegação ───── */
   function adicionarDespesa() {
-    router.push({ pathname: '/Add', params: { escolha: 'DESPESA', token: tokenAtual } });
+    router.push({ pathname: '/Add', params: { escolha: 'DESPESA' } });
   }
 
   function adicionarReceita() {
-    router.push({ pathname: '/Add', params: { escolha: 'RECEITA', token: tokenAtual } });
+    router.push({ pathname: '/Add', params: { escolha: 'RECEITA' } });
   }
 
   function verTodasMovimentacoes() {
-    router.push({ pathname: '/Transacoes', params: { token: tokenAtual } });
+    router.push('/Transacoes');
   }
 
   function relatorios() {
-    router.push({ pathname: '/Relatorios', params: { token: tokenAtual } });
+    router.push('/Relatorios');
   }
 
   function gerenciarTransacoes() {
-    router.push({ pathname: '/Transacoes', params: { token: tokenAtual, modoGerenciamento: 'true' } });
+    router.push({ pathname: '/Transacoes', params: { modoGerenciamento: 'true' } });
   }
 
   function selecionarData(event: { type: string }, selectedDate?: Date) {
@@ -876,7 +890,7 @@ export default function HomeScreen() {
           </View>
 
           {mostrarPicker && (
-            <DateTimePicker
+            <SeletorData
               value={dataReferencia}
               mode="date"
               display="default"
@@ -1072,7 +1086,8 @@ function criarEstilos(P: Paleta) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: P.fundoBase },
     loadingScreen: { alignItems: 'center', justifyContent: 'center' },
-    scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48 },
+    // No computador o conteúdo fica centralizado com largura máxima (no celular não muda nada).
+    scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48, width: '100%', maxWidth: 960, alignSelf: 'center' },
 
     cartao: {
       borderRadius: 28,

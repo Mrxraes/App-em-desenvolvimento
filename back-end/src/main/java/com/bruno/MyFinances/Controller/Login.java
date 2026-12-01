@@ -116,7 +116,7 @@ import java.util.ArrayList;
 
                 }
                 setEmailLogin(validarEmail.getEmailExiste());
-                validarEmail.setEmail(emailFormatado); 
+                // O e-mail não é mais guardado em memória: a confirmação identifica o usuário pelo token do link.
                 
             
 

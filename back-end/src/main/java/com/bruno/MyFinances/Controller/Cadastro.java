@@ -144,7 +144,7 @@ public class Cadastro {
                 } else {
                     mensagemEmail = "Algo inesperado aconteceu...";
                 }
-            validarEmail.setEmail(email);
+            // O e-mail não é mais guardado em memória: a confirmação identifica o usuário pelo token do link.
                  
             senha = request.getSenha();
             senhaConfirm = request.getSenhaConfirm();

@@ -1,3 +1,4 @@
+import { API_URL } from '@/constants/api';
 // ============================================================
 // IMPORTS
 // ============================================================
@@ -575,7 +576,7 @@ export default function Cadastro() {
         try {
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/cadastro',
+                `${API_URL}/cadastro`,
                 {
                     method: 'POST',
 
@@ -1099,6 +1100,7 @@ function criarEstilos(P: Paleta) {
 
         input: {
             flex: 1,
+            minWidth: 0, // na web o <input> não encolhe sem isso
             fontFamily: 'PlusJakartaMedium',
             fontSize: 14,
             color: P.texto,

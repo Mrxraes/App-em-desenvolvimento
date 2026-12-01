@@ -4,6 +4,8 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+
+import { useDesktop } from '@/hooks/use-desktop';
 import { ComponentProps, ComponentRef, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -211,6 +213,7 @@ export default function ChatFinanceiro({
   pagina,
 }: Props) {
   const estilos = useMemo(() => criarEstilos(P), [P]);
+  const desktop = useDesktop();
 
   const [mensagens, setMensagens] = useState<Mensagem[]>([MENSAGEM_INICIAL]);
   const [texto, setTexto] = useState('');
@@ -335,8 +338,21 @@ export default function ChatFinanceiro({
   const ultimaDoBot = [...mensagens].reverse().find((m) => m.autor === 'bot')?.id;
 
   return (
-    <Modal visible={visivel} animationType="slide" onRequestClose={aoFechar} statusBarTranslucent>
-      <View style={estilos.container}>
+    <Modal
+      visible={visivel}
+      // Computador: painel lateral à direita sobre um fundo escurecido.
+      // Celular: tela cheia deslizando de baixo.
+      transparent={desktop}
+      animationType={desktop ? 'fade' : 'slide'}
+      onRequestClose={aoFechar}
+      statusBarTranslucent
+    >
+      <View style={desktop ? estilos.fundoDesktop : estilos.teclado}>
+      {desktop && (
+        <Pressable style={estilos.teclado} onPress={aoFechar} accessibilityLabel="Fechar conversa" />
+      )}
+      {/* Computador: só o estilo do painel (sem o flex: 1 da tela cheia, que esticaria o painel). */}
+      <View style={desktop ? estilos.painelDesktop : estilos.container}>
         {/* Tema colorido: brilhos suaves no topo + faixa de espectro */}
         {P.colorido && (
           <>
@@ -358,7 +374,7 @@ export default function ChatFinanceiro({
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           {/* ───── CABEÇALHO ───── */}
-          <View style={estilos.cabecalho}>
+          <View style={[estilos.cabecalho, desktop && estilos.cabecalhoDesktop]}>
             <Pressable
               onPress={aoFechar}
               style={estilos.botaoFechar}
@@ -366,7 +382,7 @@ export default function ChatFinanceiro({
               accessibilityRole="button"
               accessibilityLabel="Fechar conversa"
             >
-              <Ionicons name="chevron-down" size={22} color={P.texto} />
+              <Ionicons name={desktop ? 'close' : 'chevron-down'} size={22} color={P.texto} />
             </Pressable>
 
             <View style={estilos.cabecalhoTextos}>
@@ -517,6 +533,7 @@ export default function ChatFinanceiro({
           </View>
         </KeyboardAvoidingView>
       </View>
+      </View>
     </Modal>
   );
 }
@@ -531,6 +548,28 @@ function criarEstilos(P: PaletaChat) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: P.fundoBase },
     teclado: { flex: 1 },
+
+    /* Computador: painel lateral */
+    fundoDesktop: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.45)' },
+    // Sem a propriedade "flex": na web, flex: 0 vira "flex: 0 1 0%" e a base 0% anula a
+    // largura — o painel sumia e só o fundo escuro aparecia. Aqui tudo é explícito.
+    painelDesktop: {
+      flexGrow: 0,
+      flexShrink: 0,
+      flexBasis: 440,
+      width: 440,
+      maxWidth: '100%',
+      alignSelf: 'stretch',
+      backgroundColor: P.fundoBase,
+      overflow: 'hidden',
+      borderLeftWidth: 1,
+      borderLeftColor: P.cartaoBorda,
+      shadowColor: '#000000',
+      shadowOpacity: 0.3,
+      shadowRadius: 24,
+      shadowOffset: { width: -6, height: 0 },
+    },
+    cabecalhoDesktop: { paddingTop: 24 },
 
     /* Detalhes do tema colorido */
     faixa: { position: 'absolute', top: 0, left: 0, right: 0, height: 3, zIndex: 1 },

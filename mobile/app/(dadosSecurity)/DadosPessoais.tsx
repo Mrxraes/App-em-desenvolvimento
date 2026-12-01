@@ -1,3 +1,4 @@
+import { API_URL } from '@/constants/api';
 // ============================================================
 // IMPORTS
 // ============================================================
@@ -21,7 +22,7 @@ import {
     View,
 } from "react-native";
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
-import * as SecureStore from "expo-secure-store";
+import * as Armazenamento from "@/services/armazenamento";
 
 import { useTheme } from "@/context/ThemeContext";
 import type { Tema } from "@/context/ThemeContext";
@@ -31,7 +32,6 @@ import type { Tema } from "@/context/ThemeContext";
 // CONSTANTES E TIPOS
 // ============================================================
 
-const API_URL = "http://192.168.15.6:8080/api";
 
 type DadosPessoaisResponse = {
     nome: string;
@@ -582,7 +582,7 @@ export default function DadosPessoais() {
 
             const inicializar = async () => {
 
-                const tokenSalvo = await SecureStore.getItemAsync("tokenLogin");
+                const tokenSalvo = await Armazenamento.getItemAsync("tokenLogin");
 
                 if (!ativo) return;
 
@@ -1637,6 +1637,10 @@ function criarEstilos(P: Paleta) {
             paddingHorizontal: 18,
             paddingTop: 18,
             paddingBottom: 32,
+            // No computador o conteúdo fica centralizado com largura confortável.
+            width: "100%",
+            maxWidth: 720,
+            alignSelf: "center",
         },
 
         /* Faixa colorida fina (só no tema colorido) */
@@ -1791,6 +1795,10 @@ function criarEstilos(P: Paleta) {
         },
 
         modalContainer: {
+            // No computador o modal fica centralizado com largura confortável.
+            width: "100%",
+            maxWidth: 460,
+            alignSelf: "center",
             backgroundColor: P.modalSolido,
             borderRadius: 28,
             padding: 22,
@@ -1962,6 +1970,7 @@ function criarEstilos(P: Paleta) {
 
         senhaInput: {
             flex: 1,
+            minWidth: 0, // na web o <input> não encolhe sem isso
             color: P.texto,
             fontFamily: "PlusJakartaMedium",
             fontSize: 14,

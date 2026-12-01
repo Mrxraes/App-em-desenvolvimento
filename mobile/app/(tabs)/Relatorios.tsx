@@ -1,3 +1,4 @@
+import { API_BASE_URL as API_URL } from '@/constants/api';
 import { useData } from "@/context/DataContext";
 import { useTheme } from "@/context/ThemeContext";
 import type { Tema } from "@/context/ThemeContext";
@@ -18,6 +19,7 @@ import {
     Animated,
     Dimensions,
     Easing,
+    Platform,
     Pressable,
     ScrollView,
     StyleProp,
@@ -38,9 +40,9 @@ import Svg, {
     Stop,
     Text as SvgText,
 } from "react-native-svg";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import SeletorData from "@/components/SeletorData";
 import { useFonts } from "@expo-google-fonts/poppins";
-import * as SecureStore from "expo-secure-store";
+import * as Armazenamento from "@/services/armazenamento";
 
 /* ───────────────────────── TIPOS ───────────────────────── */
 type entradasDados = {
@@ -114,7 +116,6 @@ type Espectro = {
     pink: string;
 };
 
-const API_URL = "http://192.168.15.6:8080";
 
 const MESES_ABREV = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 const MESES_LONGO = [
@@ -796,6 +797,18 @@ function Mescla({
 /* ───────────────────────── ANEL DE LUZ POR CATEGORIAS ───────────────────────── */
 const CirculoAnimado = Animated.createAnimatedComponent(Circle);
 
+/**
+ * Gira um elemento do SVG em volta de (cx, cy).
+ * - Celular: rotation + origin (como sempre foi).
+ * - Web: o react-native-svg converte `origin` no atributo "transform-origin", que o React
+ *   rejeita; então usamos o transform padrão do SVG, rotate(ângulo cx cy), que faz o mesmo giro.
+ */
+function girarEmVolta(angulo: number, cx: number, cy: number) {
+    return Platform.OS === "web"
+        ? { transform: `rotate(${angulo} ${cx} ${cy})` }
+        : { rotation: angulo, origin: `${cx}, ${cy}` };
+}
+
 type Segmento = { nome: string; valor: number; cor: string };
 
 /**
@@ -940,8 +953,7 @@ function AnelCategorias({
                                 opacity={intensidadeBrilho}
                                 strokeDasharray={`${p.comprimento} ${circunferencia}`}
                                 strokeDashoffset={deslocamento(p)}
-                                rotation={p.rotacao}
-                                origin={`${centro}, ${centro}`}
+                                {...girarEmVolta(p.rotacao, centro, centro)}
                             />
                         ))}
                     </Svg>
@@ -964,8 +976,7 @@ function AnelCategorias({
                             opacity={visivel(p)}
                             strokeDasharray={`${p.comprimento} ${circunferencia}`}
                             strokeDashoffset={deslocamento(p)}
-                            rotation={p.rotacao}
-                            origin={`${centro}, ${centro}`}
+                            {...girarEmVolta(p.rotacao, centro, centro)}
                         />
                     ))}
             </Svg>
@@ -1235,20 +1246,41 @@ function GraficoEvolucao({
                         </SvgText>
                     ))}
 
-                    {/* toque: escolhe o mês */}
-                    {linhas.map((_, i) => (
-                        <Rect
-                            key={`t${i}`}
-                            x={pad.l + slot * i}
-                            y={0}
-                            width={slot}
-                            height={altura}
-                            fill="transparent"
-                            onPress={() => onSelecionar(i)}
-                        />
-                    ))}
+                    {/* toque: escolhe o mês (celular). Na web, ver as áreas clicáveis abaixo. */}
+                    {Platform.OS !== "web" &&
+                        linhas.map((_, i) => (
+                            <Rect
+                                key={`t${i}`}
+                                x={pad.l + slot * i}
+                                y={0}
+                                width={slot}
+                                height={altura}
+                                fill="transparent"
+                                onPress={() => onSelecionar(i)}
+                            />
+                        ))}
                 </Svg>
             )}
+
+            {/* Web: o onPress dentro do SVG vira eventos de toque que o navegador não conhece
+                (aviso "onResponderTerminate"). Aqui usamos áreas clicáveis normais por cima de cada mês. */}
+            {largura > 0 &&
+                Platform.OS === "web" &&
+                linhas.map((l, i) => (
+                    <Pressable
+                        key={`tw${i}`}
+                        onPress={() => onSelecionar(i)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Selecionar ${l.mes}`}
+                        style={{
+                            position: "absolute",
+                            left: pad.l + slot * i,
+                            top: 0,
+                            width: slot,
+                            height: altura,
+                        }}
+                    />
+                ))}
         </View>
     );
 }
@@ -1425,7 +1457,7 @@ export default function Relatorios() {
         useCallback(() => {
             let ativo = true;
 
-            SecureStore.getItemAsync("tokenLogin")
+            Armazenamento.getItemAsync("tokenLogin")
                 .then((tokenSalvo) => {
                     if (!ativo) return;
 
@@ -1475,7 +1507,7 @@ export default function Relatorios() {
 
     // Lembra qual visão da evolução o usuário prefere.
     useEffect(() => {
-        SecureStore.getItemAsync(CHAVE_VISAO)
+        Armazenamento.getItemAsync(CHAVE_VISAO)
             .then((salvo) => {
                 if (salvo && MODOS_VISAO.some((m) => m.id === salvo)) {
                     setModoVisao(salvo as ModoVisao);
@@ -1486,7 +1518,7 @@ export default function Relatorios() {
 
     function escolherVisao(modo: ModoVisao) {
         setModoVisao(modo);
-        SecureStore.setItemAsync(CHAVE_VISAO, modo).catch(() => {});
+        Armazenamento.setItemAsync(CHAVE_VISAO, modo).catch(() => {});
     }
 
     //////////////////
@@ -1827,7 +1859,7 @@ export default function Relatorios() {
                 </Cartao>
 
                 {mostrarPicker && (
-                    <DateTimePicker
+                    <SeletorData
                         value={dataReferencia}
                         mode="date"
                         display="default"
@@ -2342,7 +2374,8 @@ function criarEstilos(P: Paleta) {
     return StyleSheet.create({
         container: { flex: 1, backgroundColor: P.fundoBase },
         loadingScreen: { alignItems: "center", justifyContent: "center" },
-        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48 },
+        // No computador o conteúdo fica centralizado com largura máxima (no celular não muda nada).
+        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48, width: "100%", maxWidth: 960, alignSelf: "center" },
 
         /* Botão do consultor financeiro (chat) — igual ao da Home */
         botaoConsultor: {

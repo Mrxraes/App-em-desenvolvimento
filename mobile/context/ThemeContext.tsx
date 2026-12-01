@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 
 import { useColorScheme } from 'react-native';
 
-import * as SecureStore from 'expo-secure-store';
+import * as Armazenamento from '@/services/armazenamento';
 
 import {
     LightColors,
@@ -123,7 +123,7 @@ export function ThemeProvider({
         try {
 
             const temaSalvo: string | null =
-                await SecureStore.getItemAsync('temaAplicativo');
+                await Armazenamento.getItemAsync('temaAplicativo');
 
             // Preferência salva tem prioridade.
             if (validarTema(temaSalvo)) {
@@ -186,7 +186,7 @@ export function ThemeProvider({
 
         try {
 
-            await SecureStore.setItemAsync(
+            await Armazenamento.setItemAsync(
                 'temaAplicativo',
                 temaValidado
             );

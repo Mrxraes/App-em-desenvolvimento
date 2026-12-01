@@ -1,3 +1,5 @@
+import { API_BASE_URL, API_URL } from '@/constants/api';
+import ChatFinanceiro from '@/components/ChatFinanceiro';
 import React, {
     ReactNode,
     useCallback,
@@ -27,15 +29,14 @@ import {
 
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import SeletorData from "@/components/SeletorData";
 import { useFonts } from "@expo-google-fonts/poppins";
-import * as SecureStore from "expo-secure-store";
+import { useSessao } from "@/context/SessaoContext";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useTheme } from "@/context/ThemeContext";
 import type { Tema } from "@/context/ThemeContext";
 import NumeroAnimado from "@/components/NumeroAnimado";
 
-const API_URL = "http://192.168.15.6:8080/api";
 
 /* ───────────────────────── TIPOS ───────────────────────── */
 type Movimentacao = {
@@ -603,10 +604,8 @@ function LinhaDetalhe({
 /* ───────────────────────── TELA ───────────────────────── */
 export default function Transacoes() {
     const {
-        token: tokenParametro,
         modoGerenciamento: modoGerenciamentoParametro,
     } = useLocalSearchParams<{
-        token?: string;
         modoGerenciamento?: string;
     }>();
 
@@ -625,7 +624,10 @@ export default function Transacoes() {
         PlusJakartaSemiBold: require("../../assets/fonts/PlusJakartaSans-SemiBold.ttf"),
     });
 
-    const [token, setToken] = useState<string | null>(null);
+    // O token vem só da sessão (memória + armazenamento seguro), nunca da URL.
+    const { token } = useSessao();
+
+    const [chatAberto, setChatAberto] = useState(false);
 
     const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
 
@@ -672,24 +674,8 @@ export default function Transacoes() {
     const [mostrarSeletorHora, setMostrarSeletorHora] = useState(false);
 
     useEffect(() => {
-        async function carregarToken() {
-            if (tokenParametro) {
-                setToken(String(tokenParametro));
-                return;
-            }
-
-            try {
-                const tokenSalvo = await SecureStore.getItemAsync("tokenLogin");
-                setToken(tokenSalvo);
-            } catch (erro) {
-                console.error("Erro ao recuperar token:", erro);
-                setToken(null);
-            }
-        }
-
-        carregarToken();
         setarModoGerenciamento();
-    }, [tokenParametro, modoGerenciamentoParametro]);
+    }, [modoGerenciamentoParametro]);
 
     const buscarMovimentacoes = useCallback(async () => {
         if (!token) {
@@ -1161,7 +1147,7 @@ export default function Transacoes() {
                 </View>
 
                 {mostrarSeletorData && (
-                    <DateTimePicker
+                    <SeletorData
                         value={novaData}
                         mode="date"
                         display={Platform.OS === "ios" ? "spinner" : "default"}
@@ -1171,7 +1157,7 @@ export default function Transacoes() {
                 )}
 
                 {mostrarSeletorHora && (
-                    <DateTimePicker
+                    <SeletorData
                         value={novaData}
                         mode="time"
                         is24Hour
@@ -1333,6 +1319,25 @@ export default function Transacoes() {
             <FundoBrilho P={P} />
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={estilos.scrollContent}>
+                {/* ───── CONSULTOR FINANCEIRO (abre o chat) ───── */}
+                <Pressable
+                    style={estilos.botaoConsultor}
+                    onPress={() => setChatAberto(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Conversar com o consultor financeiro"
+                >
+                    {P.colorido && (
+                        <Mescla id="botaoConsultor" cores={P.mesclaPrimaria} opacidade={0.12} direcao="horizontal" />
+                    )}
+                    <View style={estilos.botaoConsultorIcone}>
+                        <Ionicons name="sparkles" size={18} color={P.primaria} />
+                    </View>
+                    <Text style={estilos.botaoConsultorTexto} numberOfLines={1}>
+                        Converse com seu consultor financeiro
+                    </Text>
+                    <Ionicons name="chevron-forward" size={18} color={P.textoSuave} />
+                </Pressable>
+
                 {/* ───── TOPO: título + gerenciar ───── */}
                 <View style={estilos.topo}>
                     <View style={estilos.topoTextos}>
@@ -1557,6 +1562,16 @@ export default function Transacoes() {
                     </View>
                 </View>
             </Modal>
+
+            <ChatFinanceiro
+                visivel={chatAberto}
+                aoFechar={() => setChatAberto(false)}
+                P={P}
+                apiUrl={API_BASE_URL}
+                token={token ?? undefined}
+                dataReferencia={dataSelecionada}
+                pagina="transacoes"
+            />
         </View>
     );
 }
@@ -1566,7 +1581,33 @@ function criarEstilos(P: Paleta) {
     return StyleSheet.create({
         container: { flex: 1, backgroundColor: P.fundoBase },
         loadingScreen: { alignItems: "center", justifyContent: "center" },
-        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48 },
+        // No computador o conteúdo fica centralizado com largura máxima (no celular não muda nada).
+        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48, width: "100%", maxWidth: 960, alignSelf: "center" },
+
+        /* Botão do consultor financeiro (chat) — igual ao da Home */
+        botaoConsultor: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            minHeight: 52,
+            paddingLeft: 8,
+            paddingRight: 16,
+            marginBottom: 22,
+            borderRadius: 26,
+            backgroundColor: P.cartaoFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            overflow: "hidden",
+        },
+        botaoConsultorIcone: {
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: P.primariaFundo,
+        },
+        botaoConsultorTexto: { flex: 1, fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.textoSuave },
 
         cartao: {
             borderRadius: 28,
@@ -1680,7 +1721,8 @@ function criarEstilos(P: Paleta) {
 
         /* Modal */
         modalFundo: { flex: 1, backgroundColor: P.overlay, justifyContent: "center", padding: 18 },
-        modalCentralizador: { width: "100%", maxHeight: "90%", alignSelf: "center", justifyContent: "center" },
+        // maxWidth: no computador o modal fica centralizado em vez de esticar pela tela toda.
+        modalCentralizador: { width: "100%", maxWidth: 560, maxHeight: "90%", alignSelf: "center", justifyContent: "center" },
         modalCartao: {
             width: "100%",
             maxHeight: "100%",

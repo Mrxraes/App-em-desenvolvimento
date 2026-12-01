@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 
-import * as SecureStore from 'expo-secure-store';
+import { useSessao } from '@/context/SessaoContext';
 
 import { LightColors, DarkColors, RainbowColors } from '@/constants/Colors';
 import { useTheme, type Tema, type ThemeColors } from '../../context/ThemeContext';
@@ -410,6 +410,7 @@ function ItemConfiguracao({
 export default function Configuracoes() {
 
     const contextoTema = useTheme();
+    const { sair } = useSessao();
 
     // Tema atual: qualquer valor inválido, null ou undefined usa o escuro.
     const tema: Tema = ehTemaValido(contextoTema.tema) ? contextoTema.tema : 'escuro';
@@ -473,8 +474,8 @@ export default function Configuracoes() {
         setModalSair(false);
 
         try {
-            await SecureStore.deleteItemAsync('tokenLogin');
-            router.replace('/(auth)/login');
+            // Apaga o token e encerra a sessão; o GuardaRotas (app/_layout.tsx) leva para o login.
+            await sair();
         } catch (error) {
             Alert.alert('Erro', 'Não foi possível sair da sua conta.');
         }
@@ -895,7 +896,8 @@ export default function Configuracoes() {
 function criarEstilos(P: Paleta) {
     return StyleSheet.create({
         container: { flex: 1, backgroundColor: P.fundoBase },
-        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48 },
+        // No computador o conteúdo fica centralizado com largura máxima (no celular não muda nada).
+    scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48, width: '100%', maxWidth: 960, alignSelf: 'center' },
 
         cartao: {
             borderRadius: 28,
@@ -1028,6 +1030,7 @@ function criarEstilos(P: Paleta) {
         },
         modalCartao: {
             width: '100%',
+            maxWidth: 420, // no computador não estica pela tela toda
             backgroundColor: P.superficie,
             borderRadius: 28,
             borderWidth: 1,

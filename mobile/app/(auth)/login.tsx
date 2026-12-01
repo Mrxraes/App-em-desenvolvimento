@@ -1,3 +1,4 @@
+import { API_URL } from '@/constants/api';
 // ============================================================
 // IMPORTS
 // ============================================================
@@ -22,7 +23,7 @@ import {
 } from 'react-native';
 
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import * as SecureStore from 'expo-secure-store';
+import * as Armazenamento from '@/services/armazenamento';
 
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from '@expo-google-fonts/poppins';
@@ -30,6 +31,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { useTheme } from '@/context/ThemeContext';
 import type { Tema } from '@/context/ThemeContext';
+import { useSessao } from '@/context/SessaoContext';
 
 // ============================================================
 // TIPOS
@@ -943,6 +945,8 @@ export default function Login() {
     // PARÂMETROS DA ROTA
     // ========================================================
 
+    const { entrar } = useSessao();
+
     const {
         mensagemErro,
         sucessoRedefinicao,
@@ -1094,7 +1098,7 @@ export default function Login() {
 
             console.log('Token login criado no celular');
 
-            await SecureStore.setItemAsync(
+            await Armazenamento.setItemAsync(
                 'tokenLogin',
                 tokenLogin
             );
@@ -1118,7 +1122,7 @@ export default function Login() {
 
         try {
 
-            const token = await SecureStore.getItemAsync(
+            const token = await Armazenamento.getItemAsync(
                 'tokenLogin'
             );
 
@@ -1135,7 +1139,7 @@ export default function Login() {
             }
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/validarTokenLogin',
+                `${API_URL}/validarTokenLogin`,
                 {
                     method: 'POST',
 
@@ -1160,14 +1164,8 @@ export default function Login() {
 
             if (tokenValido) {
 
-                router.replace({
-                    pathname: '../(tabs)',
-
-                    params: {
-                        token: token
-                    },
-
-                });
+                // Libera a sessão; o GuardaRotas (app/_layout.tsx) leva para as abas.
+                await entrar(token);
 
             }
 
@@ -1248,7 +1246,7 @@ export default function Login() {
         try {
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/login',
+                `${API_URL}/login`,
                 {
                     method: 'POST',
 
@@ -1851,6 +1849,7 @@ function criarEstilos(P: Paleta) {
 
         input: {
             flex: 1,
+            minWidth: 0, // na web o <input> não encolhe sem isso
             color: P.texto,
             fontFamily: 'PlusJakartaMedium',
             fontSize: 14,

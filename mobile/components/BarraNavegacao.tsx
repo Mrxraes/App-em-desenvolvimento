@@ -7,12 +7,12 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import type { BottomTabBarProps, BottomTabViewRoute } from 'expo-router/build/layouts/Tabs';
-import * as SecureStore from 'expo-secure-store';
 import { ComponentProps, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/context/ThemeContext';
+import { useDesktop } from '@/hooks/use-desktop';
 
 // ============================================================
 // TIPOS E CONSTANTES
@@ -63,6 +63,7 @@ function vibrar() {
 export default function BarraNavegacao({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
   const { Colors, tema } = useTheme();
   const insets = useSafeAreaInsets();
+  const desktop = useDesktop();
 
   const [menuAberto, setMenuAberto] = useState(false);
   const animacao = useRef(new Animated.Value(0)).current;
@@ -101,22 +102,29 @@ export default function BarraNavegacao({ state, descriptors, emitter, navigateTo
     setMenuAberto((aberto) => !aberto);
   }
 
-  async function novoLancamento(escolha: TipoLancamento) {
+  function novoLancamento(escolha: TipoLancamento) {
     setMenuAberto(false);
+    // O token vem da sessão dentro da tela Add (não vai pela URL, que fica visível na web).
+    router.push({ pathname: '/Add', params: { escolha } });
+  }
 
-    const rotaInicio = state.routes.find((r) => r.name === 'index');
-    const parametro = (rotaInicio?.params as { token?: string | string[] } | undefined)?.token;
-    let token = Array.isArray(parametro) ? parametro[0] : parametro;
-
-    if (!token) {
-      token = (await SecureStore.getItemAsync('tokenLogin').catch(() => null)) ?? undefined;
-    }
-
-    router.push({ pathname: '/Add', params: { escolha, token } });
+  // ───── Computador: menu lateral à esquerda ─────
+  if (desktop) {
+    return (
+      <MenuLateral
+        state={state}
+        descriptors={descriptors}
+        aoPressionarAba={aoPressionarAba}
+        aoLongPressionarAba={(rota) => emitter.emit({ type: 'tabLongPress', target: rota.key })}
+        novoLancamento={novoLancamento}
+        gradiente={gradiente}
+        escuro={tema === 'escuro'}
+      />
+    );
   }
 
   // ───── Abas ─────
-  const renderizarAba = (rota: BottomTabViewRoute, indice: number) => {
+  const renderizarAba =(rota: BottomTabViewRoute, indice: number) => {
     const { options } = descriptors[rota.key];
     const selecionada = state.index === indice;
     const rotulo = typeof options.title === 'string' ? options.title : rota.name;
@@ -251,6 +259,246 @@ export default function BarraNavegacao({ state, descriptors, emitter, navigateTo
       </Modal>
     </View>
   );
+}
+
+// ============================================================
+// MENU LATERAL (COMPUTADOR)
+// ============================================================
+
+type PropsMenuLateral = {
+  state: BottomTabBarProps['state'];
+  descriptors: BottomTabBarProps['descriptors'];
+  aoPressionarAba: (rota: BottomTabViewRoute, selecionada: boolean) => void;
+  aoLongPressionarAba: (rota: BottomTabViewRoute) => void;
+  novoLancamento: (escolha: TipoLancamento) => void;
+  gradiente: [string, string];
+  escuro: boolean;
+};
+
+function MenuLateral({
+  state,
+  descriptors,
+  aoPressionarAba,
+  aoLongPressionarAba,
+  novoLancamento,
+  gradiente,
+  escuro,
+}: PropsMenuLateral) {
+  const { Colors } = useTheme();
+  const estilos = useMemo(() => criarEstilosLateral(Colors, escuro), [Colors, escuro]);
+
+  const [opcoesAbertas, setOpcoesAbertas] = useState(false);
+  const [emFoco, setEmFoco] = useState<string | null>(null);
+  const animacao = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(animacao, {
+      toValue: opcoesAbertas ? 1 : 0,
+      duration: 200,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start();
+  }, [animacao, opcoesAbertas]);
+
+  const rotacao = animacao.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] });
+
+  const opcoes: { tipo: TipoLancamento; rotulo: string; icone: NomeIcone; cor: string }[] = [
+    { tipo: 'RECEITA', rotulo: 'Nova receita', icone: 'arrow-down', cor: Colors.success },
+    { tipo: 'DESPESA', rotulo: 'Nova despesa', icone: 'arrow-up', cor: Colors.error },
+  ];
+
+  return (
+    <View style={estilos.container}>
+      {/* Marca */}
+      <View style={estilos.marca}>
+        <LinearGradient colors={gradiente} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={estilos.marcaIcone}>
+          <Ionicons name="wallet" size={20} color="#FFFFFF" />
+        </LinearGradient>
+        <View>
+          <Text style={estilos.marcaNome}>MyFinances</Text>
+          <Text style={estilos.marcaSub}>Finanças pessoais</Text>
+        </View>
+      </View>
+
+      {/* Novo lançamento */}
+      <Pressable
+        onPress={() => setOpcoesAbertas((aberto) => !aberto)}
+        onHoverIn={() => setEmFoco('novo')}
+        onHoverOut={() => setEmFoco(null)}
+        style={({ pressed }) => [
+          estilos.botaoNovo,
+          emFoco === 'novo' && estilos.botaoNovoFoco,
+          pressed && { transform: [{ scale: 0.98 }] },
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel="Novo lançamento"
+        accessibilityState={{ expanded: opcoesAbertas }}
+      >
+        <LinearGradient
+          colors={gradiente}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <Animated.View style={{ transform: [{ rotate: rotacao }] }}>
+          <Ionicons name="add" size={22} color="#FFFFFF" />
+        </Animated.View>
+        <Text style={estilos.botaoNovoTexto}>Novo lançamento</Text>
+      </Pressable>
+
+      {opcoesAbertas && (
+        <Animated.View
+          style={[
+            estilos.opcoes,
+            {
+              opacity: animacao,
+              transform: [{ translateY: animacao.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] }) }],
+            },
+          ]}
+        >
+          {opcoes.map((opcao) => (
+            <Pressable
+              key={opcao.tipo}
+              onPress={() => {
+                setOpcoesAbertas(false);
+                novoLancamento(opcao.tipo);
+              }}
+              onHoverIn={() => setEmFoco(opcao.tipo)}
+              onHoverOut={() => setEmFoco(null)}
+              style={[estilos.opcao, emFoco === opcao.tipo && estilos.itemFoco]}
+              accessibilityRole="button"
+              accessibilityLabel={opcao.rotulo}
+            >
+              <View style={[estilos.opcaoIcone, { backgroundColor: comAlfa(opcao.cor, 0.15) }]}>
+                <Ionicons name={opcao.icone} size={16} color={opcao.cor} />
+              </View>
+              <Text style={estilos.opcaoTexto}>{opcao.rotulo}</Text>
+            </Pressable>
+          ))}
+        </Animated.View>
+      )}
+
+      {/* Navegação */}
+      <Text style={estilos.secao}>MENU</Text>
+
+      <View style={estilos.lista}>
+        {state.routes.map((rota, indice) => {
+          const { options } = descriptors[rota.key];
+          const selecionada = state.index === indice;
+          const rotulo = typeof options.title === 'string' ? options.title : rota.name;
+          const [iconeAtivo, iconeNormal] = ICONES[rota.name] ?? ['ellipse', 'ellipse-outline'];
+          const cor = selecionada ? Colors.primary : Colors.textSecondary;
+
+          return (
+            <Pressable
+              key={rota.key}
+              onPress={() => aoPressionarAba(rota, selecionada)}
+              onLongPress={() => aoLongPressionarAba(rota)}
+              onHoverIn={() => setEmFoco(rota.key)}
+              onHoverOut={() => setEmFoco(null)}
+              style={[
+                estilos.item,
+                emFoco === rota.key && !selecionada && estilos.itemFoco,
+                selecionada && estilos.itemAtivo,
+              ]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: selecionada }}
+              accessibilityLabel={rotulo}
+            >
+              {selecionada && <View style={estilos.indicador} />}
+              <Ionicons name={selecionada ? iconeAtivo : iconeNormal} size={20} color={cor} />
+              <Text style={[estilos.itemTexto, { color: selecionada ? Colors.primary : Colors.text }]}>
+                {rotulo}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+function criarEstilosLateral(Colors: ReturnType<typeof useTheme>['Colors'], escuro: boolean) {
+  return StyleSheet.create({
+    container: {
+      width: 256,
+      height: '100%',
+      paddingTop: 28,
+      paddingBottom: 24,
+      paddingHorizontal: 18,
+      backgroundColor: Colors.surface,
+      borderRightWidth: 1,
+      borderRightColor: Colors.border,
+    },
+
+    /* Marca */
+    marca: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 6, marginBottom: 28 },
+    marcaIcone: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    marcaNome: { fontFamily: 'PlusJakartaBold', fontSize: 18, color: Colors.text },
+    marcaSub: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: Colors.textSecondary, marginTop: 1 },
+
+    /* Novo lançamento */
+    botaoNovo: {
+      height: 48,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      borderRadius: 16,
+      overflow: 'hidden',
+      shadowColor: Colors.primary,
+      shadowOpacity: escuro ? 0.45 : 0.25,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 4 },
+    },
+    botaoNovoFoco: { opacity: 0.92 },
+    botaoNovoTexto: { fontFamily: 'PlusJakartaBold', fontSize: 14, color: '#FFFFFF' },
+
+    opcoes: {
+      marginTop: 8,
+      padding: 6,
+      gap: 2,
+      borderRadius: 16,
+      backgroundColor: Colors.background,
+      borderWidth: 1,
+      borderColor: Colors.border,
+    },
+    opcao: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 42, paddingHorizontal: 8, borderRadius: 12 },
+    opcaoIcone: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+    opcaoTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 13, color: Colors.text },
+
+    /* Navegação */
+    secao: {
+      fontFamily: 'PlusJakartaBold',
+      fontSize: 11,
+      letterSpacing: 1.2,
+      color: Colors.textSecondary,
+      marginTop: 28,
+      marginBottom: 10,
+      paddingHorizontal: 12,
+    },
+    lista: { gap: 4 },
+    item: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      height: 46,
+      paddingHorizontal: 12,
+      borderRadius: 14,
+    },
+    itemFoco: { backgroundColor: comAlfa(Colors.text, escuro ? 0.06 : 0.04) },
+    itemAtivo: { backgroundColor: comAlfa(Colors.primary, escuro ? 0.18 : 0.1) },
+    indicador: {
+      position: 'absolute',
+      left: 0,
+      top: 11,
+      bottom: 11,
+      width: 3,
+      borderRadius: 2,
+      backgroundColor: Colors.primary,
+    },
+    itemTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 14 },
+  });
 }
 
 // ============================================================

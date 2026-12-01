@@ -1,3 +1,4 @@
+import { API_URL } from '@/constants/api';
 // ============================================================
 // IMPORTS
 // ============================================================
@@ -25,9 +26,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from '@expo-google-fonts/poppins';
 import { router, useLocalSearchParams } from 'expo-router';
 
-import * as SecureStore from 'expo-secure-store';
+import * as Armazenamento from '@/services/armazenamento';
 
 import { useTheme } from '@/context/ThemeContext';
+import { useSessao } from '@/context/SessaoContext';
 import type { Tema } from '@/context/ThemeContext';
 
 
@@ -322,6 +324,8 @@ function Mescla({
 
 export default function verificacaoEmail() {
 
+    const { entrar } = useSessao();
+
     // ========================================================
     // TEMA
     // ========================================================
@@ -439,7 +443,7 @@ export default function verificacaoEmail() {
             try {
 
                 const response = await fetch(
-                    'http://192.168.15.6:8080/api/enviarEmailAutenticacao',
+                    `${API_URL}/enviarEmailAutenticacao`,
                     {
                         method: 'POST',
                     }
@@ -489,7 +493,7 @@ export default function verificacaoEmail() {
         try {
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/validarEmail',
+                `${API_URL}/validarEmail`,
                 {
                     method: 'POST',
 
@@ -519,12 +523,8 @@ export default function verificacaoEmail() {
                 console.log("criou um tokem no celular");
                 console.log(token);
 
-                await SecureStore.setItemAsync(
-                    'tokenLogin',
-                    token
-                );
-
-                router.replace("../(tabs)");
+                // Salva o token e libera a sessão; o GuardaRotas (app/_layout.tsx) leva para as abas.
+                await entrar(token);
 
             } else if (loginSucedido && !perfilAtivo) {
 
@@ -580,7 +580,7 @@ export default function verificacaoEmail() {
         try {
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/enviarEmailAutenticacao',
+                `${API_URL}/enviarEmailAutenticacao`,
                 {
                     method: 'POST',
                 }
@@ -841,7 +841,7 @@ export default function verificacaoEmail() {
                             MENSAGEM DE VALIDAÇÃO
                         ================================================== */}
 
-                        {mensagem && (
+                        {!!mensagem && (
 
                             <View
                                 style={
@@ -1197,6 +1197,10 @@ function criarEstilos(P: Paleta) {
         },
 
         designEntrada: {
+            // Na web, o <input> tem largura mínima própria (~150px) e os 6 campos estouravam a caixa.
+            // width 0 + minWidth 0 + flex 1 = os campos dividem o espaço por igual e cabem em qualquer largura.
+            width: 0,
+            minWidth: 0,
             flex: 1,
             height: 56,
             borderRadius: 18,

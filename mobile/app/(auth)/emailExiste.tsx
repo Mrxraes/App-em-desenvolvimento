@@ -1,3 +1,4 @@
+import { API_URL } from '@/constants/api';
 // ============================================================
 // IMPORTS
 // ============================================================
@@ -377,7 +378,7 @@ export default function VerificacaoEmail() {
             console.log('Dentro');
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/confirmarCadastro',
+                `${API_URL}/confirmarCadastro`,
                 {
                     method: 'POST',
 

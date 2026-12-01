@@ -1,3 +1,4 @@
+import { API_URL } from '@/constants/api';
 // ============================================================
 // IMPORTS
 // ============================================================
@@ -23,8 +24,9 @@ import Svg, { Defs, LinearGradient as SvgLinearGradient, RadialGradient, Rect, S
 import { useFonts } from '@expo-google-fonts/poppins';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import * as SecureStore from 'expo-secure-store';
+import * as Armazenamento from '@/services/armazenamento';
 import { useTheme } from '@/context/ThemeContext';
+import { useSessao } from '@/context/SessaoContext';
 
 type Paleta = {
     fundo: string; texto: string; textoSuave: string; primaria: string;
@@ -116,6 +118,8 @@ function FaixaColorida({ P }: { P: Paleta }) {
 // ============================================================
 
 export default function VerificacaoEmail() {
+
+    const { entrar } = useSessao();
 
     // ========================================================
     // TEMA
@@ -222,7 +226,7 @@ export default function VerificacaoEmail() {
             try {
 
                 const response = await fetch(
-                    'http://192.168.15.6:8080/api/enviarEmailAutenticacao',
+                    `${API_URL}/enviarEmailAutenticacao`,
                     {
                         method: 'POST',
                     }
@@ -272,7 +276,7 @@ export default function VerificacaoEmail() {
         try {
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/validarEmail',
+                `${API_URL}/validarEmail`,
                 {
                     method: 'POST',
 
@@ -302,12 +306,8 @@ export default function VerificacaoEmail() {
                 console.log("criou um tokem no celular");
                 console.log(token);
 
-                await SecureStore.setItemAsync(
-                    'tokenLogin',
-                    token
-                );
-
-                router.replace("../(tabs)");
+                // Salva o token e libera a sessão; o GuardaRotas (app/_layout.tsx) leva para as abas.
+                await entrar(token);
 
             } else if (loginSucedido && !perfilAtivo) {
 
@@ -363,7 +363,7 @@ export default function VerificacaoEmail() {
         try {
 
             const response = await fetch(
-                'http://192.168.15.6:8080/api/enviarEmailAutenticacao',
+                `${API_URL}/enviarEmailAutenticacao`,
                 {
                     method: 'POST',
                 }
@@ -754,7 +754,7 @@ export default function VerificacaoEmail() {
                         </View>
                     </View>
 
-                    {mensagem && (
+                    {!!mensagem && (
                         <View style={sucesso ? estilos.divSucess : estilos.divError}>
                             <Ionicons
                                 name={sucesso ? "checkmark-circle-outline" : "alert-circle-outline"}
@@ -853,6 +853,9 @@ const styles = (Colors: any, tema: string) => StyleSheet.create({
     textInput: { color: Colors.text, fontFamily: 'PlusJakartaBold', fontSize: 13, marginBottom: 12 },
     alinharInputDiv: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 },
     designEntrada: {
+        // Na web, o <input> tem largura mínima própria (~150px) e os 6 campos estouravam a caixa.
+        // width 0 + minWidth 0 + flex 1 = os campos dividem o espaço por igual e cabem em qualquer largura.
+        width: 0, minWidth: 0, padding: 0,
         flex: 1, maxWidth: 48, height: 54, borderRadius: 12, borderWidth: 1,
         borderColor: Colors.border, backgroundColor: Colors.surface,
         color: Colors.text, fontFamily: 'PlusJakartaBold', fontSize: 20,
