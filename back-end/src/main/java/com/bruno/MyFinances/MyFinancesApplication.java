@@ -1,15 +1,15 @@
 package com.bruno.MyFinances;
 
-import com.bruno.MyFinances.Controller.Cadastro;
-import com.bruno.MyFinances.Controller.EntradaControl;
-import com.bruno.MyFinances.Controller.Login;
-import com.bruno.MyFinances.Controller.SaidaControl;
-import com.bruno.MyFinances.repository.UsuarioRepository;
-import com.bruno.MyFinances.service.Digitacao;
-import com.bruno.MyFinances.service.Email;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import com.bruno.MyFinances.controller.autenticacao.Login;
+import com.bruno.MyFinances.controller.cadastro.Cadastro;
+import com.bruno.MyFinances.controller.entrada.EntradaControl;
+import com.bruno.MyFinances.controller.saida.SaidaControl;
+import com.bruno.MyFinances.repository.usuario.UsuarioRepository;
+import com.bruno.MyFinances.service.autenticacao.Email;
+import com.bruno.MyFinances.service.cadastro.Digitacao;
 
 
 @SpringBootApplication // importa a funcionalidade do spring e declara aqui

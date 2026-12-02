@@ -1,0 +1,84 @@
+package com.bruno.MyFinances.service.saida;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+import com.bruno.MyFinances.models.categoria.Categoria;
+import com.bruno.MyFinances.repository.autenticacao.TokenLoginRepository;
+import com.bruno.MyFinances.repository.investimento.InvestimentoRepository;
+import com.bruno.MyFinances.repository.saida.SaidaRepository;
+import com.bruno.MyFinances.service.comum.Periodo;
+
+
+/**
+ * Totais de GASTOS e de INVESTIDO no mês.
+ */
+@Service
+public class ServiceGasto {
+
+    private final SaidaRepository repoSaida;
+    private final InvestimentoRepository repoInvestimento;
+    private final TokenLoginRepository tokenLoginRepositorio;
+
+    public ServiceGasto(SaidaRepository repoSaida,
+                        InvestimentoRepository repoInvestimento,
+                        TokenLoginRepository tokenLoginRepositorio) {
+        this.repoSaida = repoSaida;
+        this.repoInvestimento = repoInvestimento;
+        this.tokenLoginRepositorio = tokenLoginRepositorio;
+    }
+
+    /*
+     * Do dia 1 do mês até a data informada.
+     *   0 = gastos fixos
+     *   1 = gastos variáveis
+     *   2 = investido (aportes)
+     *   3 = total de SAÍDAS DO DINHEIRO = gastos + investido
+     *       (mantido assim para o saldo da Home não mudar até a tela ser atualizada)
+     *   4 = % do item 3 em relação ao mês anterior inteiro
+     *   5 = total de GASTOS (sem investimentos)
+     *   6 = total INVESTIDO
+     *   7 = % dos GASTOS em relação ao mês anterior inteiro
+     */
+    public List<BigDecimal> gastoTotal(String token, LocalDateTime data) {
+
+        Long id = tokenLoginRepositorio.getId(token);
+        Periodo periodo = Periodo.doMesAte(data);
+        Periodo anterior = Periodo.mesAnterior(data);
+
+        BigDecimal fixos = nz(repoSaida.somarGastosPorNatureza(id, periodo.inicio(), periodo.fim(), Categoria.FIXA));
+        BigDecimal variaveis = nz(repoSaida.somarGastosPorNatureza(id, periodo.inicio(), periodo.fim(), Categoria.VARIAVEL));
+        BigDecimal gastos = nz(repoSaida.somarGastos(id, periodo.inicio(), periodo.fim()));
+        BigDecimal investido = nz(repoInvestimento.somarPeriodo(id, periodo.inicio(), periodo.fim()));
+        BigDecimal saidaTotal = gastos.add(investido);
+
+        BigDecimal gastosAnterior = nz(repoSaida.somarGastos(id, anterior.inicio(), anterior.fim()));
+        BigDecimal saidaAnterior = gastosAnterior
+                .add(nz(repoInvestimento.somarPeriodo(id, anterior.inicio(), anterior.fim())));
+
+        List<BigDecimal> resultado = new ArrayList<>();
+        resultado.add(fixos);
+        resultado.add(variaveis);
+        resultado.add(investido);
+        resultado.add(saidaTotal);
+        resultado.add(Periodo.variacaoPercentual(saidaTotal, saidaAnterior));
+        resultado.add(gastos);
+        resultado.add(investido);
+        resultado.add(Periodo.variacaoPercentual(gastos, gastosAnterior));
+        return resultado;
+    }
+
+    /** Total investido no mês anterior inteiro (insights de Relatórios). */
+    public BigDecimal investimentosBeforeMonth(String token, LocalDateTime data) {
+        Long id = tokenLoginRepositorio.getId(token);
+        Periodo anterior = Periodo.mesAnterior(data);
+        return nz(repoInvestimento.somarPeriodo(id, anterior.inicio(), anterior.fim()));
+    }
+
+    private static BigDecimal nz(BigDecimal valor) {
+        return valor == null ? BigDecimal.ZERO : valor;
+    }
+}
