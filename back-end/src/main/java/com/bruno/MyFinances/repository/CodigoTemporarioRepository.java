@@ -3,7 +3,6 @@ package com.bruno.MyFinances.repository;
 import java.math.BigInteger;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,10 +25,14 @@ import jakarta.persistence.PersistenceContext;
  * Todo comando que altera dados é @Transactional: participa da transação de quem
  * chamou (ex.: ExclusaoContaService) ou abre uma própria quando chamado fora dela.
  *
- * Datas: o PostgreSQL guarda TIMESTAMP com precisão de microssegundos, mas o
- * LocalDateTime.now() do Java pode ter mais casas. Como o código é localizado
- * pela data de criação exata, a data é sempre cortada em microssegundos
- * (micros()) ao gravar e ao comparar, para os dois lados baterem.
+ * REGRA DE SEGURANÇA: um código é sempre procurado pelo seu DONO (fk_user) +
+ * código + finalidade. A data de criação NUNCA identifica um código: serve só
+ * para saber se ele ainda vale (10 minutos) e para o prazo de reenvio.
+ * (Antes o login procurava "código + data exata de criação", guardados em campos
+ * compartilhados do servidor: com dois logins ao mesmo tempo, um podia usar o
+ * código do outro — ou entrar na conta de outra pessoa.)
+ *
+ * Datas gravadas com precisão de microssegundos (a mesma do TIMESTAMP do PostgreSQL).
  */
 @Repository
 public class CodigoTemporarioRepository {
@@ -63,16 +66,71 @@ public class CodigoTemporarioRepository {
     // CONSULTA / VALIDAÇÃO
     // =====================================================
 
-    /** Código gravado com esse valor e data de criação (null se não existir). */
-    public String pegarCod(String codigo, LocalDateTime dataCriada) {
-        List<?> resultado = em.createNativeQuery("""
-                SELECT cod FROM codigo_temporario WHERE cod = :codigo AND data_criada = :dataCriada
+    /**
+     * Valida E consome o código numa única operação: só funciona se o código for
+     * DESTE usuário (fk_user), da finalidade, ainda não usado e com menos de 10 minutos.
+     * Marcar como usado no mesmo comando impede que o mesmo código seja aceito duas vezes.
+     * @return true se o código era válido (e agora está marcado como usado)
+     */
+    @Transactional
+    public boolean consumirCodigoValido(Long idUsuario, String codigo, String finalidade) {
+        int alterados = em.createNativeQuery("""
+                UPDATE codigo_temporario
+                SET usado = TRUE
+                WHERE fk_user = :idUsuario
+                AND cod = :codigo
+                AND finalidade = :finalidade
+                AND usado = FALSE
+                AND data_criada <= LOCALTIMESTAMP
+                AND data_criada + INTERVAL '10 minutes' >= LOCALTIMESTAMP
                 """)
+                .setParameter("idUsuario", idUsuario)
                 .setParameter("codigo", codigo)
-                .setParameter("dataCriada", micros(dataCriada))
-                .getResultList();
+                .setParameter("finalidade", finalidade)
+                .executeUpdate();
+        return alterados > 0;
+    }
 
-        return resultado.isEmpty() || resultado.get(0) == null ? null : resultado.get(0).toString();
+    /**
+     * O usuário tem este código (não usado), mesmo que já vencido?
+     * Serve para diferenciar "código expirado" de "código errado".
+     */
+    public boolean existeCodigoPendente(Long idUsuario, String codigo, String finalidade) {
+        Object total = em.createNativeQuery("""
+                SELECT COUNT(*)
+                FROM codigo_temporario
+                WHERE fk_user = :idUsuario
+                AND cod = :codigo
+                AND finalidade = :finalidade
+                AND usado = FALSE
+                """)
+                .setParameter("idUsuario", idUsuario)
+                .setParameter("codigo", codigo)
+                .setParameter("finalidade", finalidade)
+                .getSingleResult();
+        return total != null && ((Number) total).intValue() > 0;
+    }
+
+    /**
+     * Quando foi gerado o último código pendente (não usado) DESTE usuário para a finalidade.
+     * Usado só para regras de prazo (reenvio), nunca para identificar o código.
+     * @return null se o usuário não tem código pendente
+     */
+    public LocalDateTime ultimoCodigoPendente(Long idUsuario, String finalidade) {
+        Object data = em.createNativeQuery("""
+                SELECT MAX(data_criada)
+                FROM codigo_temporario
+                WHERE fk_user = :idUsuario
+                AND finalidade = :finalidade
+                AND usado = FALSE
+                """)
+                .setParameter("idUsuario", idUsuario)
+                .setParameter("finalidade", finalidade)
+                .getSingleResult();
+
+        if (data instanceof LocalDateTime ldt) return ldt;
+        if (data instanceof java.sql.Timestamp ts) return ts.toLocalDateTime();
+        return null;
     }
 
     /** Quantos códigos válidos (não usados, da finalidade, criados há no máximo 10 minutos) existem. */
@@ -115,24 +173,6 @@ public class CodigoTemporarioRepository {
     // =====================================================
     // EXCLUSÃO
     // =====================================================
-
-    /**
-     * Apaga SOMENTE o código de login que acabou de ser validado.
-     * (Antes era um DELETE sem WHERE, que apagava os códigos de todos
-     * os usuários a cada login.)
-     */
-    @Transactional
-    public int excluirCodigoAutenticacao(String codigo, LocalDateTime dataCriada) {
-        return em.createNativeQuery("""
-                DELETE FROM codigo_temporario
-                WHERE cod = :codigo
-                AND data_criada = :dataCriada
-                AND finalidade = 'AUTENTICACAO'
-                """)
-                .setParameter("codigo", codigo)
-                .setParameter("dataCriada", micros(dataCriada))
-                .executeUpdate();
-    }
 
     /** Apaga um código específico de um usuário. */
     @Transactional

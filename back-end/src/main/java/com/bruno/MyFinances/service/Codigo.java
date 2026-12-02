@@ -1,114 +1,68 @@
 package com.bruno.MyFinances.service;
 
-import java.time.Duration;
-import java.time.LocalDateTime;
-import java.util.ArrayList;
+import java.security.SecureRandom;
 
 import org.springframework.stereotype.Service;
 
 import com.bruno.MyFinances.repository.CodigoTemporarioRepository;
 
+/**
+ * Códigos de 6 dígitos enviados por e-mail (login, troca de dados, troca de senha,
+ * exclusão de conta).
+ *
+ * Sem nenhum dado guardado em campos: cada chamada recebe tudo o que precisa.
+ * (Antes o último código gerado e o resultado da última verificação ficavam em
+ * campos desta classe — compartilhados por todos os usuários do servidor.)
+ */
 @Service
 public class Codigo {
 
+    public static final String FINALIDADE_LOGIN = "AUTENTICACAO";
+
+    /** Resultado da verificação de um código. */
+    public enum Resultado {
+        /** Código certo, do dono informado, dentro do prazo — e agora marcado como usado. */
+        VALIDO,
+        /** Código certo, do dono informado, mas com mais de 10 minutos. */
+        EXPIRADO,
+        /** Código que não pertence a este usuário (errado). Conta para o limite de tentativas. */
+        INVALIDO
+    }
+
+    // Gerador criptograficamente seguro (Math.random não serve para segredos)
+    private static final SecureRandom ALEATORIO = new SecureRandom();
 
     private final CodigoTemporarioRepository codigoTemporarioRepository;
-    private final Email emailService;
 
-    public Codigo(CodigoTemporarioRepository codigoTemporarioRepository, Email emailService) {
+    public Codigo(CodigoTemporarioRepository codigoTemporarioRepository) {
         this.codigoTemporarioRepository = codigoTemporarioRepository;
-        this.emailService = emailService;
     }
 
-    private  String codigo;
-
+    /**
+     * Novo código de 6 dígitos (000000 a 999999).
+     * Antes: Math.random() * 9 nunca sorteava o dígito 9.
+     */
     public String criarCod() {
-
-    String[] algarismo = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
-
-    codigo = "";
-
-    ArrayList<String> letras = new ArrayList<>();
-
-    for (int i = 0; i <= 5; i++) {
-
-    String numeroAleatorio = algarismo[(int) (Math.random() * 9)];
-    letras.add(numeroAleatorio);
-        
-        codigo += letras.get(i);
-    }
-    //System.out.println(codigo);
-    return codigo;
+        return String.format("%06d", ALEATORIO.nextInt(1_000_000));
     }
 
-    private boolean loginSucedido;
-    private String mensagem;
-    private boolean perfilAtivo;
-    private boolean codigoErrado; // true só quando o código digitado não confere (conta para o limite)
+    /**
+     * Confere o código digitado SEMPRE pelo seu dono (idUsuario) — nunca pela data de criação.
+     * Se for válido, ele é consumido (não pode ser usado de novo).
+     */
+    public Resultado verificar(Long idUsuario, String codigoDigitado, String finalidade) {
+        String codigo = codigoDigitado == null ? "" : codigoDigitado.trim();
 
-        public void verificarCod(String code, LocalDateTime criado) {
-            // Zera o resultado a cada verificação. Antes, um código certo porém VENCIDO
-            // não preenchia nada e valia o resultado da verificação anterior.
-            loginSucedido = false;
-            codigoErrado = false;
-            mensagem = "";
+        if (idUsuario == null || !codigo.matches("[0-9]{6}")) {
+            return Resultado.INVALIDO;
+        }
 
-            String digitarCod = code == null ? "" : code.trim();
-            perfilAtivo = emailService.getAtivo();
+        if (codigoTemporarioRepository.consumirCodigoValido(idUsuario, codigo, finalidade)) {
+            return Resultado.VALIDO;
+        }
 
-            if (criado == null) {
-                mensagem = "Solicite um novo código para continuar.";
-                return;
-            }
-
-            // (Sem prints aqui: o código correto não pode aparecer no terminal.)
-            String codigoTable = codigoTemporarioRepository.pegarCod(codigo, criado);
-
-                LocalDateTime agora = LocalDateTime.now();
-                Duration tempo = Duration.between(criado, agora);
-
-                if (!digitarCod.equalsIgnoreCase(codigoTable)) {
-                    codigoErrado = true;
-                    mensagem = "Código inválido. Tente novamente! ";
-                } else if (tempo.toSeconds() > 600) {
-                    mensagem = "Código expirado! Solicite um novo código.";
-                } else {
-                    loginSucedido = true;
-                    mensagem = "Login bem sucedido!";
-                }
-                
-                /*
-                } else if (digitarCod.equals("ENVIAR") || codigoExpirado == true) {
-                    //digitar.digitar("Um n ovo email com seu código foi enviado.");
-                    codigo = criarCod.criarCod();
-                    existe.inserirCod(codigo);
-                    codigoTable =  existe.pegarCod(codigo);
-                    enviarEmail.enviarEmailAutenticacao(codigoTable, email, cadsLogin, nome);
-                    codigoExpirado = false;
-                 */
-            
-                
-            if (loginSucedido == true) {
-                // Apaga só o código que foi usado neste login
-                codigoTemporarioRepository.excluirCodigoAutenticacao(codigo, criado);
-            }
-            
-    }
-
-    public boolean getLoginSucedido() {
-        return loginSucedido;
-    }
-
-    public String getMensagem() {
-        return mensagem;
-    }
-
-    public boolean getCodigoErrado() {
-        return codigoErrado;
-    }
-
-    
-    public boolean getPerfilAtivo() {
-        return perfilAtivo;
+        return codigoTemporarioRepository.existeCodigoPendente(idUsuario, codigo, finalidade)
+                ? Resultado.EXPIRADO
+                : Resultado.INVALIDO;
     }
 }

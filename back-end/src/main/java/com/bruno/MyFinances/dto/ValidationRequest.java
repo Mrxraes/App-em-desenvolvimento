@@ -12,5 +12,16 @@ public class ValidationRequest {
         return codigo;
     }
 
+    // Dono do código: o back-end confere o código SEMPRE pelo usuário deste e-mail
+    private String email;
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
 
 }

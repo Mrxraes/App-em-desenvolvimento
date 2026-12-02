@@ -432,39 +432,8 @@ export default function verificacaoEmail() {
     }, []);
 
 
-    // ========================================================
-    // ENVIAR E-MAIL AUTOMATICAMENTE
-    // ========================================================
-
-    useEffect(() => {
-
-        const SendMail = async () => {
-
-            try {
-
-                const response = await fetch(
-                    `${API_URL}/enviarEmailAutenticacao`,
-                    {
-                        method: 'POST',
-                    }
-                );
-
-                if (!response.ok) {
-                    throw new Error("Ocorreu um erro no envio do e-mail.");
-                }
-
-                console.log("E-mail enviado.");
-
-            } catch (erro) {
-
-                console.log(erro);
-
-            }
-        };
-
-        SendMail();
-
-    }, []);
+    // (O primeiro código já é gerado e enviado pelo próprio /login quando a senha confere —
+    //  esta tela não pede mais um código ao abrir.)
 
 
     // ========================================================
@@ -501,7 +470,9 @@ export default function verificacaoEmail() {
                         'Content-Type': 'application/json',
                     },
 
+                    // O e-mail identifica o DONO do código: o servidor só aceita o código deste usuário
                     body: JSON.stringify({
+                        email: email,
                         codigo: codigo,
                     }),
                 }
@@ -577,22 +548,36 @@ export default function verificacaoEmail() {
 
     const reenviarCodigo = async () => {
 
+        // Ainda no intervalo de espera: nem chama o servidor
+        if (tempoReenvioCod > 0) {
+            console.log("O tempo de espera ainda não acabou.");
+            return;
+        }
+
         try {
 
             const response = await fetch(
                 `${API_URL}/enviarEmailAutenticacao`,
                 {
                     method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ email: email }),
                 }
             );
 
             if (!response.ok) {
-
                 throw new Error("Não foi possível pedir um novo código");
+            }
 
-            } else if (tempoReenvioCod > 0) {
+            const resultado: { enviado?: boolean; mensagem?: string } = await response.json();
 
-                console.log("O tempo de espera ainda não acabou.");
+            if (resultado.enviado !== true) {
+
+                // Ex.: "Faça login novamente…", "Aguarde alguns segundos…", bloqueio
+                setMensagem(resultado.mensagem ?? "Não foi possível pedir um novo código.");
+                setSucesso(false);
 
             } else {
 

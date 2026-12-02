@@ -30,14 +30,24 @@ public class EnviarEmail {
     //
     //
 
+    /**
+     * Código de 6 dígitos do login. @Async: o /login responde sem esperar o
+     * servidor de e-mail. Se falhar, vai para o log (a pessoa pode pedir reenvio).
+     */
+    @Async
     public void enviarEmailAutenticacao(String codigo, String email, String cadasOuLogin, String nome) {
 
         SimpleMailMessage mensagem = new SimpleMailMessage();
         mensagem.setTo(email);
         mensagem.setSubject("Seu código de verificação");
-        mensagem.setText("Olá, " + nome + ", aqui segue seu código de verificação do seu email para a conclusão do seu " + cadasOuLogin + ": " + codigo);
+        mensagem.setText("Olá, " + nome + ", aqui segue seu código de verificação do seu email para a conclusão do seu " + cadasOuLogin + ": " + codigo
+                + "\n\nO código vale por 10 minutos e só pode ser usado uma vez.");
         mensagem.setFrom("My Finances <myfinancesdoisfatores@gmail.com>"); /*O spring ja preenche automaticamente entao o set from, ah nao ser que eu faça a autenticação no servidor de protocolo e use outro email para enviar email ou queria deixar o nome mais bonito*/
-        this.emailSender.send(mensagem);
+        try {
+            this.emailSender.send(mensagem);
+        } catch (Exception e) {
+            System.err.println("Falha ao enviar o código de login para " + email + ": " + e.getMessage());
+        }
     }
 
     //
