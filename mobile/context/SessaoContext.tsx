@@ -26,6 +26,10 @@ type SessaoContextType = {
   token: string | null;
   entrar: (token: string) => Promise<void>;
   sair: () => Promise<void>;
+  /** true logo depois de um login feito agora (não ao reabrir o app com sessão salva). */
+  loginRecente: boolean;
+  /** Chamado pela tela inicial depois de avisar o servidor sobre o login. */
+  confirmarAvisoLogin: () => void;
 };
 
 const SessaoContext = createContext<SessaoContextType | null>(null);
@@ -52,6 +56,7 @@ async function validarNoServidor(token: string): Promise<boolean | null> {
 export function SessaoProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<StatusSessao>('verificando');
   const [token, setToken] = useState<string | null>(null);
+  const [loginRecente, setLoginRecente] = useState(false);
 
   // Verificação inicial: existe token salvo e ele ainda é válido?
   useEffect(() => {
@@ -96,15 +101,22 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
     await Armazenamento.setItemAsync(CHAVE_TOKEN, novoToken);
     setToken(novoToken);
     setStatus('autenticado');
+    setLoginRecente(true);
   }, []);
 
   const sair = useCallback(async () => {
     await Armazenamento.deleteItemAsync(CHAVE_TOKEN).catch(() => {});
+    setLoginRecente(false);
     setToken(null);
     setStatus('anonimo');
   }, []);
 
-  const valor = useMemo(() => ({ status, token, entrar, sair }), [status, token, entrar, sair]);
+  const confirmarAvisoLogin = useCallback(() => setLoginRecente(false), []);
+
+  const valor = useMemo(
+    () => ({ status, token, entrar, sair, loginRecente, confirmarAvisoLogin }),
+    [status, token, entrar, sair, loginRecente, confirmarAvisoLogin]
+  );
 
   return <SessaoContext.Provider value={valor}>{children}</SessaoContext.Provider>;
 }

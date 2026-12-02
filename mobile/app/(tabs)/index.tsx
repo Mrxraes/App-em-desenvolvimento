@@ -38,6 +38,7 @@ import ChatFinanceiro from '../../components/ChatFinanceiro';
 import NumeroAnimado from '../../components/NumeroAnimado';
 import IconeCategoria from '../../components/IconeCategoria';
 import { corDoGrupo, iconeDoGrupo, type NomeIcone } from '../../services/categorias';
+import { infoDispositivo } from '../../services/dispositivo';
 
 
 /* ───────────────────────── TIPOS ───────────────────────── */
@@ -810,6 +811,24 @@ export default function HomeScreen() {
   useEffect(() => {
     getName().catch((error) => console.error('Erro ao buscar nome:', error));
   }, [getName]);
+
+  /* ───── Aviso de "login realizado" (dispositivo + IP), uma vez por login ─────
+     Só roda quando a pessoa ACABOU de entrar (não ao reabrir o app com a sessão salva).
+     A requisição não é aguardada: o servidor responde na hora e envia o e-mail em
+     segundo plano, então nada aqui atrasa a tela. */
+  const { loginRecente, confirmarAvisoLogin } = sessao;
+
+  useEffect(() => {
+    if (!loginRecente || !tokenAtual) return;
+
+    confirmarAvisoLogin();
+
+    fetch(`${API_URL}/api/notificarLogin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tokenAtual, ...infoDispositivo() }),
+    }).catch((erro) => console.warn('Não foi possível registrar o aviso de login:', erro));
+  }, [loginRecente, tokenAtual, confirmarAvisoLogin]);
 
   // Ao entrar na tela (ou mudar a data): zera o anel e busca os dados.
   useFocusEffect(

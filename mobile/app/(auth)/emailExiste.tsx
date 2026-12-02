@@ -6,6 +6,7 @@ import { API_URL } from '@/constants/api';
 import React, { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+    ActivityIndicator,
     Animated,
     Dimensions,
     Easing,
@@ -197,6 +198,9 @@ function criarPaleta(base: CoresTema & Partial<Espectro>, tema: Tema) {
         primaria,
         primariaFundo: comAlfa(primaria, 0.16),
 
+        // Aviso de falha no envio do e-mail
+        erro: garantirContraste(base.error, fundosDeTexto, 3, texto),
+
         blobs,
 
         mesclaEspectro: [cores.violet, cores.cyan, cores.emerald, cores.amber, cores.coral, cores.pink],
@@ -343,7 +347,12 @@ export default function VerificacaoEmail() {
     // ========================================================
 
     const [tempoReenvioCod, setTempoReenvioCod] = useState(0);
-    const [reenviar, setReenviar] = useState(false);
+
+    // Andamento do envio do e-mail de confirmação (o cadastro não envia e-mail:
+    // quem envia é esta tela, logo ao abrir).
+    const [statusEnvio, setStatusEnvio] = useState<'enviando' | 'enviado' | 'erro'>('enviando');
+    const enviandoRef = useRef(false);
+    const envioInicialFeito = useRef(false);
 
 
     // ========================================================
@@ -373,9 +382,15 @@ export default function VerificacaoEmail() {
 
     const SendMail = async () => {
 
-        try {
+        // Nunca dois envios ao mesmo tempo
+        if (enviandoRef.current) {
+            return;
+        }
 
-            console.log('Dentro');
+        enviandoRef.current = true;
+        setStatusEnvio('enviando');
+
+        try {
 
             const response = await fetch(
                 `${API_URL}/confirmarCadastro`,
@@ -397,25 +412,45 @@ export default function VerificacaoEmail() {
                 throw new Error('Ocorreu um erro no envio do e-mail.');
             }
 
-            console.log('E-mail enviado.');
+            // Resposta do back-end (ConfirmarCadastroResponse): { mensagem, sucesso }
+            const resultado: { sucesso?: boolean; mensagem?: string } = await response.json();
+
+            if (resultado.sucesso !== true) {
+                throw new Error(resultado.mensagem || 'O servidor não conseguiu enviar o e-mail.');
+            }
+
+            setStatusEnvio('enviado');
+
+            // Só libera um novo envio depois de 30 segundos
+            setTempoReenvioCod(30);
 
         } catch (erro) {
 
             console.log(erro);
+            setStatusEnvio('erro');
+
+        } finally {
+
+            enviandoRef.current = false;
 
         }
     };
 
 
     // ========================================================
-    // EXECUTAR ENVIO DO E-MAIL
+    // ENVIO AUTOMÁTICO AO ABRIR A TELA (uma única vez)
     // ========================================================
 
     useEffect(() => {
 
+        if (envioInicialFeito.current) {
+            return;
+        }
+
+        envioInicialFeito.current = true;
         SendMail();
 
-    }, [reenviar]);
+    }, []);
 
 
     // ========================================================
@@ -453,15 +488,15 @@ export default function VerificacaoEmail() {
 
     const clickReenviar = () => {
 
-        if (tempoReenvioCod > 0) {
+        if (tempoReenvioCod > 0 || statusEnvio === 'enviando') {
             return;
         }
 
-        setReenviar((estadoAtual) => !estadoAtual);
-
-        setTempoReenvioCod(30);
+        SendMail();
 
     };
+
+    const reenvioBloqueado = tempoReenvioCod > 0 || statusEnvio === 'enviando';
 
 
     // ========================================================
@@ -549,17 +584,56 @@ export default function VerificacaoEmail() {
 
                     <View style={estilos.divSubTitle}>
 
-                        <Text style={estilos.subTitle}>
+                        {statusEnvio === 'enviando' && (
+                            <>
+                                <View style={estilos.statusEnvio}>
+                                    <ActivityIndicator size="small" color={P.primaria} />
+                                    <Text style={[estilos.statusEnvioTexto, { color: P.primaria }]}>
+                                        Enviando e-mail…
+                                    </Text>
+                                </View>
 
-                            Enviamos um link de confirmação para{' '}
+                                <Text style={estilos.subTitle}>
+                                    Estamos enviando um link de confirmação para{' '}
+                                    <Text style={estilos.subTitleEmail}>{email}</Text>.
+                                    {' '}Isso leva só alguns segundos.
+                                </Text>
+                            </>
+                        )}
 
-                            <Text style={estilos.subTitleEmail}>
-                                {email}.
-                            </Text>
+                        {statusEnvio === 'enviado' && (
+                            <>
+                                <View style={estilos.statusEnvio}>
+                                    <Ionicons name="checkmark-circle" size={18} color={P.primaria} />
+                                    <Text style={[estilos.statusEnvioTexto, { color: P.primaria }]}>
+                                        E-mail enviado
+                                    </Text>
+                                </View>
 
-                            {' '}Acesse o link para confirmar seu cadastro e ativar sua conta.
+                                <Text style={estilos.subTitle}>
+                                    Enviamos um link de confirmação para{' '}
+                                    <Text style={estilos.subTitleEmail}>{email}</Text>.
+                                    {' '}Acesse o link para confirmar seu cadastro e ativar sua conta.
+                                </Text>
+                            </>
+                        )}
 
-                        </Text>
+                        {statusEnvio === 'erro' && (
+                            <>
+                                <View style={estilos.statusEnvio}>
+                                    <Ionicons name="alert-circle" size={18} color={P.erro} />
+                                    <Text style={[estilos.statusEnvioTexto, { color: P.erro }]}>
+                                        Não conseguimos enviar
+                                    </Text>
+                                </View>
+
+                                <Text style={estilos.subTitle}>
+                                    Seu cadastro foi feito, mas o e-mail de confirmação para{' '}
+                                    <Text style={estilos.subTitleEmail}>{email}</Text> não foi enviado.
+                                    {' '}Toque em “Reenviar e-mail” para tentar de novo.
+                                </Text>
+                            </>
+                        )}
 
                     </View>
 
@@ -605,12 +679,13 @@ export default function VerificacaoEmail() {
 
                             <Pressable
                                 onPress={clickReenviar}
-                                disabled={tempoReenvioCod > 0}
+                                disabled={reenvioBloqueado}
                                 hitSlop={8}
                                 accessibilityRole="button"
+                                accessibilityState={{ disabled: reenvioBloqueado }}
                                 style={({ pressed }) => [
                                     estilos.subContainerBtn,
-                                    tempoReenvioCod > 0 && estilos.subContainerBtnDesativado,
+                                    reenvioBloqueado && estilos.subContainerBtnDesativado,
                                     pressed && estilos.subContainerBtnPressed,
                                 ]}
                             >
@@ -775,6 +850,19 @@ function criarEstilos(P: Paleta) {
             alignItems: 'center',
             justifyContent: 'center',
             paddingHorizontal: 5,
+        },
+
+        // Selo do andamento do envio: "Enviando…", "E-mail enviado" ou erro
+        statusEnvio: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            marginBottom: 8,
+        },
+
+        statusEnvioTexto: {
+            fontFamily: 'PlusJakartaBold',
+            fontSize: 13,
         },
 
         subTitle: {

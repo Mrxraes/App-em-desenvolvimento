@@ -7,6 +7,7 @@ import java.time.format.DateTimeFormatter;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender; // conversa com o serviço SMTP --> Protocolo que transmita emails pela internet 
 import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.HtmlUtils;
 
@@ -23,13 +24,15 @@ public class EnviarEmail {
         this.emailSender = estrutura;
     }
 
-    private SimpleMailMessage mensagem = new SimpleMailMessage();
+    // Cada envio monta a SUA mensagem (antes era um campo compartilhado: com envios
+    // simultâneos — inclusive os em segundo plano — um e-mail podia sair com os dados de outro).
 
     //
     //
 
     public void enviarEmailAutenticacao(String codigo, String email, String cadasOuLogin, String nome) {
-        
+
+        SimpleMailMessage mensagem = new SimpleMailMessage();
         mensagem.setTo(email);
         mensagem.setSubject("Seu código de verificação");
         mensagem.setText("Olá, " + nome + ", aqui segue seu código de verificação do seu email para a conclusão do seu " + cadasOuLogin + ": " + codigo);
@@ -40,13 +43,19 @@ public class EnviarEmail {
     //
     //
 
+    /**
+     * Aviso de "login realizado" (dispositivo + IP). @Async: roda em segundo plano,
+     * quem chama não espera o servidor de e-mail. Falhas vão para o log.
+     */
+    @Async
     public void enviarEntradaSucedida(String email, String cadasOuLogin, String nome, String dispositivo, String ip) {
-        
+
         // INFORMAÇÕES PARA EMAIL - DATA
         LocalDateTime agora = LocalDateTime.now();
         DateTimeFormatter formatarDate = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
         String dataFormatada = agora.format(formatarDate);
         //
+        SimpleMailMessage mensagem = new SimpleMailMessage();
         mensagem.setTo(email);
         mensagem.setSubject("Login realizado com sucesso no My Finances");
         mensagem.setText(
@@ -60,8 +69,13 @@ public class EnviarEmail {
         "Atenciosamente,\n" +
         "Equipe My Finances 💰"
         );
-        mensagem.setFrom("My Finances <myfinancesdoisfatores@gmail.com2>"); /*O spring ja preenche automaticamente entao o set from, ah nao ser que eu faça a autenticação no servidor de protocolo e use outro email para enviar email ou queria deixar o nome mais bonito*/
-        this.emailSender.send(mensagem);
+        mensagem.setFrom("My Finances <myfinancesdoisfatores@gmail.com>");
+        try {
+            this.emailSender.send(mensagem);
+        } catch (Exception e) {
+            // Em segundo plano não há quem receba a exceção: registra e segue.
+            System.err.println("Falha ao enviar o aviso de login para " + email + ": " + e.getMessage());
+        }
     }
 
     //
@@ -129,8 +143,8 @@ public class EnviarEmail {
             true
             );
             helper.setFrom("My Finances <myfinancesdoisfatores@gmail.com>"); /*O spring ja preenche automaticamente entao o set from, ah nao ser que eu faça a autenticação no servidor de protocolo e use outro email para enviar email ou queria deixar o nome mais bonito*/
-            envio = true;
-        this.emailSender.send(mensagem);
+            this.emailSender.send(mensagem);
+            envio = true; // só é sucesso depois que o servidor de e-mail aceitou a mensagem
         } catch (Exception e) {
             envio = false;
             e.printStackTrace();

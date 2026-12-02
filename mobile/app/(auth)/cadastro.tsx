@@ -6,6 +6,7 @@ import { API_URL } from '@/constants/api';
 import React, { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+    ActivityIndicator,
     Animated,
     Dimensions,
     Easing,
@@ -521,6 +522,11 @@ export default function Cadastro() {
     const [mostrarSenha, setMostrarSenha] = useState(false);
     const [mostrarConfirmarSenha, setMostrarConfirmarSenha] = useState(false);
 
+    // Cadastro em andamento: trava o botão (evita cadastros/requisições repetidas).
+    // O ref barra toques rápidos que chegam antes de o estado atualizar a tela.
+    const [cadastrando, setCadastrando] = useState(false);
+    const cadastrandoRef = useRef(false);
+
 
     // ========================================================
     // FONTES
@@ -572,6 +578,13 @@ export default function Cadastro() {
     // ========================================================
 
     const handleCadastro = async () => {
+
+        if (cadastrandoRef.current) {
+            return;
+        }
+
+        cadastrandoRef.current = true;
+        setCadastrando(true);
 
         try {
 
@@ -669,6 +682,11 @@ export default function Cadastro() {
         } catch (erro) {
 
             console.log('Erro no cadastro:', erro);
+
+        } finally {
+
+            cadastrandoRef.current = false;
+            setCadastrando(false);
 
         }
 
@@ -912,15 +930,24 @@ export default function Cadastro() {
                         <Pressable
                             style={({ pressed }) => [
                                 estilos.button,
-                                pressed && estilos.buttonPress,
+                                (pressed || cadastrando) && estilos.buttonPress,
                             ]}
                             onPress={handleCadastro}
+                            disabled={cadastrando}
                             accessibilityRole="button"
+                            accessibilityState={{ disabled: cadastrando, busy: cadastrando }}
                         >
 
-                            <Text style={estilos.buttonText}>
-                                Cadastrar
-                            </Text>
+                            {cadastrando ? (
+                                <View style={estilos.buttonConteudo}>
+                                    <ActivityIndicator size="small" color={textoSobre(P.primaria)} />
+                                    <Text style={estilos.buttonText}>Cadastrando…</Text>
+                                </View>
+                            ) : (
+                                <Text style={estilos.buttonText}>
+                                    Cadastrar
+                                </Text>
+                            )}
 
                         </Pressable>
 
@@ -1144,6 +1171,12 @@ function criarEstilos(P: Paleta) {
 
         buttonPress: {
             opacity: 0.85,
+        },
+
+        buttonConteudo: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
         },
 
         buttonText: {

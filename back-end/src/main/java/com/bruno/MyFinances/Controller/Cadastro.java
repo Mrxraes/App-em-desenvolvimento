@@ -14,8 +14,6 @@ import com.bruno.MyFinances.service.EnviarEmail;
 import com.bruno.MyFinances.service.Password;
 import com.bruno.MyFinances.service.PasswordCripto;
 
-import jakarta.servlet.http.HttpServletRequest;
-
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -38,22 +36,18 @@ public class Cadastro {
     private final Email validarEmail;
     private final Password validarSenha;
     private final PasswordCripto criptografarSenha;
-    private final BuscarIP http;
 
     private final EnviarEmail enviarEmail;
     private final UsuarioRepository repositorio;
-    private final HttpServletRequest requestIp;
     private final Token criarToken;
 
 
-    public Cadastro(CriarUsuario criador, Email validarEmail, Password validarSenha, PasswordCripto criptografarSenha, BuscarIP http,  
-        HttpServletRequest request, EnviarEmail enviarEmail, UsuarioRepository repositorio, Token link) {
+    public Cadastro(CriarUsuario criador, Email validarEmail, Password validarSenha, PasswordCripto criptografarSenha,
+        EnviarEmail enviarEmail, UsuarioRepository repositorio, Token link) {
         this.criarUser = criador;
         this.validarEmail = validarEmail;
         this.validarSenha = validarSenha;
         this.criptografarSenha = criptografarSenha;
-        this.http = http;
-        this.requestIp = request;
         this.enviarEmail = enviarEmail;
         this.repositorio = repositorio;
         this.criarToken = link;
@@ -206,10 +200,12 @@ public class Cadastro {
                 e.printStackTrace();
         }
 
+        // O cadastro NÃO envia e-mail: responde assim que o usuário é salvo.
+        // O e-mail de confirmação é enviado pela tela de espera (emailExiste),
+        // que chama POST /api/confirmarCadastro e mostra o andamento do envio.
         if (criarUser.getUserSalvo()) {
             cadastroSucedido = true;
-            http.IpLogin(requestIp, email.trim().toLowerCase(), "login", nome_primeiro);
-        } 
+        }
         
         System.out.println(mensagemNome);
         System.out.println(mensagemSobrenome);
@@ -222,18 +218,19 @@ public class Cadastro {
 
     }
 
-    private String mensagem;
-    private boolean sucessoEnvio;
-    private String emailFormatado;
-
      @PostMapping("/confirmarCadastro")
     public ConfirmarCadastroResponse confirmarCadastro(@RequestBody ConfirmarCadastroRequest request) throws InterruptedException {
-        
 
-        String email = request.getEmail();
+        // Variáveis LOCAIS: o controller é uma instância única (compartilhada por todas
+        // as requisições). Antes eram campos da classe, e uma requisição podia devolver
+        // o resultado de outra — ou o da anterior, quando o e-mail não existia.
+        String mensagem = "Não foi possível enviar o e-mail de confirmação.";
+        boolean sucessoEnvio = false;
+
+        String email = request.getEmail() == null ? "" : request.getEmail();
         String loginSucedido = request.getLoginSucedido();
 
-        emailFormatado = email.trim().toLowerCase();
+        String emailFormatado = email.trim().toLowerCase();
 
         validarEmail.validarEmail(emailFormatado);
         boolean condicaoEmail = validarEmail.getValida();
@@ -242,9 +239,10 @@ public class Cadastro {
 
         if (condicaoEmail == false) {
             mensagem = validarEmail.getMensagem();
-            sucessoEnvio = false;
             // depois eu so quero mostrar se o e-mail sem a sintaxe certa, depois disso a msg sera "Se existir algum e-mail, vc receberá as instruções"
-        } else if (emailExiste.equals("1") && condicaoEmail == true) {
+        } else if (!"1".equals(emailExiste)) {
+            mensagem = "Não encontramos um cadastro com este e-mail.";
+        } else {
 
             String primeiro_nome = repositorio.consultarNome(emailFormatado);
             String token = criarToken.criarTokenConfirmarCadastro(email);
