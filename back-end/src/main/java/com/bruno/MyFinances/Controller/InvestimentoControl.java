@@ -6,6 +6,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.bruno.MyFinances.dto.AportesPorTipoRequest;
+import com.bruno.MyFinances.dto.AportesPorTipoResponse;
 import com.bruno.MyFinances.dto.CategoriasResponse;
 import com.bruno.MyFinances.dto.InvestimentoCriadoResponse;
 import com.bruno.MyFinances.dto.InvestimentoRequest;
@@ -69,5 +71,11 @@ public class InvestimentoControl {
     @PostMapping("/simularInvestimento")
     public SimulacaoInvestimentoResponse simularInvestimento(@RequestBody SimulacaoInvestimentoRequest request) {
         return investimentoService.simular(request);
+    }
+
+    // Todos os aportes de um tipo de investimento, com a projeção de cada um (detalhe em Relatórios)
+    @PostMapping("/aportesPorTipo")
+    public AportesPorTipoResponse aportesPorTipo(@RequestBody AportesPorTipoRequest request) {
+        return investimentoService.aportesPorTipo(request);
     }
 }

@@ -57,6 +57,8 @@ public class TaxaReferenciaService {
         }
     }
 
+    public static final String CDI = "CDI";
+
     private static final DateTimeFormatter DATA_BCB = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final Duration VALIDADE = Duration.ofHours(20);
 
@@ -114,6 +116,11 @@ public class TaxaReferenciaService {
                 .toList();
 
         return new TaxasReferenciaResponse(taxas, referencias);
+    }
+
+    /** Taxa atual de um índice (ex.: "CDI"), se já tiver sido obtida do Banco Central. */
+    public Optional<TaxaReferencia> taxaAtual(String codigo) {
+        return repository.findByCodigo(codigo).filter(t -> t.getTaxaAnual() != null);
     }
 
     /** Referência da categoria, se ela tiver uma e a taxa já tiver sido obtida. */

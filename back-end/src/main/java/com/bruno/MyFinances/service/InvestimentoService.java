@@ -3,19 +3,25 @@ package com.bruno.MyFinances.service;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.bruno.MyFinances.dto.AportesPorTipoRequest;
+import com.bruno.MyFinances.dto.AportesPorTipoResponse;
 import com.bruno.MyFinances.dto.InvestimentoCriadoResponse;
 import com.bruno.MyFinances.dto.InvestimentoRequest;
 import com.bruno.MyFinances.dto.SimulacaoInvestimentoRequest;
 import com.bruno.MyFinances.dto.SimulacaoInvestimentoResponse;
 import com.bruno.MyFinances.models.Categoria;
 import com.bruno.MyFinances.models.Investimento;
+import com.bruno.MyFinances.models.TaxaReferencia;
 import com.bruno.MyFinances.repository.InvestimentoRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
 
@@ -187,6 +193,151 @@ public class InvestimentoService {
     }
 
     // =====================================================
+    // APORTES DE UM TIPO (detalhe em Relatórios)
+    // =====================================================
+
+    public AportesPorTipoResponse aportesPorTipo(AportesPorTipoRequest request) {
+
+        if (request == null || !tokenService.validarToken(request.getToken())) {
+            return AportesPorTipoResponse.falha("Sessão expirada. Entre novamente.");
+        }
+
+        Long idUsuario = tokenLoginRepository.getId(request.getToken());
+
+        // porCodigo (e não resolver) para incluir tipos desativados que ainda tenham aportes
+        Optional<Categoria> categoria = request.getCategoria() == null
+                ? Optional.empty()
+                : categoriaService.porCodigo(request.getCategoria().trim().toUpperCase(Locale.ROOT))
+                        .filter(c -> Categoria.INVESTIMENTO.equals(c.getMovimento()));
+
+        if (categoria.isEmpty()) {
+            return AportesPorTipoResponse.falha("Tipo de investimento não encontrado.");
+        }
+
+        List<Investimento> investimentos = investimentoRepository.listarPorCategoria(idUsuario, categoria.get().getId());
+
+        List<AportesPorTipoResponse.Aporte> aportes = investimentos.stream()
+                .map(this::detalhar)
+                .toList();
+
+        // Comparação: tudo junto rendendo 100% do CDI atual
+        Optional<TaxaReferencia> cdi = taxaReferenciaService.taxaAtual(TaxaReferenciaService.CDI);
+        Double cdiMensal = cdi.map(t -> taxaMensal(t.getTaxaAnual(), "ANO")).orElse(null);
+
+        LocalDate hoje = LocalDate.now();
+        List<AportesPorTipoResponse.ProjecaoConjunta> conjuntas = investimentos.isEmpty()
+                ? List.of()
+                : PRAZOS_CONJUNTOS.stream()
+                        .map(meses -> projetarConjunto(investimentos, meses, hoje, cdiMensal))
+                        .toList();
+
+        return new AportesPorTipoResponse(true, "", aportes, conjuntas,
+                cdi.map(t -> t.getTaxaAnual().setScale(2, RoundingMode.HALF_EVEN)).orElse(null),
+                cdi.map(TaxaReferencia::getDataReferencia).orElse(null));
+    }
+
+    private static final List<Integer> PRAZOS_CONJUNTOS = List.of(6, 12, 24);
+
+    /**
+     * Todos os aportes somados numa mesma data final (hoje + meses).
+     * Cada aporte: valor × (1 + i)^(meses desde a data do aporte até a data final).
+     *  - pela taxa de cada aporte (aportes sem taxa ficam de fora);
+     *  - pelo CDI (todos os aportes), se cdiMensal não for nulo.
+     */
+    private AportesPorTipoResponse.ProjecaoConjunta projetarConjunto(List<Investimento> investimentos, int meses,
+                                                                     LocalDate hoje, Double cdiMensal) {
+        LocalDate dataFim = hoje.plusMonths(meses);
+        BigDecimal aplicado = BigDecimal.ZERO;
+        BigDecimal valorFinal = BigDecimal.ZERO;
+        BigDecimal aplicadoTotal = BigDecimal.ZERO;
+        BigDecimal valorFinalCdi = BigDecimal.ZERO;
+        int considerados = 0;
+        int semTaxa = 0;
+
+        for (Investimento i : investimentos) {
+            if (i.getValor() == null || i.getDataRegistro() == null) {
+                continue;
+            }
+
+            // Meses decorridos (com fração) entre o aporte e a data final, nunca negativo
+            LocalDate inicio = i.getDataRegistro().toLocalDate();
+            double mesesDecorridos = Math.max(0, ChronoUnit.DAYS.between(inicio, dataFim)) / DIAS_POR_MES;
+
+            aplicadoTotal = aplicadoTotal.add(i.getValor());
+            if (cdiMensal != null) {
+                valorFinalCdi = valorFinalCdi.add(crescer(i.getValor(), cdiMensal, mesesDecorridos));
+            }
+
+            Double mensal = taxaMensal(i.getTaxaPercentual(), i.getPeriodoTaxa());
+            if (mensal == null) {
+                semTaxa++;
+                continue;
+            }
+            aplicado = aplicado.add(i.getValor());
+            valorFinal = valorFinal.add(crescer(i.getValor(), mensal, mesesDecorridos));
+            considerados++;
+        }
+
+        aplicado = aplicado.setScale(2, RoundingMode.HALF_EVEN);
+        aplicadoTotal = aplicadoTotal.setScale(2, RoundingMode.HALF_EVEN);
+        valorFinal = valorFinal.setScale(2, RoundingMode.HALF_EVEN);
+        valorFinalCdi = valorFinalCdi.setScale(2, RoundingMode.HALF_EVEN);
+
+        boolean temTaxa = considerados > 0;
+        boolean temCdi = cdiMensal != null;
+
+        return new AportesPorTipoResponse.ProjecaoConjunta(meses, dataFim,
+                temTaxa ? aplicado : null,
+                temTaxa ? valorFinal : null,
+                temTaxa ? valorFinal.subtract(aplicado) : null,
+                considerados, semTaxa,
+                aplicadoTotal,
+                temCdi ? valorFinalCdi : null,
+                temCdi ? valorFinalCdi.subtract(aplicadoTotal) : null);
+    }
+
+    private static BigDecimal crescer(BigDecimal valor, double taxaMensal, double meses) {
+        return valor.multiply(BigDecimal.valueOf(Math.pow(1 + taxaMensal, meses)), MathContext.DECIMAL64);
+    }
+
+    private static final double DIAS_POR_MES = 365.25 / 12.0;
+
+    /** Taxa mensal em fração (1% ao mês → 0.01). Taxa anual vira mensal equivalente. Null sem taxa. */
+    private Double taxaMensal(BigDecimal taxaPercentual, String periodo) {
+        if (taxaPercentual == null || periodo == null) {
+            return null;
+        }
+        double taxa = taxaPercentual.doubleValue() / 100.0;
+        return "ANO".equals(periodo) ? Math.pow(1 + taxa, 1.0 / 12.0) - 1 : taxa;
+    }
+
+    private AportesPorTipoResponse.Aporte detalhar(Investimento i) {
+        InvestimentoCriadoResponse.Projecao projecao =
+                projetar(i.getValor(), i.getTaxaPercentual(), i.getPeriodoTaxa(), i.getPrazoMeses());
+
+        LocalDate data = i.getDataRegistro() == null ? null : i.getDataRegistro().toLocalDate();
+        LocalDate dataFim = projecao == null || data == null ? null : data.plusMonths(projecao.getPrazoMeses());
+
+        // Aportes antigos com taxa mas sem origem registrada foram informados pela pessoa
+        String origem = i.getTaxaPercentual() == null
+                ? null
+                : (i.getOrigemTaxa() == null ? "USUARIO" : i.getOrigemTaxa());
+
+        return new AportesPorTipoResponse.Aporte(
+                i.getId(),
+                i.getNome(),
+                i.getValor(),
+                data,
+                i.getTaxaPercentual(),
+                i.getPeriodoTaxa(),
+                origem,
+                i.getPrazoMeses() != null,
+                projecao,
+                dataFim
+        );
+    }
+
+    // =====================================================
     // TAXA USADA NA PROJEÇÃO
     // =====================================================
 
@@ -246,8 +397,7 @@ public class InvestimentoService {
             return null;
         }
 
-        double taxa = taxaPercentual.doubleValue() / 100.0;
-        double mensal = "ANO".equals(periodo) ? Math.pow(1 + taxa, 1.0 / 12.0) - 1 : taxa;
+        double mensal = taxaMensal(taxaPercentual, periodo);
         int meses = prazoMeses == null ? PRAZO_PADRAO_MESES : prazoMeses;
 
         BigDecimal fator = BigDecimal.valueOf(Math.pow(1 + mensal, meses));

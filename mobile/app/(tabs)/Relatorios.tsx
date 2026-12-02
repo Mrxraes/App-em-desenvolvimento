@@ -90,6 +90,60 @@ type Desempenho = {
     rentabilidadePercentual: number | string | null;
 };
 
+/** Data vinda do back-end: "2026-11-10" ou [2026, 11, 10]. */
+type DataServidor = string | number[] | null;
+
+/** Um aporte com a sua projeção (POST /api/aportesPorTipo). */
+type AporteDetalhe = {
+    id: number;
+    nome: string;
+    valor: number | string;
+    dataRegistro: DataServidor;
+    taxaPercentual: number | string | null;
+    periodoTaxa: "MES" | "ANO" | null;
+    origemTaxa: "USUARIO" | "REFERENCIA" | null;
+    prazoInformado: boolean;
+    projecao: {
+        valorAplicado: number | string;
+        valorFinal: number | string;
+        rendimento: number | string;
+        prazoMeses: number;
+    } | null;
+    dataFimProjecao: DataServidor;
+};
+
+/** Todos os aportes somados numa mesma data final (hoje + meses). */
+type ProjecaoConjunta = {
+    meses: number;
+    dataFim: DataServidor;
+    // Pela taxa de cada aporte (nulos se nenhum aporte tem taxa)
+    valorAplicado: number | string | null;
+    valorFinal: number | string | null;
+    rendimento: number | string | null;
+    aportesConsiderados: number;
+    aportesSemTaxa: number;
+    // Todos os aportes juntos a 100% do CDI (nulos sem CDI)
+    valorAplicadoTotal: number | string;
+    valorFinalCdi: number | string | null;
+    rendimentoCdi: number | string | null;
+};
+
+type EstadoAportes = {
+    carregando: boolean;
+    erro: string;
+    lista: AporteDetalhe[];
+    conjuntas: ProjecaoConjunta[];
+    taxaCdiAnual: number | string | null;
+    dataCdi: DataServidor;
+};
+
+const ESTADO_APORTES_VAZIO: Omit<EstadoAportes, "carregando" | "erro"> = {
+    lista: [],
+    conjuntas: [],
+    taxaCdiAnual: null,
+    dataCdi: null,
+};
+
 type ResumoCategorias = {
     totalEntradas: number | string;
     totalGastos: number | string;
@@ -169,6 +223,24 @@ function formatarDinheiro(valor: string | number | null | undefined): string {
         style: "currency",
         currency: "BRL",
     });
+}
+
+/** "2026-11-10" ou [2026, 11, 10] → Date local (sem fuso). */
+function dataDoServidor(valor: DataServidor): Date | null {
+    if (!valor) return null;
+    const [a, m, d] = Array.isArray(valor) ? valor : String(valor).slice(0, 10).split("-").map(Number);
+    if (!a || !m || !d) return null;
+    return new Date(a, m - 1, d);
+}
+
+/** Date → "10/11/2026" */
+function formatarDataCurta(data: Date | null): string {
+    return data ? data.toLocaleDateString("pt-BR") : "—";
+}
+
+/** 1.5 → "1,50" */
+function formatarTaxa(valor: number | string | null): string {
+    return Number(valor ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /** 1.250 → "1,3 mil" · 2.000.000 → "2 mi" */
@@ -1430,6 +1502,14 @@ export default function Relatorios() {
     // Insights
     const [verTodosInsights, setVerTodosInsights] = useState(false);
 
+    // Investimentos: tipos abertos (seta) e aportes já buscados de cada tipo
+    const [investAbertos, setInvestAbertos] = useState<string[]>([]);
+    const investAbertosRef = useRef<string[]>([]);
+    investAbertosRef.current = investAbertos;
+    const [aportesPorTipo, setAportesPorTipo] = useState<Record<string, EstadoAportes>>({});
+    // Prazo escolhido (6, 12 ou 24 meses) na projeção "tudo junto" de cada tipo
+    const [prazoConjunto, setPrazoConjunto] = useState<Record<string, number>>({});
+
     const { data, setData } = useData();
 
     const dataReferencia = useMemo(
@@ -1474,6 +1554,68 @@ export default function Relatorios() {
         [token, dataReferencia]
     );
 
+    /** Busca todos os aportes de um tipo de investimento (só quando a seta é aberta). */
+    const carregarAportes = useCallback(
+        async (codigo: string) => {
+            if (!token) return;
+
+            setAportesPorTipo((atual) => ({
+                ...atual,
+                [codigo]: { ...ESTADO_APORTES_VAZIO, ...atual[codigo], carregando: true, erro: "" },
+            }));
+
+            try {
+                const response = await fetch(`${API_URL}/api/aportesPorTipo`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ token, categoria: codigo }),
+                });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+                const dados: {
+                    sucesso: boolean;
+                    mensagem: string;
+                    aportes: AporteDetalhe[];
+                    projecoesConjuntas: ProjecaoConjunta[];
+                    taxaCdiAnual: number | string | null;
+                    dataCdi: DataServidor;
+                } = await response.json();
+
+                setAportesPorTipo((atual) => ({
+                    ...atual,
+                    [codigo]: dados.sucesso
+                        ? {
+                            carregando: false,
+                            erro: "",
+                            lista: dados.aportes ?? [],
+                            conjuntas: dados.projecoesConjuntas ?? [],
+                            taxaCdiAnual: dados.taxaCdiAnual ?? null,
+                            dataCdi: dados.dataCdi ?? null,
+                        }
+                        : { ...ESTADO_APORTES_VAZIO, carregando: false, erro: dados.mensagem || "Não foi possível carregar os aportes." },
+                }));
+            } catch (error) {
+                console.warn("Erro ao carregar aportes:", error);
+                setAportesPorTipo((atual) => ({
+                    ...atual,
+                    [codigo]: { ...ESTADO_APORTES_VAZIO, carregando: false, erro: "Não foi possível carregar os aportes." },
+                }));
+            }
+        },
+        [token]
+    );
+
+    const alternarInvestimento = useCallback(
+        (codigo: string) => {
+            const abrindo = !investAbertosRef.current.includes(codigo);
+            setInvestAbertos((atual) => (abrindo ? [...atual, codigo] : atual.filter((c) => c !== codigo)));
+
+            const estado = aportesPorTipo[codigo];
+            if (abrindo && (!estado || estado.erro)) carregarAportes(codigo);
+        },
+        [aportesPorTipo, carregarAportes]
+    );
+
     const carregarDashboard = useCallback(async () => {
         if (!token) {
             setErro("Não foi possível identificar sua sessão.");
@@ -1496,6 +1638,10 @@ export default function Relatorios() {
 
             setResumo(dadosResumo);
             setInvestimentoAnterior(Number(investimento.valorInvestimentos ?? 0));
+
+            // Dados atualizados: descarta os aportes guardados e rebusca os tipos que estão abertos
+            setAportesPorTipo({});
+            investAbertosRef.current.forEach((codigo) => carregarAportes(codigo));
         } catch (error) {
             if (idAtual === requestId.current) {
                 console.error("Erro ao carregar relatório:", error);
@@ -1506,7 +1652,7 @@ export default function Relatorios() {
                 setCarregando(false);
             }
         }
-    }, [token, requisicaoPost]);
+    }, [token, requisicaoPost, carregarAportes]);
 
     const carregarEvolucao = useCallback(async () => {
         if (!token) return;
@@ -1848,18 +1994,26 @@ export default function Relatorios() {
                     <View key={g.natureza} style={styles.grupoBloco}>
                         <View style={styles.grupoCabecalho}>
                             <View style={[styles.grupoIcone, { backgroundColor: comAlfa(g.base, 0.16) }]}>
-                                <Ionicons name={iconeDoGrupo(movimento, g.natureza)} size={15} color={g.base} />
+                                <Ionicons name={iconeDoGrupo(movimento, g.natureza)} size={17} color={g.base} />
                             </View>
-                            <Text style={styles.grupoTitulo}>{rotuloNatureza(movimento, g.natureza)}</Text>
-                            <Text style={[styles.grupoValor, { color: g.base }]}>{formatarDinheiro(g.total)}</Text>
-                            <Text style={styles.grupoPct}>{pctTexto(total, g.total)}</Text>
+                            {/* Título na 1ª linha; valor e % na 2ª (assim o nome nunca é cortado) */}
+                            <View style={styles.grupoTextos}>
+                                <Text style={[styles.grupoTitulo, { color: g.base }]}>
+                                    {rotuloNatureza(movimento, g.natureza)}
+                                </Text>
+                                <Text style={styles.grupoSubtitulo}>
+                                    <Text style={[styles.grupoValor, { color: g.base }]}>{formatarDinheiro(g.total)}</Text>
+                                    {` · ${pctTexto(total, g.total)} do total`}
+                                </Text>
+                            </View>
                         </View>
 
+                        {/* Categorias do grupo: recuadas e em tom mais suave que o título */}
                         {g.lista.map((c) => (
-                            <View key={c.codigo} style={styles.catLinha}>
-                                <IconeCategoria icone={c.icone as NomeIcone} cor={c.cor} tamanho={30} />
-                                <Text style={styles.catNome} numberOfLines={1}>{c.nome}</Text>
-                                <Text style={styles.catValor} numberOfLines={1} adjustsFontSizeToFit>
+                            <View key={c.codigo} style={[styles.catLinha, styles.catLinhaFilha]}>
+                                <IconeCategoria icone={c.icone as NomeIcone} cor={c.cor} tamanho={26} />
+                                <Text style={[styles.catNome, styles.catNomeFilha]} numberOfLines={1}>{c.nome}</Text>
+                                <Text style={[styles.catValor, styles.catValorFilha]} numberOfLines={1} adjustsFontSizeToFit>
                                     {formatarDinheiro(c.valor)}
                                 </Text>
                                 <Text style={styles.catPct}>{pctTexto(total, c.valor)}</Text>
@@ -1908,8 +2062,199 @@ export default function Relatorios() {
                 rentabilidade: acum?.rentabilidadePercentual === null || acum?.rentabilidadePercentual === undefined
                     ? null
                     : numero(acum.rentabilidadePercentual),
+                aportadoTotal: numero(acum?.aportado),
+                rendidoTotal: numero(acum?.rendido),
             };
         });
+
+        const textoRentabilidade = (r: number | null) =>
+            r === null ? "—" : `${r > 0 ? "+" : ""}${r.toFixed(1).replace(".", ",")}%`;
+
+        /** Detalhe aberto pela seta: totais desde o início + cada aporte com a sua projeção. */
+        const renderizarDetalheInvestimento = (l: (typeof linhasLista)[number]) => {
+            const cor = corDe(l.codigo);
+            const estado = aportesPorTipo[l.codigo];
+            const hoje = new Date();
+
+            return (
+                <View style={[styles.investDetalheBox, { borderLeftColor: cor, backgroundColor: comAlfa(cor, 0.06) }]}>
+                    <View style={styles.investResumoLinha}>
+                        <View style={styles.investResumoItem}>
+                            <Text style={styles.investResumoRotulo}>Aplicado</Text>
+                            <Text style={[styles.investResumoValor, { color: cor }]} numberOfLines={1} adjustsFontSizeToFit>
+                                {formatarDinheiro(l.aportadoTotal)}
+                            </Text>
+                        </View>
+                        <View style={styles.investResumoItem}>
+                            <Text style={styles.investResumoRotulo}>Rendeu</Text>
+                            <Text style={[styles.investResumoValor, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
+                                {formatarDinheiro(l.rendidoTotal)}
+                            </Text>
+                        </View>
+                        <View style={styles.investResumoItem}>
+                            <Text style={styles.investResumoRotulo}>Rentabilidade</Text>
+                            <Text
+                                style={[styles.investResumoValor, { color: l.rentabilidade !== null && l.rentabilidade > 0 ? P.corEntrada : P.textoSuave }]}
+                            >
+                                {textoRentabilidade(l.rentabilidade)}
+                            </Text>
+                        </View>
+                    </View>
+                    <Text style={styles.investResumoNota}>Valores somados desde o primeiro aporte.</Text>
+
+                    <Text style={styles.investAportesTitulo}>Seus aportes</Text>
+
+                    {!estado || estado.carregando ? (
+                        <ActivityIndicator color={P.textoSuave} style={{ marginVertical: 10 }} />
+                    ) : estado.erro ? (
+                        <Pressable onPress={() => carregarAportes(l.codigo)} style={styles.investTentarDeNovo} accessibilityRole="button">
+                            <Ionicons name="refresh-outline" size={15} color={P.textoSuave} />
+                            <Text style={styles.investAporteTexto}>{estado.erro} Toque para tentar de novo.</Text>
+                        </Pressable>
+                    ) : estado.lista.length === 0 ? (
+                        <Text style={styles.investAporteTexto}>
+                            Nenhum aporte registrado neste tipo, só rendimentos.
+                        </Text>
+                    ) : (
+                        estado.lista.map((a) => {
+                            const dataAporte = dataDoServidor(a.dataRegistro);
+                            const dataFim = dataDoServidor(a.dataFimProjecao);
+                            const jaPassou = dataFim !== null && dataFim.getTime() <= hoje.getTime();
+
+                            return (
+                                <View key={a.id} style={[styles.investAporte, { borderTopColor: P.divisor }]}>
+                                    <View style={styles.investAporteTopo}>
+                                        <Text style={styles.investAporteNome} numberOfLines={1}>{a.nome}</Text>
+                                        <Text style={styles.investAporteValor}>{formatarDinheiro(a.valor)}</Text>
+                                    </View>
+                                    <Text style={styles.investAporteTexto}>Aplicado em {formatarDataCurta(dataAporte)}</Text>
+
+                                    {a.projecao ? (
+                                        <>
+                                            <Text style={styles.investAporteProjecao}>
+                                                {jaPassou ? "Pela projeção, já deve ter chegado a " : "Deve chegar a "}
+                                                <Text style={{ color: P.corEntrada, fontFamily: "PlusJakartaBold" }}>
+                                                    {formatarDinheiro(a.projecao.valorFinal)}
+                                                </Text>
+                                                {` ${jaPassou ? "em" : "até"} ${formatarDataCurta(dataFim)} (+${formatarDinheiro(a.projecao.rendimento)})`}
+                                            </Text>
+                                            <Text style={styles.investAporteTexto}>
+                                                {a.origemTaxa === "REFERENCIA"
+                                                    ? `Taxa de referência do Banco Central: ${formatarTaxa(a.taxaPercentual)}% ao ano`
+                                                    : `Taxa informada por você: ${formatarTaxa(a.taxaPercentual)}% ${a.periodoTaxa === "MES" ? "ao mês" : "ao ano"}`}
+                                                {a.prazoInformado
+                                                    ? ` · ${a.projecao.prazoMeses} meses`
+                                                    : " · prazo padrão de 12 meses"}
+                                            </Text>
+                                        </>
+                                    ) : (
+                                        <Text style={styles.investAporteTexto}>
+                                            Sem taxa para projetar. Ao registrar um aporte, informe quanto ele rende e por quanto
+                                            tempo vai ficar aplicado para o MyFinances mostrar a projeção.
+                                        </Text>
+                                    )}
+                                </View>
+                            );
+                        })
+                    )}
+
+                    {estado && !estado.carregando && !estado.erro && estado.lista.length >= 2 &&
+                        renderizarTudoJunto(l.codigo, estado, cor)}
+                </View>
+            );
+        };
+
+        /**
+         * "Se tudo estiver junto": todos os aportes somados numa mesma data (6/12/24 meses),
+         * pela taxa de cada aporte e, para comparar, como se tudo rendesse 100% do CDI.
+         */
+        const renderizarTudoJunto = (codigo: string, estado: EstadoAportes, cor: string) => {
+            if (estado.conjuntas.length === 0) return null;
+
+            const mesesEscolhidos = prazoConjunto[codigo] ?? 12;
+            const p = estado.conjuntas.find((c) => c.meses === mesesEscolhidos) ?? estado.conjuntas[0];
+            const dataFim = formatarDataCurta(dataDoServidor(p.dataFim));
+            const temTaxa = p.valorFinal !== null;
+            const temCdi = p.valorFinalCdi !== null;
+            const diferenca = temTaxa && temCdi && p.aportesSemTaxa === 0
+                ? numero(p.valorFinal) - numero(p.valorFinalCdi)
+                : null;
+
+            return (
+                <View style={[styles.juntoBox, { borderColor: comAlfa(cor, 0.35) }]}>
+                    <Text style={styles.investAportesTitulo}>Se tudo estiver no mesmo investimento</Text>
+
+                    <View style={styles.juntoPrazos}>
+                        {estado.conjuntas.map((c) => {
+                            const ativo = c.meses === p.meses;
+                            return (
+                                <Pressable
+                                    key={c.meses}
+                                    onPress={() => setPrazoConjunto((atual) => ({ ...atual, [codigo]: c.meses }))}
+                                    style={[
+                                        styles.juntoPrazo,
+                                        { borderColor: ativo ? cor : P.divisor, backgroundColor: ativo ? comAlfa(cor, 0.16) : "transparent" },
+                                    ]}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: ativo }}
+                                >
+                                    <Text style={[styles.juntoPrazoTexto, { color: ativo ? cor : P.textoSuave }]}>{c.meses}m</Text>
+                                </Pressable>
+                            );
+                        })}
+                    </View>
+
+                    {temTaxa ? (
+                        <>
+                            <Text style={styles.juntoRotulo}>Pela taxa de cada aporte</Text>
+                            <Text style={styles.investAporteProjecao}>
+                                {`Em ${p.meses} meses (até ${dataFim}), seus ${formatarDinheiro(p.valorAplicado)} devem chegar a `}
+                                <Text style={{ color: P.corEntrada, fontFamily: "PlusJakartaBold" }}>
+                                    {formatarDinheiro(p.valorFinal)}
+                                </Text>
+                                {` (+${formatarDinheiro(p.rendimento)})`}
+                            </Text>
+                            {p.aportesSemTaxa > 0 && (
+                                <Text style={styles.investAporteTexto}>
+                                    {p.aportesSemTaxa === 1 ? "1 aporte sem taxa ficou" : `${p.aportesSemTaxa} aportes sem taxa ficaram`} de
+                                    fora dessa conta.
+                                </Text>
+                            )}
+                        </>
+                    ) : (
+                        <Text style={styles.investAporteTexto}>
+                            Nenhum aporte deste tipo tem taxa. Informe a taxa nos próximos aportes para ver essa projeção.
+                        </Text>
+                    )}
+
+                    {temCdi && (
+                        <>
+                            <Text style={[styles.juntoRotulo, { marginTop: 10 }]}>
+                                Comparação: tudo a 100% do CDI ({formatarTaxa(estado.taxaCdiAnual)}% ao ano)
+                            </Text>
+                            <Text style={styles.investAporteProjecao}>
+                                {`Os ${formatarDinheiro(p.valorAplicadoTotal)} chegariam a `}
+                                <Text style={{ color: P.corEntrada, fontFamily: "PlusJakartaBold" }}>
+                                    {formatarDinheiro(p.valorFinalCdi)}
+                                </Text>
+                                {` até ${dataFim} (+${formatarDinheiro(p.rendimentoCdi)})`}
+                            </Text>
+                            {diferenca !== null && Math.abs(diferenca) >= 0.01 && (
+                                <Text style={[styles.investAporteTexto, { color: diferenca > 0 ? P.corEntrada : P.textoSuave }]}>
+                                    {diferenca > 0
+                                        ? `Seus investimentos rendem ${formatarDinheiro(diferenca)} a mais que 100% do CDI.`
+                                        : `Seus investimentos rendem ${formatarDinheiro(-diferenca)} a menos que 100% do CDI.`}
+                                </Text>
+                            )}
+                        </>
+                    )}
+
+                    <Text style={styles.investResumoNota}>
+                        Cada aporte rende desde a data em que foi feito até a data final. Estimativa: rendimentos reais podem variar.
+                    </Text>
+                </View>
+            );
+        };
 
         if (totalAplicado <= 0 && totalRendido <= 0 && acumulado.length === 0) {
             return (
@@ -1962,27 +2307,38 @@ export default function Relatorios() {
 
                 {linhasLista.map((l) => {
                     const ehMelhor = melhor?.codigo === l.codigo;
+                    const aberto = investAbertos.includes(l.codigo);
                     return (
-                        <View key={l.codigo} style={styles.catLinha}>
-                            <IconeCategoria icone={l.icone} cor={corDe(l.codigo)} tamanho={30} destaque={ehMelhor} />
-                            <View style={styles.investInfo}>
-                                <View style={styles.investTopo}>
-                                    <Text style={styles.catNome} numberOfLines={1}>{l.nome}</Text>
-                                    {ehMelhor && (
-                                        <View style={[styles.seloMelhor, { backgroundColor: comAlfa(P.corEntrada, 0.16) }]}>
-                                            <Text style={[styles.seloMelhorTexto, { color: P.corEntrada }]}>Rende mais</Text>
-                                        </View>
-                                    )}
-                                </View>
-                                <Text style={styles.investDetalhe} numberOfLines={1}>
-                                    Aplicado {formatarDinheiro(l.aplicadoMes)} · rendeu {formatarDinheiro(l.rendidoMes)}
-                                </Text>
-                            </View>
-                            <Text
-                                style={[styles.catPct, styles.investRent, { color: l.rentabilidade !== null && l.rentabilidade > 0 ? P.corEntrada : P.textoSuave }]}
+                        <View key={l.codigo}>
+                            <Pressable
+                                onPress={() => alternarInvestimento(l.codigo)}
+                                style={({ pressed }) => [styles.catLinha, pressed && { opacity: 0.6 }]}
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: aberto }}
+                                accessibilityLabel={`${l.nome}: ${aberto ? "ocultar" : "ver"} detalhes`}
                             >
-                                {l.rentabilidade === null ? "—" : `${l.rentabilidade > 0 ? "+" : ""}${l.rentabilidade.toFixed(1).replace(".", ",")}%`}
-                            </Text>
+                                <IconeCategoria icone={l.icone} cor={corDe(l.codigo)} tamanho={30} destaque={ehMelhor} />
+                                <View style={styles.investInfo}>
+                                    <View style={styles.investTopo}>
+                                        <Text style={styles.catNome} numberOfLines={1}>{l.nome}</Text>
+                                        {ehMelhor && (
+                                            <View style={[styles.seloMelhor, { backgroundColor: comAlfa(P.corEntrada, 0.16) }]}>
+                                                <Text style={[styles.seloMelhorTexto, { color: P.corEntrada }]}>Rende mais</Text>
+                                            </View>
+                                        )}
+                                    </View>
+                                    <Text style={styles.investDetalhe} numberOfLines={1}>
+                                        Aplicado {formatarDinheiro(l.aplicadoMes)} · rendeu {formatarDinheiro(l.rendidoMes)}
+                                    </Text>
+                                </View>
+                                <Text
+                                    style={[styles.catPct, styles.investRent, { color: l.rentabilidade !== null && l.rentabilidade > 0 ? P.corEntrada : P.textoSuave }]}
+                                >
+                                    {textoRentabilidade(l.rentabilidade)}
+                                </Text>
+                                <Ionicons name={aberto ? "chevron-down" : "chevron-forward"} size={18} color={P.textoSuave} />
+                            </Pressable>
+                            {aberto && renderizarDetalheInvestimento(l)}
                         </View>
                     );
                 })}
@@ -2755,23 +3111,29 @@ function criarEstilos(P: Paleta) {
         roscaLegenda: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoFraco, textAlign: "center", marginBottom: 14 },
 
         /* Lista por grupo / categoria */
-        grupoBloco: { marginTop: 6, marginBottom: 6 },
+        grupoBloco: { marginTop: 14, marginBottom: 4 },
         grupoCabecalho: {
             flexDirection: "row",
             alignItems: "center",
-            gap: 8,
-            paddingVertical: 8,
+            gap: 9,
+            paddingVertical: 9,
+            marginBottom: 2,
             borderBottomWidth: StyleSheet.hairlineWidth,
             borderBottomColor: P.divisor,
         },
-        grupoIcone: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center" },
-        grupoTitulo: { flex: 1, fontFamily: "PlusJakartaBold", fontSize: 13, color: P.texto },
+        grupoIcone: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
+        grupoTextos: { flex: 1, minWidth: 0 },
+        grupoTitulo: { fontFamily: "PlusJakartaBold", fontSize: 16, color: P.texto },
+        grupoSubtitulo: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave, marginTop: 1 },
         grupoValor: { fontFamily: "PlusJakartaBold", fontSize: 13 },
-        grupoPct: { width: 44, textAlign: "right", fontFamily: "PlusJakartaSemiBold", fontSize: 12, color: P.textoSuave },
         catLinha: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
         catNome: { flex: 1, minWidth: 0, fontFamily: "PlusJakartaMedium", fontSize: 13, color: P.texto },
         catValor: { fontFamily: "PlusJakartaSemiBold", fontSize: 13, color: P.texto, maxWidth: 120 },
         catPct: { width: 44, textAlign: "right", fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave },
+        // Categoria dentro de um grupo (Entradas/Gastos): recuada e mais suave que o título do grupo
+        catLinhaFilha: { paddingLeft: 18, paddingVertical: 7 },
+        catNomeFilha: { color: P.textoSuave, fontSize: 12.5 },
+        catValorFilha: { fontFamily: "PlusJakartaMedium", fontSize: 12.5 },
 
         /* Investimentos */
         investPills: { flexDirection: "row", gap: 10, marginBottom: 10 },
@@ -2783,6 +3145,25 @@ function criarEstilos(P: Paleta) {
         investDetalhe: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoSuave, marginTop: 2 },
         investRent: { width: 58, fontFamily: "PlusJakartaBold" },
         investNota: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoFraco, marginTop: 6 },
+        investDetalheBox: { marginBottom: 10, marginLeft: 14, padding: 12, borderLeftWidth: 3, borderRadius: 12 },
+        investResumoLinha: { flexDirection: "row", gap: 8 },
+        investResumoItem: { flex: 1, minWidth: 0 },
+        investResumoRotulo: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoSuave },
+        investResumoValor: { fontFamily: "PlusJakartaBold", fontSize: 14, marginTop: 2 },
+        investResumoNota: { fontFamily: "PlusJakartaMedium", fontSize: 10.5, color: P.textoFraco, marginTop: 6 },
+        investAportesTitulo: { fontFamily: "PlusJakartaBold", fontSize: 12.5, color: P.texto, marginTop: 12, marginBottom: 4 },
+        investAporte: { paddingVertical: 9, borderTopWidth: StyleSheet.hairlineWidth },
+        investAporteTopo: { flexDirection: "row", alignItems: "center", gap: 8 },
+        investAporteNome: { flex: 1, minWidth: 0, fontFamily: "PlusJakartaSemiBold", fontSize: 13, color: P.texto },
+        investAporteValor: { fontFamily: "PlusJakartaBold", fontSize: 13, color: P.texto },
+        investAporteTexto: { flexShrink: 1, fontFamily: "PlusJakartaMedium", fontSize: 11.5, lineHeight: 17, color: P.textoSuave, marginTop: 2 },
+        investAporteProjecao: { fontFamily: "PlusJakartaMedium", fontSize: 12.5, lineHeight: 18, color: P.texto, marginTop: 4 },
+        juntoBox: { marginTop: 12, padding: 12, borderWidth: 1, borderRadius: 12 },
+        juntoPrazos: { flexDirection: "row", gap: 8, marginTop: 4, marginBottom: 10 },
+        juntoPrazo: { paddingHorizontal: 14, paddingVertical: 5, borderRadius: 14, borderWidth: 1 },
+        juntoPrazoTexto: { fontFamily: "PlusJakartaBold", fontSize: 12 },
+        juntoRotulo: { fontFamily: "PlusJakartaSemiBold", fontSize: 11.5, color: P.textoSuave },
+        investTentarDeNovo: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6 },
         seloMelhor: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 9 },
         seloMelhorTexto: { fontFamily: "PlusJakartaBold", fontSize: 10 },
         dicaBox: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 12, marginTop: 12, borderRadius: 18, borderWidth: 1 },

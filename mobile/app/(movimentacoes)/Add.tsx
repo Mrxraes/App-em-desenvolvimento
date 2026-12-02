@@ -925,17 +925,21 @@ function AddContent() {
                         <View style={estilos.headerText}>
 
                             <Text style={estilos.title}>
-                                {ehDespesa
-                                    ? "Adicionar gasto"
-                                    : "Adicionar entrada"
+                                {ehInvestimento
+                                    ? "Adicionar investimento"
+                                    : ehDespesa
+                                        ? "Adicionar gasto"
+                                        : "Adicionar entrada"
                                 }
                             </Text>
 
                             <Text style={estilos.subtitle}>
                                 Informe os dados para registrar
-                                {ehDespesa
-                                    ? " seu gasto."
-                                    : " sua entrada."
+                                {ehInvestimento
+                                    ? " seu investimento."
+                                    : ehDespesa
+                                        ? " seu gasto."
+                                        : " sua entrada."
                                 }
                             </Text>
 

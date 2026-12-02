@@ -58,6 +58,19 @@ public interface InvestimentoRepository extends JpaRepository<Investimento, Long
         @Param("dataFinal") LocalDateTime dataFinal
     );
 
+    // Todos os aportes do usuário em um tipo de investimento (mais recente primeiro)
+    @Query(value = """
+        SELECT *
+        FROM investimento
+        WHERE fk_user = :fk_user
+          AND categoria_id = :categoria_id
+        ORDER BY data_registro DESC, id DESC
+        """, nativeQuery = true)
+    List<Investimento> listarPorCategoria(
+        @Param("fk_user") Long fk_user,
+        @Param("categoria_id") Integer categoria_id
+    );
+
     // Categoria atual de um aporte do usuário (usada na edição)
     @Query(value = """
         SELECT categoria_id
