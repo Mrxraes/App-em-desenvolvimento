@@ -9,7 +9,6 @@ import {
     Animated,
     Dimensions,
     Easing,
-    Image,
     Pressable,
     ScrollView,
     StyleProp,
@@ -26,6 +25,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from '@expo-google-fonts/poppins';
 import { router, useLocalSearchParams } from 'expo-router';
 
+import IlustracaoAuth from '@/components/IlustracaoAuth';
 import { useTheme } from '@/context/ThemeContext';
 import type { Tema } from '@/context/ThemeContext';
 
@@ -518,16 +518,13 @@ export default function RedefinirSenha() {
 
                     <View style={estilos.centralizarImage}>
 
-                        <View style={estilos.iconeBloco}>
-
-                            <Image
-                                style={estilos.logoImage}
-                                source={require(
-                                    '../../assets/images/redefinirSenha.png'
-                                )}
-                            />
-
-                        </View>
+                        <IlustracaoAuth
+                            tipo="senha"
+                            tamanho={130}
+                            primaria={P.primaria}
+                            contorno={P.fundoBase}
+                            gradiente={P.colorido ? [P.mesclaEspectro[0], P.mesclaEspectro[5]] : undefined}
+                        />
 
                     </View>
 
@@ -903,22 +900,6 @@ function criarEstilos(P: Paleta) {
             marginBottom: 16,
         },
 
-        iconeBloco: {
-            width: 96,
-            height: 96,
-            borderRadius: 48,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: P.primariaFundo,
-            borderWidth: 1,
-            borderColor: P.cartaoBorda,
-        },
-
-        logoImage: {
-            width: 64,
-            height: 64,
-            resizeMode: 'contain',
-        },
 
 
         // ====================================================

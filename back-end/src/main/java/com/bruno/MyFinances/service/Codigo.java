@@ -6,17 +6,17 @@ import java.util.ArrayList;
 
 import org.springframework.stereotype.Service;
 
-import com.bruno.MyFinances.repository.UsuarioRepository;
+import com.bruno.MyFinances.repository.CodigoTemporarioRepository;
 
 @Service
 public class Codigo {
 
 
-    private final UsuarioRepository repositorio;
+    private final CodigoTemporarioRepository codigoTemporarioRepository;
     private final Email emailService;
 
-    public Codigo(UsuarioRepository repositorio, Email emailService) {
-        this.repositorio = repositorio;
+    public Codigo(CodigoTemporarioRepository codigoTemporarioRepository, Email emailService) {
+        this.codigoTemporarioRepository = codigoTemporarioRepository;
         this.emailService = emailService;
     }
 
@@ -49,7 +49,7 @@ public class Codigo {
             String codigoTable;
             String digitarCod = code;
             perfilAtivo = emailService.getAtivo();
-            codigoTable =  repositorio.pegarCod(codigo, criado);
+            codigoTable =  codigoTemporarioRepository.pegarCod(codigo, criado);
             System.out.println("Codigo da tabela " + codigoTable);
             System.out.println("Codigo do request " + digitarCod);
             System.out.println("Tempo que foi criado " + criado);
@@ -86,7 +86,7 @@ public class Codigo {
             
             if (loginSucedido == true) {
                 // Apaga só o código que foi usado neste login
-                repositorio.excluirCodigoAutenticacao(codigo, criado);
+                codigoTemporarioRepository.excluirCodigoAutenticacao(codigo, criado);
             }
             
     }

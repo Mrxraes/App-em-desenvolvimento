@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import com.bruno.MyFinances.dto.DadosPessoaisResponseStatus;
+import com.bruno.MyFinances.repository.CodigoTemporarioRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
 import com.bruno.MyFinances.repository.UsuarioRepository;
 
@@ -28,6 +29,7 @@ public class ExclusaoContaService {
     private static final String FINALIDADE = "EXCLUSAO_CONTA";
 
     private final UsuarioRepository usuarioRepository;
+    private final CodigoTemporarioRepository codigoTemporarioRepository;
     private final TokenLoginRepository tokenLoginRepository;
     private final Token tokenService;
     private final Codigo cod;
@@ -35,12 +37,14 @@ public class ExclusaoContaService {
 
     public ExclusaoContaService(
             UsuarioRepository usuarioRepository,
+            CodigoTemporarioRepository codigoTemporarioRepository,
             TokenLoginRepository tokenLoginRepository,
             Token tokenService,
             Codigo cod,
             EnviarEmail enviarEmail
     ) {
         this.usuarioRepository = usuarioRepository;
+        this.codigoTemporarioRepository = codigoTemporarioRepository;
         this.tokenLoginRepository = tokenLoginRepository;
         this.tokenService = tokenService;
         this.cod = cod;
@@ -68,11 +72,11 @@ public class ExclusaoContaService {
         }
 
         // Um pedido novo invalida os códigos de exclusão anteriores
-        usuarioRepository.excluirCodigosPorFinalidade(idUser, FINALIDADE);
+        codigoTemporarioRepository.excluirCodigosPorFinalidade(idUser, FINALIDADE);
 
         String codigo = cod.criarCod();
 
-        usuarioRepository.inserirCod(
+        codigoTemporarioRepository.inserirCod(
                 codigo,
                 LocalDateTime.now(),
                 BigInteger.valueOf(idUser),
@@ -111,7 +115,7 @@ public class ExclusaoContaService {
         }
 
         // Código do próprio usuário, desta finalidade, não usado e dentro dos 10 minutos
-        int codigoValido = usuarioRepository.contarCodigoValido(idUser, codigoLimpo, FINALIDADE);
+        int codigoValido = codigoTemporarioRepository.contarCodigoValido(idUser, codigoLimpo, FINALIDADE);
 
         if (codigoValido == 0) {
             return new DadosPessoaisResponseStatus(false, "Código inválido ou expirado.");
@@ -126,7 +130,7 @@ public class ExclusaoContaService {
         try {
 
             // Filhos primeiro (chaves estrangeiras)...
-            usuarioRepository.excluirCodigosDoUsuario(idUser);
+            codigoTemporarioRepository.excluirCodigosDoUsuario(idUser);
             usuarioRepository.excluirTokensLoginDoUsuario(idUser);
             usuarioRepository.excluirTokensConfirmarEmailDoUsuario(idUser);
             usuarioRepository.excluirTokensRedefinirSenhaDoUsuario(idUser);

@@ -1,4 +1,5 @@
 package com.bruno.MyFinances.Controller;
+import com.bruno.MyFinances.repository.CodigoTemporarioRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
 import com.bruno.MyFinances.repository.UsuarioRepository;
 import com.bruno.MyFinances.service.Codigo;
@@ -39,10 +40,12 @@ import java.util.ArrayList;
         private final Codigo cod;
         private final Token tokenMethods;
         private final TokenLoginRepository tokenLoginRepositorio;
-   
+        private final CodigoTemporarioRepository codigoTemporarioRepository;
 
 
-        public Login(Email validarEmail,EnviarEmail enviarEmail, Password validarSenha,  PasswordCripto senhaMatch, UsuarioRepository repositorio, Codigo cod, Token criarToken, TokenLoginRepository tokenLoginRepositorio) {
+
+        public Login(Email validarEmail,EnviarEmail enviarEmail, Password validarSenha,  PasswordCripto senhaMatch, UsuarioRepository repositorio, Codigo cod, Token criarToken, TokenLoginRepository tokenLoginRepositorio, CodigoTemporarioRepository codigoTemporarioRepository) {
+            this.codigoTemporarioRepository = codigoTemporarioRepository;
             this.validarEmail = validarEmail;
             this.validarSenha = validarSenha;
             this.senhaMatch = senhaMatch;
@@ -211,10 +214,10 @@ import java.util.ArrayList;
                 String finalidade = "AUTENTICACAO";
                 // Invalida só os códigos de login anteriores DESTE usuário
                 // (os códigos de outros usuários e de outras finalidades ficam intactos).
-                repositorio.excluirCodigosPorFinalidade(id, finalidade);
+                codigoTemporarioRepository.excluirCodigosPorFinalidade(id, finalidade);
                 String codigo = cod.criarCod();
                 LocalDateTime criadoHora = LocalDateTime.now();
-                repositorio.inserirCod(codigo, criadoHora, BigInteger.valueOf(id), finalidade);
+                codigoTemporarioRepository.inserirCod(codigo, criadoHora, BigInteger.valueOf(id), finalidade);
                 System.out.println(criadoHora);
                 setCodeHora(criadoHora); 
                 enviarEmail.enviarEmailAutenticacao(codigo, emailFormatado, "login", primeiro_nome);

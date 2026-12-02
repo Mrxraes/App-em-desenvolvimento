@@ -9,7 +9,6 @@ import {
     Animated,
     Dimensions,
     Easing,
-    Image,
     Pressable,
     ScrollView,
     StyleProp,
@@ -28,6 +27,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 
 import * as Armazenamento from '@/services/armazenamento';
 
+import IlustracaoAuth from '@/components/IlustracaoAuth';
 import { useTheme } from '@/context/ThemeContext';
 import { useSessao } from '@/context/SessaoContext';
 import type { Tema } from '@/context/ThemeContext';
@@ -693,10 +693,7 @@ export default function verificacaoEmail() {
 
                         <View style={estilos.iconeMsgCode}>
 
-                            <Image
-                                style={estilos.imgMsgCode}
-                                source={require("../../assets/images/corretoSimbol.png")}
-                            />
+                            <Ionicons name="checkmark-circle" size={26} color={P.verde} />
 
                         </View>
 
@@ -736,14 +733,13 @@ export default function verificacaoEmail() {
 
                     <View style={estilos.centralizarImage}>
 
-                        <View style={estilos.iconeBloco}>
-
-                            <Image
-                                style={estilos.emailImg}
-                                source={require('../../assets/images/emailVerification.png')}
-                            />
-
-                        </View>
+                        <IlustracaoAuth
+                            tipo="email"
+                            tamanho={130}
+                            primaria={P.primaria}
+                            contorno={P.fundoBase}
+                            gradiente={P.colorido ? [P.mesclaEspectro[0], P.mesclaEspectro[5]] : undefined}
+                        />
 
                     </View>
 
@@ -1131,22 +1127,7 @@ function criarEstilos(P: Paleta) {
             marginBottom: 16,
         },
 
-        iconeBloco: {
-            width: 96,
-            height: 96,
-            borderRadius: 48,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: P.primariaFundo,
-            borderWidth: 1,
-            borderColor: P.cartaoBorda,
-        },
 
-        emailImg: {
-            width: 64,
-            height: 64,
-            resizeMode: 'contain',
-        },
 
 
         // ====================================================
@@ -1460,11 +1441,6 @@ function criarEstilos(P: Paleta) {
             backgroundColor: P.verdeFundo,
         },
 
-        imgMsgCode: {
-            width: 24,
-            height: 24,
-            resizeMode: 'contain',
-        },
 
         divMsgCodeInterno: {
             flex: 1,

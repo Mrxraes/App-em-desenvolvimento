@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 // Imports do projeto
+import com.bruno.MyFinances.repository.CodigoTemporarioRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
 import com.bruno.MyFinances.repository.UsuarioRepository;
 
@@ -32,6 +33,7 @@ public class UserService {
 
     private final TokenLoginRepository tokenLoginRepository;
     private final UsuarioRepository usuarioRepository;
+    private final CodigoTemporarioRepository codigoTemporarioRepository;
     private final Codigo cod;
     private final EnviarEmail enviarEmail;
     private final Password password;
@@ -45,6 +47,7 @@ public class UserService {
     public UserService(
             TokenLoginRepository tokenLoginRepository,
             UsuarioRepository usuarioRepository,
+            CodigoTemporarioRepository codigoTemporarioRepository,
             Codigo cod,
             EnviarEmail enviarEmail,
             Password password,
@@ -53,6 +56,7 @@ public class UserService {
 
         this.tokenLoginRepository = tokenLoginRepository;
         this.usuarioRepository = usuarioRepository;
+        this.codigoTemporarioRepository = codigoTemporarioRepository;
         this.cod = cod;
         this.enviarEmail = enviarEmail;
         this.password = password;
@@ -145,7 +149,7 @@ public class UserService {
         String finalidade = "ALTERACAO_DADOS";
 
         // Registra o código no banco
-        usuarioRepository.inserirCod(
+        codigoTemporarioRepository.inserirCod(
                 codigo,
                 LocalDateTime.now(),
                 idBigInteger,
@@ -190,7 +194,7 @@ public class UserService {
         String finalidade = "ALTERACAO_DADOS";
 
         // Verifica se o código pertence ao usuário e à finalidade
-        int codigoValido = usuarioRepository.contarCodigoValido(
+        int codigoValido = codigoTemporarioRepository.contarCodigoValido(
                 idUser,
                 codigo,
                 finalidade
@@ -204,7 +208,7 @@ public class UserService {
         }
 
         // Marca o código como utilizado
-        usuarioRepository.marcarCodigoComoUsado(
+        codigoTemporarioRepository.marcarCodigoComoUsado(
                 idUser,
                 codigo,
                 finalidade
@@ -393,7 +397,7 @@ public DadosPessoaisResponseStatus solicitarAlteracaoSenha(
     BigInteger idBigInteger = BigInteger.valueOf(idUser);
 
     // 8. Salva o código temporário
-    usuarioRepository.inserirCod(
+    codigoTemporarioRepository.inserirCod(
             codigo,
             LocalDateTime.now(),
             idBigInteger,
@@ -435,7 +439,7 @@ public DadosPessoaisResponseStatus confirmarAlteracaoSenha(
     String finalidade = "ALTERACAO_SENHA";
 
     // 3. Verifica se o código pertence ao usuário e é válido
-    int codigoValido = usuarioRepository.contarCodigoValido(
+    int codigoValido = codigoTemporarioRepository.contarCodigoValido(
             idUser,
             codigo,
             finalidade
@@ -468,7 +472,7 @@ public DadosPessoaisResponseStatus confirmarAlteracaoSenha(
     }
 
     // 6. Marca o código como utilizado
-    usuarioRepository.marcarCodigoComoUsado(
+    codigoTemporarioRepository.marcarCodigoComoUsado(
             idUser,
             codigo,
             finalidade

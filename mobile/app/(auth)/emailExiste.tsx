@@ -9,7 +9,6 @@ import {
     Animated,
     Dimensions,
     Easing,
-    Image,
     Pressable,
     ScrollView,
     StyleProp,
@@ -25,6 +24,7 @@ import { useFonts } from '@expo-google-fonts/poppins';
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import IlustracaoAuth from '@/components/IlustracaoAuth';
 import { useTheme } from '@/context/ThemeContext';
 import type { Tema } from '@/context/ThemeContext';
 
@@ -523,14 +523,13 @@ export default function VerificacaoEmail() {
 
                     <View style={estilos.containerImg}>
 
-                        <View style={estilos.imgBloco}>
-
-                            <Image
-                                style={estilos.emailImg}
-                                source={require('../../assets/images/confirmCadas.png')}
-                            />
-
-                        </View>
+                        <IlustracaoAuth
+                            tipo="email"
+                            tamanho={170}
+                            primaria={P.primaria}
+                            contorno={P.fundoBase}
+                            gradiente={P.colorido ? [P.mesclaEspectro[0], P.mesclaEspectro[5]] : undefined}
+                        />
 
                     </View>
 
@@ -751,23 +750,6 @@ function criarEstilos(P: Paleta) {
             justifyContent: 'center',
             marginTop: 16,
             marginBottom: 16,
-        },
-
-        imgBloco: {
-            width: 180,
-            height: 180,
-            borderRadius: 90,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: P.primariaFundo,
-            borderWidth: 1,
-            borderColor: P.cartaoBorda,
-        },
-
-        emailImg: {
-            width: 140,
-            height: 140,
-            resizeMode: 'contain',
         },
 
 

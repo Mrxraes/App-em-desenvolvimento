@@ -4,9 +4,7 @@ import com.bruno.MyFinances.models.Usuario;
 
 import jakarta.transaction.Transactional;
 
-import java.math.BigInteger;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -38,40 +36,7 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
         """, nativeQuery = true)
         String consultarNome(@Param("email") String email);
 
-    @Modifying
-    @Transactional
-    @Query(value = """
-        INSERT INTO codigoTemporario (cod, dataCriada, fk_user, finalidade, usado)
-        VALUES (:codigo, :dataCriada, :fk_user, :finalidade, 0)
-        """, nativeQuery = true)
-    int inserirCod(
-        @Param("codigo") String codigo,
-        @Param("dataCriada") LocalDateTime dataCriada,
-        @Param("fk_user") BigInteger fk_user,
-        @Param("finalidade") String finalidade
-    ); 
-
-    // PEGA O CODIGO DESSA TABELA
-    @Query(value = """
-            SELECT cod FROM codigoTemporario WHERE cod = :codigo AND dataCriada = :dataCriada
-            """, nativeQuery = true)  
-    String pegarCod(@Param("codigo") String codigo, @Param("dataCriada") LocalDateTime dataCriada); 
-
-    // Apaga SOMENTE o código de login que acabou de ser validado.
-    // (Antes era "DELETE FROM codigoTemporario" sem WHERE, que apagava os
-    // códigos de todos os usuários a cada login.)
-    @Modifying // Informa ao spring que isso faz uma modificação no banco de dados e não é apenas um select
-    @Transactional // Se a operação nao ocorrer da forma correta ele corta tudo
-    @Query(value = """
-            DELETE FROM codigoTemporario
-            WHERE cod = :codigo
-            AND dataCriada = :dataCriada
-            AND finalidade = 'AUTENTICACAO'
-            """, nativeQuery = true)
-    int excluirCodigoAutenticacao(
-        @Param("codigo") String codigo,
-        @Param("dataCriada") LocalDateTime dataCriada
-    );
+    // Códigos temporários (tabela codigoTemporario): ver CodigoTemporarioRepository
 
     @Modifying // tudo que altera no banco de dados precisa disso, e não pode retornar string
     @Transactional
@@ -126,50 +91,6 @@ String getName(@Param("id") Long id);
     WHERE id = :id
     """, nativeQuery = true)
 List<Object[]> carregarDadosPessoais(@Param("id") Long id);
-
-    // CÓDIGO VALIDO
-    @Query(value = """
-    SELECT COUNT(*)
-    FROM codigoTemporario
-    WHERE fk_user = :id
-    AND cod = :codigo
-    AND usado = 0
-    AND finalidade = :finalidade
-    AND dataCriada <= GETDATE()
-    AND DATEADD(MINUTE, 10, dataCriada) >= GETDATE()
-    """, nativeQuery = true)
-    int contarCodigoValido(
-        @Param("id") Long id,
-        @Param("codigo") String codigo,
-        @Param("finalidade") String finalidade
-    );
-
-    @Modifying
-    @Query(value = """
-        UPDATE codigoTemporario
-        SET usado = 1
-        WHERE fk_user = :id
-        AND cod = :codigo
-        AND usado = 0
-        AND finalidade = :finalidade
-        """, nativeQuery = true)
-    int marcarCodigoComoUsado(
-        @Param("id") Long id,
-        @Param("codigo") String codigo,
-        @Param("finalidade") String finalidade
-    );
-
-    // INVALIDAR CÓDIGO UTILIZADO
-    @Modifying
-    @Query(value = """
-        DELETE FROM codigoTemporario
-        WHERE fk_user = :fk_user
-        AND cod = :codigo
-        """, nativeQuery = true)
-    int invalidarCodigo(
-            @Param("fk_user") Long fk_user,
-            @Param("codigo") String codigo
-    );
 
             // ATUALIZAR NOME
         @Modifying
@@ -330,30 +251,8 @@ List<Object[]> carregarDadosPessoais(@Param("id") Long id);
     // Ordem obrigatória (chaves estrangeiras): primeiro tudo que
     // aponta para o usuário, por último o próprio usuário.
     // Todas rodam dentro da MESMA transação do ExclusaoContaService.
+    // 1) Códigos temporários: CodigoTemporarioRepository.excluirCodigosDoUsuario
     // =====================================================
-
-    // Invalida códigos anteriores de UM usuário para UMA finalidade
-    // (ex.: ao reenviar o código). @Transactional para também funcionar
-    // quando chamado fora de um Service transacional (ex.: Login).
-    @Modifying
-    @Transactional
-    @Query(value = """
-        DELETE FROM codigoTemporario
-        WHERE fk_user = :id
-        AND finalidade = :finalidade
-        """, nativeQuery = true)
-    int excluirCodigosPorFinalidade(
-        @Param("id") Long id,
-        @Param("finalidade") String finalidade
-    );
-
-    // 1) Códigos temporários (todas as finalidades)
-    @Modifying
-    @Query(value = """
-        DELETE FROM codigoTemporario
-        WHERE fk_user = :id
-        """, nativeQuery = true)
-    int excluirCodigosDoUsuario(@Param("id") Long id);
 
     // 2) Sessões de login
     @Modifying
