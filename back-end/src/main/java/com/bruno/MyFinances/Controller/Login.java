@@ -3,6 +3,7 @@ import com.bruno.MyFinances.repository.CodigoTemporarioRepository;
 import com.bruno.MyFinances.repository.TokenLoginRepository;
 import com.bruno.MyFinances.repository.UsuarioRepository;
 import com.bruno.MyFinances.service.Codigo;
+import com.bruno.MyFinances.service.LimiteTentativasLoginService;
 import com.bruno.MyFinances.service.Token;
 import com.bruno.MyFinances.service.Digitacao;
 import com.bruno.MyFinances.service.Email;
@@ -24,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 
 import java.math.BigInteger;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 
 
 
@@ -41,11 +41,13 @@ import java.util.ArrayList;
         private final Token tokenMethods;
         private final TokenLoginRepository tokenLoginRepositorio;
         private final CodigoTemporarioRepository codigoTemporarioRepository;
+        private final LimiteTentativasLoginService limiteTentativas;
 
 
 
-        public Login(Email validarEmail,EnviarEmail enviarEmail, Password validarSenha,  PasswordCripto senhaMatch, UsuarioRepository repositorio, Codigo cod, Token criarToken, TokenLoginRepository tokenLoginRepositorio, CodigoTemporarioRepository codigoTemporarioRepository) {
+        public Login(Email validarEmail,EnviarEmail enviarEmail, Password validarSenha,  PasswordCripto senhaMatch, UsuarioRepository repositorio, Codigo cod, Token criarToken, TokenLoginRepository tokenLoginRepositorio, CodigoTemporarioRepository codigoTemporarioRepository, LimiteTentativasLoginService limiteTentativas) {
             this.codigoTemporarioRepository = codigoTemporarioRepository;
+            this.limiteTentativas = limiteTentativas;
             this.validarEmail = validarEmail;
             this.validarSenha = validarSenha;
             this.senhaMatch = senhaMatch;
@@ -67,43 +69,36 @@ import java.util.ArrayList;
         private LocalDateTime criado;
 
         
-        @PostMapping("/login")   
-        public LoginResponse questoesLogin(@RequestBody LoginRequest request) throws InterruptedException {
+        @PostMapping("/login")
+        public LoginResponse questoesLogin(@RequestBody LoginRequest request, HttpServletRequest http) throws InterruptedException {
             email = "";
             senha = "";
             mensagem = "";
             passarPag = false;
             senhaIguais = false;
-            System.out.println(email + " 1 " + senha);
-            Integer tentativasLogin = 0;
-            ArrayList<String> emails = new ArrayList<>();
-            ArrayList<Boolean> iguais = new ArrayList<>();
-        try 
+            Integer tentativasRestantes = null;
+
+            // =====================================================
+            // LIMITE DE TENTATIVAS: 5 falhas em 30 min → 30 min de espera
+            // Bloqueado: responde na hora, sem conferir a senha.
+            // =====================================================
+            String emailDigitado = request.getEmail() == null ? "" : request.getEmail().trim().toLowerCase();
+            LimiteTentativasLoginService.Situacao situacao = limiteTentativas.verificar(emailDigitado);
+
+            if (situacao.bloqueado()) {
+                emailExiste = "0"; // garante que /enviarEmailAutenticacao não envie código
+                return new LoginResponse(
+                    false,
+                    "Muitas tentativas de login sem sucesso. Por segurança, aguarde "
+                        + situacao.minutosParaLiberar()
+                        + (situacao.minutosParaLiberar() == 1 ? " minuto" : " minutos")
+                        + " para tentar novamente.",
+                    false
+                ).comLimite(true, 0, situacao.minutosParaLiberar());
+            }
+
+        try
         {
-        System.out.println(email + " 2 " + senha);
-
-
-            if (tentativasLogin >= 5) {
-                    boolean deveParar = false;
-                    boolean loopExec = false;
-
-                    for (Integer i = 0; i <= 3; i++) {
-                        boolean verificarEmail = emails.get(i).equals(emails.get(i+1));
-                        iguais.add(verificarEmail);
-                        loopExec = true;
-                    }
-
-                    if (loopExec == true) {
-                    if (iguais.get(0) == true && iguais.get(1) == true && iguais.get(2) == true && iguais.get(3) == true) {
-                        deveParar = true;
-                        if (deveParar == true) {
-                        mensagem = "Número de tentativas de login excedida, tente novamente.";
-                        } 
-                    } else if (deveParar == false) {
-                    }
-                }
-               
-            } else {
 
                 boolean condicaoSenha = false;
                 boolean condicaoEmail = false;
@@ -141,30 +136,43 @@ import java.util.ArrayList;
                 // Cuida da passagem para página de verificação
                 if (emailExiste.equals("1") && senhaIguais == true) {
                     passarPag = true;
-                    System.out.println(passarPag);
+                    // Senha certa: zera as falhas deste e-mail
+                    limiteTentativas.limpar(emailFormatado);
                 } else if (emailFormatado.isEmpty() || senhaFormatada.isEmpty()) {
                     mensagem = "E-mail e senha não podem ser vazios."; // resposta pra la
                 } else if (condicaoSenha == false) {
                     mensagem = validarSenha.getMensagem();
                 } else if (emailExiste.equals("0") || senhaIguais == false || condicaoEmail == false || condicaoSenha == false )
                 {
-                    mensagem = "A senha está incorreta ou o e-mail não corresponde."; // resposta pra la
-                    System.out.println(mensagem);
+                    // Falha de verdade (senha errada / e-mail que não corresponde): conta para o limite.
+                    // Erros de preenchimento (campo vazio, formato) acima NÃO contam.
                     passarPag = false;
-                    tentativasLogin += 1;
-                    emails.add(emailFormatado);
+                    tentativasRestantes = limiteTentativas.registrarFalha(emailFormatado, ipDaRequisicao(http));
+
+                    if (tentativasRestantes == 0) {
+                        long minutos = LimiteTentativasLoginService.BLOQUEIO.toMinutes();
+                        return new LoginResponse(
+                            false,
+                            "A senha está incorreta ou o e-mail não corresponde. Você errou "
+                                + LimiteTentativasLoginService.MAXIMO_FALHAS
+                                + " vezes: por segurança, aguarde " + minutos + " minutos para tentar novamente.",
+                            false
+                        ).comLimite(true, 0, minutos);
+                    }
+
+                    mensagem = "A senha está incorreta ou o e-mail não corresponde. "
+                        + (tentativasRestantes == 1
+                            ? "Resta 1 tentativa."
+                            : "Restam " + tentativasRestantes + " tentativas.");
                 }
                 // Cuida da passagem para a página de verificação
     
-            }
         
         } catch (InterruptedException e) 
                 {
-                    System.out.println(email + " 3 " + senha);
                     e.printStackTrace();
                 }
                 
-        System.out.println(email + " 4 " + senha);
         System.out.println(passarPag);
         boolean perfilAtivo = false;
 
@@ -176,7 +184,16 @@ import java.util.ArrayList;
             passarPag,
             mensagem,
             perfilAtivo
-        );
+        ).comLimite(false, tentativasRestantes, 0);
+    }
+
+    /** IP de quem chamou (considera proxy/túnel, que informa o IP original no X-Forwarded-For). */
+    private static String ipDaRequisicao(HttpServletRequest http) {
+        String encaminhado = http.getHeader("X-Forwarded-For");
+        if (encaminhado != null && !encaminhado.isBlank()) {
+            return encaminhado.split(",")[0].trim();
+        }
+        return http.getRemoteAddr();
     }
 
      String token;
