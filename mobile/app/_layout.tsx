@@ -21,7 +21,6 @@ const TELAS_SO_PARA_DESLOGADOS = new Set([
     'login',
     'cadastro',
     'verificacaoUser',
-    'VerificacaoEmail_refatorada',
 ]);
 
 // ============================================================
