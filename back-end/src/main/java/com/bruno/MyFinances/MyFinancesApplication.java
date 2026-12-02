@@ -3,6 +3,7 @@ package com.bruno.MyFinances;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cache.annotation.EnableCaching;
 import com.bruno.MyFinances.controller.autenticacao.Login;
 import com.bruno.MyFinances.controller.cadastro.Cadastro;
 import com.bruno.MyFinances.controller.entrada.EntradaControl;
@@ -12,6 +13,7 @@ import com.bruno.MyFinances.service.autenticacao.Email;
 import com.bruno.MyFinances.service.cadastro.Digitacao;
 
 
+@EnableCaching // liga o cache (Redis, configurado no application.properties)
 @SpringBootApplication // importa a funcionalidade do spring e declara aqui
 public class MyFinancesApplication {
 
