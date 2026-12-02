@@ -45,7 +45,9 @@ public class Email {
     }
 
     public boolean getAtivo() {
-        return perfilAtivo;
+        // null (nenhuma consulta feita ainda / e-mail inexistente) = não ativo.
+        // Antes, devolver null como boolean derrubava a requisição (NullPointerException).
+        return Boolean.TRUE.equals(perfilAtivo);
     }
 
 

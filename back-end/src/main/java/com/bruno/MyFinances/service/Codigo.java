@@ -44,29 +44,37 @@ public class Codigo {
     private boolean loginSucedido;
     private String mensagem;
     private boolean perfilAtivo;
-    
+    private boolean codigoErrado; // true só quando o código digitado não confere (conta para o limite)
+
         public void verificarCod(String code, LocalDateTime criado) {
-            String codigoTable;
-            String digitarCod = code;
+            // Zera o resultado a cada verificação. Antes, um código certo porém VENCIDO
+            // não preenchia nada e valia o resultado da verificação anterior.
+            loginSucedido = false;
+            codigoErrado = false;
+            mensagem = "";
+
+            String digitarCod = code == null ? "" : code.trim();
             perfilAtivo = emailService.getAtivo();
-            codigoTable =  codigoTemporarioRepository.pegarCod(codigo, criado);
-            System.out.println("Codigo da tabela " + codigoTable);
-            System.out.println("Codigo do request " + digitarCod);
-            System.out.println("Tempo que foi criado " + criado);
+
+            if (criado == null) {
+                mensagem = "Solicite um novo código para continuar.";
+                return;
+            }
+
+            // (Sem prints aqui: o código correto não pode aparecer no terminal.)
+            String codigoTable = codigoTemporarioRepository.pegarCod(codigo, criado);
 
                 LocalDateTime agora = LocalDateTime.now();
                 Duration tempo = Duration.between(criado, agora);
 
-                if (digitarCod.equalsIgnoreCase(codigoTable)) {
-                    if (tempo.toSeconds() <= 600) {
-                        loginSucedido = true;
-                        mensagem = "Login bem sucedido!";
-                    }
-                } else if (!digitarCod.equalsIgnoreCase(codigoTable)) {
-                    loginSucedido = false;
+                if (!digitarCod.equalsIgnoreCase(codigoTable)) {
+                    codigoErrado = true;
                     mensagem = "Código inválido. Tente novamente! ";
                 } else if (tempo.toSeconds() > 600) {
-                    mensagem = "Código expirado!";
+                    mensagem = "Código expirado! Solicite um novo código.";
+                } else {
+                    loginSucedido = true;
+                    mensagem = "Login bem sucedido!";
                 }
                 
                 /*
@@ -80,10 +88,6 @@ public class Codigo {
                  */
             
                 
-                System.out.println(loginSucedido);
-                System.out.println(mensagem);
-                System.out.println(perfilAtivo);
-            
             if (loginSucedido == true) {
                 // Apaga só o código que foi usado neste login
                 codigoTemporarioRepository.excluirCodigoAutenticacao(codigo, criado);
@@ -97,6 +101,10 @@ public class Codigo {
 
     public String getMensagem() {
         return mensagem;
+    }
+
+    public boolean getCodigoErrado() {
+        return codigoErrado;
     }
 
     

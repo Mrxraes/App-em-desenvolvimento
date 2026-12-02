@@ -4,6 +4,7 @@ import com.bruno.MyFinances.repository.TokenLoginRepository;
 import com.bruno.MyFinances.repository.UsuarioRepository;
 import com.bruno.MyFinances.service.Codigo;
 import com.bruno.MyFinances.service.LimiteTentativasLoginService;
+import com.bruno.MyFinances.models.TipoTentativaLogin;
 import com.bruno.MyFinances.service.Token;
 import com.bruno.MyFinances.service.Digitacao;
 import com.bruno.MyFinances.service.Email;
@@ -83,16 +84,13 @@ import java.time.LocalDateTime;
             // Bloqueado: responde na hora, sem conferir a senha.
             // =====================================================
             String emailDigitado = request.getEmail() == null ? "" : request.getEmail().trim().toLowerCase();
-            LimiteTentativasLoginService.Situacao situacao = limiteTentativas.verificar(emailDigitado);
+            LimiteTentativasLoginService.Situacao situacao = limiteTentativas.verificarLogin(emailDigitado);
 
             if (situacao.bloqueado()) {
                 emailExiste = "0"; // garante que /enviarEmailAutenticacao não envie código
                 return new LoginResponse(
                     false,
-                    "Muitas tentativas de login sem sucesso. Por segurança, aguarde "
-                        + situacao.minutosParaLiberar()
-                        + (situacao.minutosParaLiberar() == 1 ? " minuto" : " minutos")
-                        + " para tentar novamente.",
+                    LimiteTentativasLoginService.mensagemBloqueio(situacao.minutosParaLiberar()),
                     false
                 ).comLimite(true, 0, situacao.minutosParaLiberar());
             }
@@ -137,7 +135,7 @@ import java.time.LocalDateTime;
                 if (emailExiste.equals("1") && senhaIguais == true) {
                     passarPag = true;
                     // Senha certa: zera as falhas deste e-mail
-                    limiteTentativas.limpar(emailFormatado);
+                    limiteTentativas.limpar(emailFormatado, TipoTentativaLogin.SENHA);
                 } else if (emailFormatado.isEmpty() || senhaFormatada.isEmpty()) {
                     mensagem = "E-mail e senha não podem ser vazios."; // resposta pra la
                 } else if (condicaoSenha == false) {
@@ -147,7 +145,7 @@ import java.time.LocalDateTime;
                     // Falha de verdade (senha errada / e-mail que não corresponde): conta para o limite.
                     // Erros de preenchimento (campo vazio, formato) acima NÃO contam.
                     passarPag = false;
-                    tentativasRestantes = limiteTentativas.registrarFalha(emailFormatado, ipDaRequisicao(http));
+                    tentativasRestantes = limiteTentativas.registrarFalha(emailFormatado, ipDaRequisicao(http), TipoTentativaLogin.SENHA);
 
                     if (tentativasRestantes == 0) {
                         long minutos = LimiteTentativasLoginService.BLOQUEIO.toMinutes();
@@ -161,9 +159,7 @@ import java.time.LocalDateTime;
                     }
 
                     mensagem = "A senha está incorreta ou o e-mail não corresponde. "
-                        + (tentativasRestantes == 1
-                            ? "Resta 1 tentativa."
-                            : "Restam " + tentativasRestantes + " tentativas.");
+                        + LimiteTentativasLoginService.mensagemRestantes(tentativasRestantes);
                 }
                 // Cuida da passagem para a página de verificação
     
@@ -196,29 +192,66 @@ import java.time.LocalDateTime;
         return http.getRemoteAddr();
     }
 
-     String token;
-    
-    @PostMapping("/validarEmail") // verifica a igualdade do codigo 
-    public ValidationResponse validarEmail(@RequestBody ValidationRequest request) throws InterruptedException {
-        
-        String mensagem;
-        boolean loginSucedido;
-        boolean perfilAtivo;
+    @PostMapping("/validarEmail") // verifica a igualdade do codigo
+    public ValidationResponse validarEmail(@RequestBody ValidationRequest request, HttpServletRequest http) throws InterruptedException {
+
+        // Token LOCAL: antes era um campo da classe e, quando o código estava errado,
+        // a resposta devolvia o token do último login bem-sucedido (de qualquer pessoa).
+        String token = null;
+        String emailDoLogin = emailFormatado;
+
+        // =====================================================
+        // LIMITE DE TENTATIVAS DO CÓDIGO: 5 erros em 30 min → 30 min de espera
+        // =====================================================
+        LimiteTentativasLoginService.Situacao situacao =
+                limiteTentativas.verificar(emailDoLogin, TipoTentativaLogin.CODIGO);
+
+        if (situacao.bloqueado()) {
+            return new ValidationResponse(
+                    false,
+                    LimiteTentativasLoginService.mensagemBloqueio(situacao.minutosParaLiberar()),
+                    false,
+                    null
+            ).comLimite(true, 0, situacao.minutosParaLiberar());
+        }
+
         String codigoInput = request.getCodigo();
         LocalDateTime criado = getCodeHora();
         cod.verificarCod(codigoInput, criado);
-        loginSucedido = cod.getLoginSucedido();
-        mensagem = cod.getMensagem();
-        perfilAtivo = cod.getPerfilAtivo();
+        boolean loginSucedido = cod.getLoginSucedido();
+        String mensagem = cod.getMensagem();
+        boolean perfilAtivo = cod.getPerfilAtivo();
+        Integer tentativasRestantes = null;
+
+        if (loginSucedido) {
+            // Código certo: zera os erros de código deste e-mail
+            limiteTentativas.limpar(emailDoLogin, TipoTentativaLogin.CODIGO);
+        } else if (cod.getCodigoErrado()) {
+            // Só código ERRADO conta (código vencido não é tentativa de adivinhar)
+            tentativasRestantes = limiteTentativas.registrarFalha(emailDoLogin, ipDaRequisicao(http), TipoTentativaLogin.CODIGO);
+
+            if (tentativasRestantes == 0) {
+                long minutos = LimiteTentativasLoginService.BLOQUEIO.toMinutes();
+                return new ValidationResponse(
+                        false,
+                        "Código inválido. Você errou " + LimiteTentativasLoginService.MAXIMO_FALHAS
+                            + " vezes: por segurança, aguarde " + minutos + " minutos para tentar novamente.",
+                        false,
+                        null
+                ).comLimite(true, 0, minutos);
+            }
+
+            mensagem = "Código inválido. " + LimiteTentativasLoginService.mensagemRestantes(tentativasRestantes);
+        }
 
         if (loginSucedido && perfilAtivo) {
             // criar Token que sera salvo no celular para requisitar e verificar que aquele usuario ja possui login
-            token = tokenMethods.criarTokenLogin(emailFormatado);
-            Long id = repositorio.pegarId(emailFormatado);
+            token = tokenMethods.criarTokenLogin(emailDoLogin);
         }
 
-        return new ValidationResponse(loginSucedido, mensagem, perfilAtivo, token);
-    } 
+        return new ValidationResponse(loginSucedido, mensagem, perfilAtivo, token)
+                .comLimite(false, tentativasRestantes, 0);
+    }
 
     @PostMapping("/enviarEmailAutenticacao") // envia o codigo de 6 digitos
     public void enviarEmail() {

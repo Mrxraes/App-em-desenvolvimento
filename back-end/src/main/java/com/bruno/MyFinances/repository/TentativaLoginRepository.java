@@ -10,23 +10,25 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.bruno.MyFinances.models.TentativaLogin;
+import com.bruno.MyFinances.models.TipoTentativaLogin;
 
 /**
- * Tentativas de login que falharam (tabela tentativa_login).
+ * Tentativas de login que falharam (tabela tentativa_login), separadas por tipo
+ * (SENHA ou CODIGO).
  */
 public interface TentativaLoginRepository extends JpaRepository<TentativaLogin, Long> {
 
-    /** Quantas falhas este e-mail teve a partir de "desde". */
-    long countByEmailAndDataTentativaGreaterThanEqual(String email, LocalDateTime desde);
+    /** Quantas falhas deste tipo o e-mail teve a partir de "desde". */
+    long countByEmailAndTipoAndDataTentativaGreaterThanEqual(String email, TipoTentativaLogin tipo, LocalDateTime desde);
 
-    /** A falha mais recente deste e-mail (base para calcular quando o bloqueio termina). */
-    Optional<TentativaLogin> findFirstByEmailOrderByDataTentativaDesc(String email);
+    /** A falha mais recente deste tipo (base para calcular quando o bloqueio termina). */
+    Optional<TentativaLogin> findFirstByEmailAndTipoOrderByDataTentativaDesc(String email, TipoTentativaLogin tipo);
 
-    /** Login com a senha certa: zera as falhas do e-mail. */
+    /** Acerto: zera as falhas daquele tipo para o e-mail. */
     @Modifying
     @Transactional
-    @Query("DELETE FROM TentativaLogin t WHERE t.email = :email")
-    int apagarDoEmail(@Param("email") String email);
+    @Query("DELETE FROM TentativaLogin t WHERE t.email = :email AND t.tipo = :tipo")
+    int apagarDoEmail(@Param("email") String email, @Param("tipo") TipoTentativaLogin tipo);
 
     /** Limpeza diária: falhas antigas não servem mais para nada. */
     @Modifying
