@@ -2,6 +2,7 @@ package com.bruno.MyFinances.repository;
 
 import java.math.BigInteger;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import org.springframework.stereotype.Repository;
@@ -11,20 +12,24 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
 /**
- * Tudo que lê ou altera a tabela codigoTemporario (códigos de 6 dígitos
+ * Tudo que lê ou altera a tabela codigo_temporario (códigos de 6 dígitos
  * enviados por e-mail: login, troca de dados, troca de senha, exclusão de conta).
  *
  * Separado do UsuarioRepository para não misturar responsabilidades:
  * UsuarioRepository cuida da tabela usuario; este cuida dos códigos.
  *
  * Por que uma classe com EntityManager (e não uma interface JpaRepository)?
- * Um JpaRepository exige uma @Entity da tabela, e com spring.jpa.hibernate.ddl-auto=update
- * o Hibernate poderia alterar a tabela existente (ou criar outra, "codigo_temporario",
- * por causa da conversão de nomes). Aqui os SQLs são exatamente os mesmos que já
- * rodavam no UsuarioRepository, sem nenhuma mudança no banco.
+ * A tabela não tem @Entity (é só um registro auxiliar); com SQL nativo
+ * o controle das consultas fica todo aqui. A estrutura está em
+ * back-end/database/postgres/001_estrutura_inicial.sql.
  *
  * Todo comando que altera dados é @Transactional: participa da transação de quem
  * chamou (ex.: ExclusaoContaService) ou abre uma própria quando chamado fora dela.
+ *
+ * Datas: o PostgreSQL guarda TIMESTAMP com precisão de microssegundos, mas o
+ * LocalDateTime.now() do Java pode ter mais casas. Como o código é localizado
+ * pela data de criação exata, a data é sempre cortada em microssegundos
+ * (micros()) ao gravar e ao comparar, para os dois lados baterem.
  */
 @Repository
 public class CodigoTemporarioRepository {
@@ -32,20 +37,24 @@ public class CodigoTemporarioRepository {
     @PersistenceContext
     private EntityManager em;
 
+    private static LocalDateTime micros(LocalDateTime data) {
+        return data == null ? null : data.truncatedTo(ChronoUnit.MICROS);
+    }
+
     // =====================================================
     // CRIAÇÃO
     // =====================================================
 
-    /** Grava um novo código (usado = 0). */
+    /** Grava um novo código (ainda não usado). */
     @Transactional
     public int inserirCod(String codigo, LocalDateTime dataCriada, BigInteger fkUser, String finalidade) {
         return em.createNativeQuery("""
-                INSERT INTO codigoTemporario (cod, dataCriada, fk_user, finalidade, usado)
-                VALUES (:codigo, :dataCriada, :fk_user, :finalidade, 0)
+                INSERT INTO codigo_temporario (cod, data_criada, fk_user, finalidade, usado)
+                VALUES (:codigo, :dataCriada, :fkUser, :finalidade, FALSE)
                 """)
                 .setParameter("codigo", codigo)
-                .setParameter("dataCriada", dataCriada)
-                .setParameter("fk_user", fkUser)
+                .setParameter("dataCriada", micros(dataCriada))
+                .setParameter("fkUser", fkUser == null ? null : fkUser.longValueExact())
                 .setParameter("finalidade", finalidade)
                 .executeUpdate();
     }
@@ -57,10 +66,10 @@ public class CodigoTemporarioRepository {
     /** Código gravado com esse valor e data de criação (null se não existir). */
     public String pegarCod(String codigo, LocalDateTime dataCriada) {
         List<?> resultado = em.createNativeQuery("""
-                SELECT cod FROM codigoTemporario WHERE cod = :codigo AND dataCriada = :dataCriada
+                SELECT cod FROM codigo_temporario WHERE cod = :codigo AND data_criada = :dataCriada
                 """)
                 .setParameter("codigo", codigo)
-                .setParameter("dataCriada", dataCriada)
+                .setParameter("dataCriada", micros(dataCriada))
                 .getResultList();
 
         return resultado.isEmpty() || resultado.get(0) == null ? null : resultado.get(0).toString();
@@ -70,13 +79,13 @@ public class CodigoTemporarioRepository {
     public int contarCodigoValido(Long id, String codigo, String finalidade) {
         Object total = em.createNativeQuery("""
                 SELECT COUNT(*)
-                FROM codigoTemporario
+                FROM codigo_temporario
                 WHERE fk_user = :id
                 AND cod = :codigo
-                AND usado = 0
+                AND usado = FALSE
                 AND finalidade = :finalidade
-                AND dataCriada <= GETDATE()
-                AND DATEADD(MINUTE, 10, dataCriada) >= GETDATE()
+                AND data_criada <= LOCALTIMESTAMP
+                AND data_criada + INTERVAL '10 minutes' >= LOCALTIMESTAMP
                 """)
                 .setParameter("id", id)
                 .setParameter("codigo", codigo)
@@ -90,11 +99,11 @@ public class CodigoTemporarioRepository {
     @Transactional
     public int marcarCodigoComoUsado(Long id, String codigo, String finalidade) {
         return em.createNativeQuery("""
-                UPDATE codigoTemporario
-                SET usado = 1
+                UPDATE codigo_temporario
+                SET usado = TRUE
                 WHERE fk_user = :id
                 AND cod = :codigo
-                AND usado = 0
+                AND usado = FALSE
                 AND finalidade = :finalidade
                 """)
                 .setParameter("id", id)
@@ -109,19 +118,19 @@ public class CodigoTemporarioRepository {
 
     /**
      * Apaga SOMENTE o código de login que acabou de ser validado.
-     * (Antes era "DELETE FROM codigoTemporario" sem WHERE, que apagava os
-     * códigos de todos os usuários a cada login.)
+     * (Antes era um DELETE sem WHERE, que apagava os códigos de todos
+     * os usuários a cada login.)
      */
     @Transactional
     public int excluirCodigoAutenticacao(String codigo, LocalDateTime dataCriada) {
         return em.createNativeQuery("""
-                DELETE FROM codigoTemporario
+                DELETE FROM codigo_temporario
                 WHERE cod = :codigo
-                AND dataCriada = :dataCriada
+                AND data_criada = :dataCriada
                 AND finalidade = 'AUTENTICACAO'
                 """)
                 .setParameter("codigo", codigo)
-                .setParameter("dataCriada", dataCriada)
+                .setParameter("dataCriada", micros(dataCriada))
                 .executeUpdate();
     }
 
@@ -129,11 +138,11 @@ public class CodigoTemporarioRepository {
     @Transactional
     public int invalidarCodigo(Long fkUser, String codigo) {
         return em.createNativeQuery("""
-                DELETE FROM codigoTemporario
-                WHERE fk_user = :fk_user
+                DELETE FROM codigo_temporario
+                WHERE fk_user = :fkUser
                 AND cod = :codigo
                 """)
-                .setParameter("fk_user", fkUser)
+                .setParameter("fkUser", fkUser)
                 .setParameter("codigo", codigo)
                 .executeUpdate();
     }
@@ -142,7 +151,7 @@ public class CodigoTemporarioRepository {
     @Transactional
     public int excluirCodigosPorFinalidade(Long id, String finalidade) {
         return em.createNativeQuery("""
-                DELETE FROM codigoTemporario
+                DELETE FROM codigo_temporario
                 WHERE fk_user = :id
                 AND finalidade = :finalidade
                 """)
@@ -155,7 +164,7 @@ public class CodigoTemporarioRepository {
     @Transactional
     public int excluirCodigosDoUsuario(Long id) {
         return em.createNativeQuery("""
-                DELETE FROM codigoTemporario
+                DELETE FROM codigo_temporario
                 WHERE fk_user = :id
                 """)
                 .setParameter("id", id)

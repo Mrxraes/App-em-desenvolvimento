@@ -26,13 +26,13 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
 
     // PERGUNTA QUAL É A SENHA
     @Query(value = """ 
-        SELECT senha FROM usuario WHERE email = :email;    
+        SELECT senha FROM usuario WHERE email = :email    
         """, nativeQuery = true)
         String consultarSenha(@Param("email") String email);
 
     // PERGUNTA NOME BASEADO NO E-MAIL DO USUARIO
      @Query(value = """ 
-        SELECT nome_primeiro FROM usuario WHERE email = :email;    
+        SELECT nome_primeiro FROM usuario WHERE email = :email    
         """, nativeQuery = true)
         String consultarNome(@Param("email") String email);
 
@@ -41,7 +41,7 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
     @Modifying // tudo que altera no banco de dados precisa disso, e não pode retornar string
     @Transactional
     @Query(value = """ 
-        UPDATE usuario SET senha = :senha WHERE email = :email;    
+        UPDATE usuario SET senha = :senha WHERE email = :email    
         """, nativeQuery = true)
         int mudarSenha(@Param("email") String email, @Param("senha") String senha);
 
@@ -54,12 +54,12 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
     @Modifying // tudo que altera no banco de dados precisa disso, e não pode retornar string
     @Transactional
     @Query(value = """ 
-        UPDATE usuario SET ativo = 1 WHERE id = :id;    
+        UPDATE usuario SET ativo = TRUE WHERE id = :id    
         """, nativeQuery = true)
         int usuarioAtivo(@Param("id") Long id);
 
     @Query(value = """
-            SELECT ativo FROM usuario  WHERE email = :email; 
+            SELECT ativo FROM usuario  WHERE email = :email
             """, nativeQuery = true)
     Boolean pegarAtivo(@Param("email") String email);
 
@@ -216,7 +216,7 @@ List<Object[]> carregarDadosPessoais(@Param("id") Long id);
         UPDATE usuario
         SET senha = NULL
         WHERE id = :id
-        AND ativo = 0
+        AND ativo = FALSE
         """, nativeQuery = true)
     int removerSenhaContaNaoConfirmada(@Param("id") Long id);
 

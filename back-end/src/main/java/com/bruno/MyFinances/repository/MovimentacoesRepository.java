@@ -24,7 +24,7 @@ public interface MovimentacoesRepository
      *          categoria, categoria_nome, icone, natureza, movimento
      */
     @Query(value = """
-        SELECT TOP 4
+        SELECT
             m.data_registro,
             m.valor,
             m.tipo,
@@ -53,6 +53,7 @@ public interface MovimentacoesRepository
         ) AS m
         LEFT JOIN categoria c ON c.id = m.categoria_id
         ORDER BY m.data_registro DESC
+        LIMIT 4
         """, nativeQuery = true)
     List<Object[]> buscarUltimasMovimentacoes(
             @Param("fk_user") Long fk_user,
@@ -137,10 +138,7 @@ public interface MovimentacoesRepository
           AND tipo = :tipo
           AND valor = :valor
           AND data_registro = :dataRegistro
-          AND (
-              obs = :obs
-              OR (obs IS NULL AND :obs IS NULL)
-          )
+          AND obs IS NOT DISTINCT FROM CAST(:obs AS VARCHAR)
         """, nativeQuery = true)
     int removerEntrada(
             @Param("id") Long id,
@@ -161,10 +159,7 @@ public interface MovimentacoesRepository
           AND tipo = :tipo
           AND valor = :valor
           AND data_registro = :dataRegistro
-          AND (
-              obs = :obs
-              OR (obs IS NULL AND :obs IS NULL)
-          )
+          AND obs IS NOT DISTINCT FROM CAST(:obs AS VARCHAR)
         """, nativeQuery = true)
     int removerSaida(
             @Param("id") Long id,
@@ -184,10 +179,7 @@ public interface MovimentacoesRepository
           AND nome = :nome
           AND valor = :valor
           AND data_registro = :dataRegistro
-          AND (
-              obs = :obs
-              OR (obs IS NULL AND :obs IS NULL)
-          )
+          AND obs IS NOT DISTINCT FROM CAST(:obs AS VARCHAR)
         """, nativeQuery = true)
     int removerInvestimento(
             @Param("id") Long id,
@@ -201,7 +193,7 @@ public interface MovimentacoesRepository
     /*
      * A alteração também exige que todos os dados originais
      * correspondam ao registro existente.
-     * Categorias: 0 = sem categoria (NULLIF evita enviar NULL sem tipo ao SQL Server).
+     * Categorias: 0 = sem categoria (NULLIF evita enviar NULL sem tipo ao banco).
      */
 
     @Modifying
@@ -211,7 +203,7 @@ public interface MovimentacoesRepository
             valor = :novoValor,
             tipo = :novoTipo,
             data_registro = :novaDataRegistro,
-            obs = :novaObs,
+            obs = CAST(:novaObs AS VARCHAR),
             categoria_id = NULLIF(:novaCategoriaId, 0),
             categoria_investimento_id = NULLIF(:novaCategoriaInvestimentoId, 0)
         WHERE id = :id
@@ -220,10 +212,7 @@ public interface MovimentacoesRepository
           AND tipo = :tipoOriginal
           AND valor = :valorOriginal
           AND data_registro = :dataRegistroOriginal
-          AND (
-              obs = :obsOriginal
-              OR (obs IS NULL AND :obsOriginal IS NULL)
-          )
+          AND obs IS NOT DISTINCT FROM CAST(:obsOriginal AS VARCHAR)
         """, nativeQuery = true)
     int alterarEntrada(
             @Param("id") Long id,
@@ -249,7 +238,7 @@ public interface MovimentacoesRepository
             valor = :novoValor,
             tipo = :novoTipo,
             data_registro = :novaDataRegistro,
-            obs = :novaObs,
+            obs = CAST(:novaObs AS VARCHAR),
             categoria_id = NULLIF(:novaCategoriaId, 0)
         WHERE id = :id
           AND fk_user = :fk_user
@@ -257,10 +246,7 @@ public interface MovimentacoesRepository
           AND tipo = :tipoOriginal
           AND valor = :valorOriginal
           AND data_registro = :dataRegistroOriginal
-          AND (
-              obs = :obsOriginal
-              OR (obs IS NULL AND :obsOriginal IS NULL)
-          )
+          AND obs IS NOT DISTINCT FROM CAST(:obsOriginal AS VARCHAR)
         """, nativeQuery = true)
     int alterarSaida(
             @Param("id") Long id,
@@ -284,17 +270,14 @@ public interface MovimentacoesRepository
         SET nome = :novoNome,
             valor = :novoValor,
             data_registro = :novaDataRegistro,
-            obs = :novaObs,
+            obs = CAST(:novaObs AS VARCHAR),
             categoria_id = :novaCategoriaId
         WHERE id = :id
           AND fk_user = :fk_user
           AND nome = :nomeOriginal
           AND valor = :valorOriginal
           AND data_registro = :dataRegistroOriginal
-          AND (
-              obs = :obsOriginal
-              OR (obs IS NULL AND :obsOriginal IS NULL)
-          )
+          AND obs IS NOT DISTINCT FROM CAST(:obsOriginal AS VARCHAR)
         """, nativeQuery = true)
     int alterarInvestimento(
             @Param("id") Long id,

@@ -19,7 +19,7 @@ import jakarta.transaction.Transactional;
  */
 public interface TokenLoginRepository extends JpaRepository<TokenLogin, Long> {
         @Query(value="""
-                SELECT expiracao FROM token_login WHERE token = :token
+                SELECT expira_em FROM token_login WHERE token = :token
                 """, nativeQuery = true
         )
         LocalDateTime getDate(@Param("token") String token);
@@ -32,7 +32,7 @@ public interface TokenLoginRepository extends JpaRepository<TokenLogin, Long> {
         String getToken(@Param("usuario_id") Long usuario_id);
 
         @Query(value="""
-                SELECT usado FROM token_login WHERE token = :token
+                SELECT revogado FROM token_login WHERE token = :token
                 """, nativeQuery = true
         )
         Boolean getUsado(@Param("token") String token);
@@ -52,7 +52,7 @@ public interface TokenLoginRepository extends JpaRepository<TokenLogin, Long> {
         @Modifying
         @Transactional
         @Query(value="""
-                UPDATE token_login SET revogado = 1 WHERE token = :token
+                UPDATE token_login SET revogado = TRUE WHERE token = :token
                 """, nativeQuery = true
         )
         void revogadoTrue(@Param("token") String token);

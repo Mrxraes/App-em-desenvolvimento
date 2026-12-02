@@ -51,7 +51,7 @@ public interface TokenRedefinirSenhaRepository extends JpaRepository<TokenRedefi
         @Modifying
         @Transactional
         @Query(value="""
-                UPDATE token_redefinir_senha SET usado = 1 WHERE token = :token
+                UPDATE token_redefinir_senha SET usado = TRUE WHERE token = :token
                 """, nativeQuery = true
         )
         void usadoTrue(@Param("token") String token);

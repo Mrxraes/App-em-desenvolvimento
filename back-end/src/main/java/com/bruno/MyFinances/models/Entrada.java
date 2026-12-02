@@ -8,11 +8,13 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 
 @Entity
+@Table(name = "entrada")
 public class Entrada {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private String nome;
+    @Column(name = "data_registro")
     private LocalDateTime dataRegistro;
     private String tipo;
     private BigDecimal valor;

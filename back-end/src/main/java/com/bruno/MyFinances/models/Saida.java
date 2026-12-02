@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 
 @Entity
+@Table(name = "saida")
 public class Saida {
 
     @Id
@@ -14,7 +15,7 @@ public class Saida {
     private Long id;
     private String nome;
 
-    @Column(name = "DataRegistro", nullable = false)
+    @Column(name = "data_registro", nullable = false)
     private LocalDateTime  dataRegistro;
 
     private String tipo; // Declarada no tipo Class, e so aceita valores iguais ao TipoSaida. 

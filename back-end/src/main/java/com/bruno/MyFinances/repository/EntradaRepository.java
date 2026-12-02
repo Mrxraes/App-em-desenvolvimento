@@ -95,9 +95,9 @@ public interface EntradaRepository extends JpaRepository<Entrada, Long> {
         SELECT *
         FROM entrada
         WHERE fk_user = :fk_user
-          AND data_registro >= DATEFROMPARTS(YEAR(:data), MONTH(:data), 1)
-          AND data_registro < DATEADD(DAY, 1, CAST(:data AS DATE))
-        ORDER BY data_registro DESC;
+          AND data_registro >= DATE_TRUNC('month', CAST(:data AS TIMESTAMP))
+          AND data_registro < CAST(:data AS DATE) + INTERVAL '1 day'
+        ORDER BY data_registro DESC
         """, nativeQuery = true)
     List<Entrada> selectTodos(
         @Param("fk_user") Long fk_user,

@@ -7,11 +7,13 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 
 /**
  * Token
  */
 @Entity
+@Table(name = "token_redefinir_senha")
 public class TokenRedefinirSenha {
 
     @Id

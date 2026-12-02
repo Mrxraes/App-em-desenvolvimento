@@ -51,7 +51,7 @@ public interface TokenConfirmarEmailRepository extends JpaRepository<TokenConfir
         @Modifying
         @Transactional
         @Query(value="""
-                UPDATE token_confirmar_email SET usado = 1 WHERE token = :token
+                UPDATE token_confirmar_email SET usado = TRUE WHERE token = :token
                 """, nativeQuery = true
         )
         void usadoTrue(@Param("token") String token);
