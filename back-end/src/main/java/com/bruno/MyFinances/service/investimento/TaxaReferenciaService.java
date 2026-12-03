@@ -14,6 +14,9 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
@@ -21,6 +24,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import com.bruno.MyFinances.config.CacheConfig;
 import com.bruno.MyFinances.dto.investimento.TaxasReferenciaResponse;
 import com.bruno.MyFinances.models.categoria.Categoria;
 import com.bruno.MyFinances.models.investimento.TaxaReferencia;
@@ -64,11 +68,14 @@ public class TaxaReferenciaService {
 
     private final TaxaReferenciaRepository repository;
     private final CategoriaRepository categoriaRepository;
+    private final CacheManager cacheManager;
     private final RestClient bancoCentral;
 
-    public TaxaReferenciaService(TaxaReferenciaRepository repository, CategoriaRepository categoriaRepository) {
+    public TaxaReferenciaService(TaxaReferenciaRepository repository, CategoriaRepository categoriaRepository,
+                                 CacheManager cacheManager) {
         this.repository = repository;
         this.categoriaRepository = categoriaRepository;
+        this.cacheManager = cacheManager;
 
         SimpleClientHttpRequestFactory fabrica = new SimpleClientHttpRequestFactory();
         fabrica.setConnectTimeout(Duration.ofSeconds(5));
@@ -91,7 +98,11 @@ public class TaxaReferenciaService {
                 .toList();
     }
 
-    /** Taxas atuais + referência de cada tipo de investimento (GET /api/taxasReferencia). */
+    /**
+     * Taxas atuais + referência de cada tipo de investimento (GET /api/taxasReferencia).
+     * Guardado no cache "taxasReferencia" (5 min); limpo em atualizarTodas().
+     */
+    @Cacheable(CacheConfig.TAXAS_REFERENCIA)
     public TaxasReferenciaResponse resumo() {
         List<TaxasReferenciaResponse.Taxa> taxas = listar().stream()
                 .map(t -> new TaxasReferenciaResponse.Taxa(
@@ -182,6 +193,27 @@ public class TaxaReferenciaService {
 
             } catch (Exception erro) {
                 System.out.println("Taxa " + taxa.getCodigo() + " não atualizada: " + erro.getMessage());
+            }
+        }
+
+        limparCacheDasTaxas();
+    }
+
+    /**
+     * Apaga os caches que usam as taxas, para o app receber os valores novos na hora:
+     * "taxasReferencia" e "aportesPorTipo" (a comparação com o CDI de todos os usuários).
+     * Feito aqui, e não com @CacheEvict, porque aoIniciar() e atualizarDiariamente()
+     * chamam atualizarTodas() de dentro da própria classe — e aí a anotação não rodaria.
+     */
+    private void limparCacheDasTaxas() {
+        for (String nome : List.of(CacheConfig.TAXAS_REFERENCIA, CacheConfig.APORTES_POR_TIPO)) {
+            try {
+                Cache cache = cacheManager.getCache(nome);
+                if (cache != null) {
+                    cache.clear();
+                }
+            } catch (RuntimeException erro) {
+                System.out.println("Cache " + nome + ": não foi possível limpar (" + erro.getMessage() + ")");
             }
         }
     }

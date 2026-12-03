@@ -8,6 +8,7 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import com.bruno.MyFinances.config.CacheConfig;
 import com.bruno.MyFinances.dto.relatorio.ResumoCategoriasResponse;
 import com.bruno.MyFinances.repository.autenticacao.TokenLoginRepository;
 import com.bruno.MyFinances.repository.categoria.CategoriaRepository;
@@ -15,6 +16,7 @@ import com.bruno.MyFinances.repository.entrada.EntradaRepository;
 import com.bruno.MyFinances.repository.investimento.InvestimentoRepository;
 import com.bruno.MyFinances.repository.saida.SaidaRepository;
 import com.bruno.MyFinances.service.autenticacao.Token;
+import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.comum.Periodo;
 
 
@@ -31,13 +33,16 @@ public class ResumoCategoriaService {
     private final InvestimentoRepository investimentoRepository;
     private final TokenLoginRepository tokenLoginRepository;
     private final Token tokenService;
+    private final CacheUsuarioService cacheUsuario;
 
     public ResumoCategoriaService(CategoriaRepository categoriaRepository,
                                   EntradaRepository entradaRepository,
                                   SaidaRepository saidaRepository,
                                   InvestimentoRepository investimentoRepository,
                                   TokenLoginRepository tokenLoginRepository,
-                                  Token tokenService) {
+                                  Token tokenService,
+                                  CacheUsuarioService cacheUsuario) {
+        this.cacheUsuario = cacheUsuario;
         this.categoriaRepository = categoriaRepository;
         this.entradaRepository = entradaRepository;
         this.saidaRepository = saidaRepository;
@@ -56,6 +61,14 @@ public class ResumoCategoriaService {
         }
 
         Long id = tokenLoginRepository.getId(token);
+
+        // Cache "resumoCategorias": por usuário e dia (5 min, limpo quando ele grava algo)
+        return cacheUsuario.buscar(CacheConfig.RESUMO_CATEGORIAS, id, data.toLocalDate().toString(),
+                () -> calcularResumo(id, data));
+    }
+
+    private ResumoCategoriasResponse calcularResumo(Long id, LocalDateTime data) {
+
         Periodo mes = Periodo.doMesAte(data);
         Periodo acumulado = Periodo.acumuladoAte(data);
 

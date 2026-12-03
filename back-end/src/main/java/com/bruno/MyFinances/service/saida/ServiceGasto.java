@@ -6,10 +6,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
+import com.bruno.MyFinances.config.CacheConfig;
 import com.bruno.MyFinances.models.categoria.Categoria;
 import com.bruno.MyFinances.repository.autenticacao.TokenLoginRepository;
 import com.bruno.MyFinances.repository.investimento.InvestimentoRepository;
 import com.bruno.MyFinances.repository.saida.SaidaRepository;
+import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.comum.Periodo;
 
 
@@ -22,13 +24,16 @@ public class ServiceGasto {
     private final SaidaRepository repoSaida;
     private final InvestimentoRepository repoInvestimento;
     private final TokenLoginRepository tokenLoginRepositorio;
+    private final CacheUsuarioService cacheUsuario;
 
     public ServiceGasto(SaidaRepository repoSaida,
                         InvestimentoRepository repoInvestimento,
-                        TokenLoginRepository tokenLoginRepositorio) {
+                        TokenLoginRepository tokenLoginRepositorio,
+                        CacheUsuarioService cacheUsuario) {
         this.repoSaida = repoSaida;
         this.repoInvestimento = repoInvestimento;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
+        this.cacheUsuario = cacheUsuario;
     }
 
     /*
@@ -46,6 +51,14 @@ public class ServiceGasto {
     public List<BigDecimal> gastoTotal(String token, LocalDateTime data) {
 
         Long id = tokenLoginRepositorio.getId(token);
+
+        // Cache "dadosSaida": por usuário e dia (5 min, limpo quando ele grava algo)
+        return cacheUsuario.buscar(CacheConfig.DADOS_SAIDA, id, data.toLocalDate().toString(),
+                () -> calcularGastoTotal(id, data));
+    }
+
+    private List<BigDecimal> calcularGastoTotal(Long id, LocalDateTime data) {
+
         Periodo periodo = Periodo.doMesAte(data);
         Periodo anterior = Periodo.mesAnterior(data);
 
@@ -75,7 +88,10 @@ public class ServiceGasto {
     public BigDecimal investimentosBeforeMonth(String token, LocalDateTime data) {
         Long id = tokenLoginRepositorio.getId(token);
         Periodo anterior = Periodo.mesAnterior(data);
-        return nz(repoInvestimento.somarPeriodo(id, anterior.inicio(), anterior.fim()));
+
+        // Cache "dadosInvestimentoBefore": por usuário e dia
+        return cacheUsuario.buscar(CacheConfig.DADOS_INVESTIMENTO_BEFORE, id, data.toLocalDate().toString(),
+                () -> nz(repoInvestimento.somarPeriodo(id, anterior.inicio(), anterior.fim())));
     }
 
     private static BigDecimal nz(BigDecimal valor) {

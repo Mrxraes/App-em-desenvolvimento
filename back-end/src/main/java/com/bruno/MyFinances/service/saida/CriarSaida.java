@@ -10,6 +10,7 @@ import com.bruno.MyFinances.models.categoria.Categoria;
 import com.bruno.MyFinances.models.saida.Saida;
 import com.bruno.MyFinances.repository.autenticacao.TokenLoginRepository;
 import com.bruno.MyFinances.repository.saida.SaidaRepository;
+import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.categoria.CategoriaService;
 import com.bruno.MyFinances.service.investimento.InvestimentoService;
 
@@ -26,15 +27,18 @@ public class CriarSaida {
     private final TokenLoginRepository tokenLoginRepositorio;
     private final CategoriaService categoriaService;
     private final InvestimentoService investimentoService;
+    private final CacheUsuarioService cacheUsuario;
 
     public CriarSaida(SaidaRepository repoSaida,
                       TokenLoginRepository tokenLoginRepositorio,
                       CategoriaService categoriaService,
-                      InvestimentoService investimentoService) {
+                      InvestimentoService investimentoService,
+                      CacheUsuarioService cacheUsuario) {
         this.repoSaida = repoSaida;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
         this.categoriaService = categoriaService;
         this.investimentoService = investimentoService;
+        this.cacheUsuario = cacheUsuario;
     }
 
     @Transactional
@@ -121,6 +125,11 @@ public class CriarSaida {
 
         } else if (!mensagemCategoria.isEmpty()) {
             mensagemSucesso = mensagemCategoria;
+        }
+
+        // Gasto ou investimento (tela antiga) gravado: apaga o cache do usuário
+        if (saidaSalva) {
+            cacheUsuario.limpar(idUsuario);
         }
 
         return new SaidaCriadaResponse(

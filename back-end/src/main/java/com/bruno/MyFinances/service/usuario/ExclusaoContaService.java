@@ -12,6 +12,7 @@ import com.bruno.MyFinances.repository.autenticacao.TokenLoginRepository;
 import com.bruno.MyFinances.repository.usuario.UsuarioRepository;
 import com.bruno.MyFinances.service.autenticacao.Codigo;
 import com.bruno.MyFinances.service.autenticacao.Token;
+import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.email.EnviarEmail;
 
 
@@ -37,6 +38,7 @@ public class ExclusaoContaService {
     private final Token tokenService;
     private final Codigo cod;
     private final EnviarEmail enviarEmail;
+    private final CacheUsuarioService cacheUsuario;
 
     public ExclusaoContaService(
             UsuarioRepository usuarioRepository,
@@ -44,8 +46,10 @@ public class ExclusaoContaService {
             TokenLoginRepository tokenLoginRepository,
             Token tokenService,
             Codigo cod,
-            EnviarEmail enviarEmail
+            EnviarEmail enviarEmail,
+            CacheUsuarioService cacheUsuario
     ) {
+        this.cacheUsuario = cacheUsuario;
         this.usuarioRepository = usuarioRepository;
         this.codigoTemporarioRepository = codigoTemporarioRepository;
         this.tokenLoginRepository = tokenLoginRepository;
@@ -156,6 +160,8 @@ public class ExclusaoContaService {
             return new DadosPessoaisResponseStatus(false, "Não foi possível excluir a conta. Nada foi apagado.");
         }
 
+        // Conta excluída: apaga também o que estava no cache (só depois do commit)
+        cacheUsuario.limpar(idUser);
         return new DadosPessoaisResponseStatus(true, "Sua conta e todos os seus dados foram excluídos.");
     }
 

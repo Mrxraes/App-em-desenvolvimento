@@ -12,6 +12,7 @@ import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.bruno.MyFinances.config.CacheConfig;
 import com.bruno.MyFinances.dto.investimento.AportesPorTipoRequest;
 import com.bruno.MyFinances.dto.investimento.AportesPorTipoResponse;
 import com.bruno.MyFinances.dto.investimento.InvestimentoCriadoResponse;
@@ -24,6 +25,7 @@ import com.bruno.MyFinances.models.investimento.TaxaReferencia;
 import com.bruno.MyFinances.repository.autenticacao.TokenLoginRepository;
 import com.bruno.MyFinances.repository.investimento.InvestimentoRepository;
 import com.bruno.MyFinances.service.autenticacao.Token;
+import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.categoria.CategoriaService;
 
 
@@ -52,12 +54,15 @@ public class InvestimentoService {
     private final Token tokenService;
     private final CategoriaService categoriaService;
     private final TaxaReferenciaService taxaReferenciaService;
+    private final CacheUsuarioService cacheUsuario;
 
     public InvestimentoService(InvestimentoRepository investimentoRepository,
                                TokenLoginRepository tokenLoginRepository,
                                Token tokenService,
                                CategoriaService categoriaService,
-                               TaxaReferenciaService taxaReferenciaService) {
+                               TaxaReferenciaService taxaReferenciaService,
+                               CacheUsuarioService cacheUsuario) {
+        this.cacheUsuario = cacheUsuario;
         this.investimentoRepository = investimentoRepository;
         this.tokenLoginRepository = tokenLoginRepository;
         this.tokenService = tokenService;
@@ -147,6 +152,7 @@ public class InvestimentoService {
         );
 
         investimentoRepository.save(investimento);
+        cacheUsuario.limpar(idUsuario);
 
         InvestimentoCriadoResponse.Projecao projecao =
                 projetar(request.getValor(), escolhida.taxa(), escolhida.periodo(), prazo);
@@ -216,7 +222,15 @@ public class InvestimentoService {
             return AportesPorTipoResponse.falha("Tipo de investimento não encontrado.");
         }
 
-        List<Investimento> investimentos = investimentoRepository.listarPorCategoria(idUsuario, categoria.get().getId());
+        // Cache "aportesPorTipo": por usuário e tipo (5 min, limpo quando ele grava algo).
+        // Só respostas de sucesso chegam aqui; as falhas acima nunca são guardadas.
+        return cacheUsuario.buscar(CacheConfig.APORTES_POR_TIPO, idUsuario, categoria.get().getCodigo(),
+                () -> calcularAportesPorTipo(idUsuario, categoria.get()));
+    }
+
+    private AportesPorTipoResponse calcularAportesPorTipo(Long idUsuario, Categoria categoria) {
+
+        List<Investimento> investimentos = investimentoRepository.listarPorCategoria(idUsuario, categoria.getId());
 
         List<AportesPorTipoResponse.Aporte> aportes = investimentos.stream()
                 .map(this::detalhar)

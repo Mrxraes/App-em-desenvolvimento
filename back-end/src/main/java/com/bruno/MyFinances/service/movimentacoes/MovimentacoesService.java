@@ -20,6 +20,8 @@ import com.bruno.MyFinances.repository.entrada.EntradaRepository;
 import com.bruno.MyFinances.repository.investimento.InvestimentoRepository;
 import com.bruno.MyFinances.repository.movimentacoes.MovimentacoesRepository;
 import com.bruno.MyFinances.repository.saida.SaidaRepository;
+import com.bruno.MyFinances.config.CacheConfig;
+import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.categoria.CategoriaService;
 
 
@@ -35,6 +37,7 @@ public class MovimentacoesService {
     private final EntradaRepository entradaRepository;
     private final SaidaRepository saidaRepository;
     private final InvestimentoRepository investimentoRepository;
+    private final CacheUsuarioService cacheUsuario;
 
     public MovimentacoesService(
             MovimentacoesRepository repositorioMove,
@@ -42,7 +45,8 @@ public class MovimentacoesService {
             CategoriaService categoriaService,
             EntradaRepository entradaRepository,
             SaidaRepository saidaRepository,
-            InvestimentoRepository investimentoRepository
+            InvestimentoRepository investimentoRepository,
+            CacheUsuarioService cacheUsuario
     ) {
         this.repositorioMove = repositorioMove;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
@@ -50,6 +54,7 @@ public class MovimentacoesService {
         this.entradaRepository = entradaRepository;
         this.saidaRepository = saidaRepository;
         this.investimentoRepository = investimentoRepository;
+        this.cacheUsuario = cacheUsuario;
     }
 
     // =====================================================
@@ -59,6 +64,14 @@ public class MovimentacoesService {
     public List<MovimentacaoResponse> quatroMove(String token, LocalDateTime data) {
 
         Long id = tokenLoginRepositorio.getId(token);
+
+        // Cache "quatroMovimentacoes": por usuário e dia (5 min, limpo quando ele grava algo)
+        return cacheUsuario.buscar(CacheConfig.QUATRO_MOVIMENTACOES, id, data.toLocalDate().toString(),
+                () -> calcularQuatroMove(id, data));
+    }
+
+    private List<MovimentacaoResponse> calcularQuatroMove(Long id, LocalDateTime data) {
+
         LocalDateTime fim = data.toLocalDate().plusDays(1).atStartOfDay();
 
         List<MovimentacaoResponse> movimentacoes = new ArrayList<>();
@@ -80,6 +93,14 @@ public class MovimentacoesService {
     public List<TodasMovimentacoesResponse> buscarTodasMovimentacoes(String token, LocalDateTime data) {
 
         Long idUsuario = tokenLoginRepositorio.getId(token);
+
+        // Cache "allMovimentacoes": por usuário e dia (5 min, limpo quando ele grava algo)
+        return cacheUsuario.buscar(CacheConfig.ALL_MOVIMENTACOES, idUsuario, data.toLocalDate().toString(),
+                () -> calcularTodasMovimentacoes(idUsuario, data));
+    }
+
+    private List<TodasMovimentacoesResponse> calcularTodasMovimentacoes(Long idUsuario, LocalDateTime data) {
+
         LocalDateTime inicio = data.toLocalDate().withDayOfMonth(1).atStartOfDay();
         LocalDateTime fim = inicio.plusMonths(1);
 
@@ -143,6 +164,7 @@ public class MovimentacoesService {
                 return falha("A movimentação não foi encontrada ou seus dados foram alterados. Atualize a lista e tente novamente.");
             }
 
+            cacheUsuario.limpar(idUsuario);
             return new OperacaoMovimentacaoResponse(true, "Movimentação excluída com sucesso.");
 
         } catch (RuntimeException e) {
@@ -250,6 +272,7 @@ public class MovimentacoesService {
                 return falha("A movimentação não foi encontrada ou seus dados foram alterados. Atualize a lista e tente novamente.");
             }
 
+            cacheUsuario.limpar(idUsuario);
             return new OperacaoMovimentacaoResponse(true, "Movimentação alterada com sucesso.");
 
         } catch (RuntimeException e) {

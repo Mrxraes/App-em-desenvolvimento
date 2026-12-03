@@ -10,6 +10,7 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import com.bruno.MyFinances.config.CacheConfig;
 import com.bruno.MyFinances.dto.relatorio.EvolucaoMensalItemResponse;
 import com.bruno.MyFinances.dto.relatorio.EvolucaoMensalRequest;
 import com.bruno.MyFinances.dto.relatorio.EvolucaoMensalResponse;
@@ -20,6 +21,7 @@ import com.bruno.MyFinances.repository.autenticacao.TokenLoginRepository;
 import com.bruno.MyFinances.repository.entrada.EntradaRepository;
 import com.bruno.MyFinances.repository.investimento.InvestimentoRepository;
 import com.bruno.MyFinances.repository.saida.SaidaRepository;
+import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.categoria.CategoriaService;
 
 
@@ -31,12 +33,15 @@ public class ServiceEvolucaoMensal {
     private final InvestimentoRepository repoInvestimento;
     private final TokenLoginRepository tokenLoginRepositorio;
     private final CategoriaService categoriaService;
+    private final CacheUsuarioService cacheUsuario;
 
     public ServiceEvolucaoMensal(EntradaRepository repoEntrada,
                                  SaidaRepository repoSaida,
                                  InvestimentoRepository repoInvestimento,
                                  TokenLoginRepository tokenLoginRepositorio,
-                                 CategoriaService categoriaService) {
+                                 CategoriaService categoriaService,
+                                 CacheUsuarioService cacheUsuario) {
+        this.cacheUsuario = cacheUsuario;
         this.repoEntrada = repoEntrada;
         this.repoSaida = repoSaida;
         this.repoInvestimento = repoInvestimento;
@@ -60,8 +65,15 @@ public class ServiceEvolucaoMensal {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sessão inválida.");
         }
 
-        // 3. Intervalo: 01/01 do ano até o 1º dia do mês seguinte (exclusivo)
+        // Cache "evolucaoMensal": por usuário e dia (5 min, limpo quando ele grava algo)
         LocalDateTime data = request.getData();
+        return cacheUsuario.buscar(CacheConfig.EVOLUCAO_MENSAL, id, data.toLocalDate().toString(),
+                () -> calcularEvolucao(id, data));
+    }
+
+    private EvolucaoMensalResponse calcularEvolucao(Long id, LocalDateTime data) {
+
+        // 3. Intervalo: 01/01 do ano até o 1º dia do mês seguinte (exclusivo)
         LocalDateTime dataInicial = LocalDate.of(data.getYear(), 1, 1).atStartOfDay();
         LocalDateTime dataFinal = YearMonth.from(data).plusMonths(1).atDay(1).atStartOfDay();
 

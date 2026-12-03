@@ -8,12 +8,14 @@ import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.bruno.MyFinances.config.CacheConfig;
 import com.bruno.MyFinances.dto.entrada.EntradaCriadaResponse;
 import com.bruno.MyFinances.dto.entrada.EntradaRequest;
 import com.bruno.MyFinances.models.categoria.Categoria;
 import com.bruno.MyFinances.models.entrada.Entrada;
 import com.bruno.MyFinances.repository.autenticacao.TokenLoginRepository;
 import com.bruno.MyFinances.repository.entrada.EntradaRepository;
+import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.categoria.CategoriaService;
 import com.bruno.MyFinances.service.comum.Periodo;
 
@@ -27,13 +29,16 @@ public class ServiceEntrada {
     private final EntradaRepository repoEntrada;
     private final TokenLoginRepository tokenLoginRepositorio;
     private final CategoriaService categoriaService;
+    private final CacheUsuarioService cacheUsuario;
 
     public ServiceEntrada(EntradaRepository repoEntrada,
                           TokenLoginRepository tokenLoginRepositorio,
-                          CategoriaService categoriaService) {
+                          CategoriaService categoriaService,
+                          CacheUsuarioService cacheUsuario) {
         this.repoEntrada = repoEntrada;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
         this.categoriaService = categoriaService;
+        this.cacheUsuario = cacheUsuario;
     }
 
     // =====================================================
@@ -49,6 +54,14 @@ public class ServiceEntrada {
     public List<BigDecimal> entradaTotal(String token, LocalDateTime data) {
 
         Long id = tokenLoginRepositorio.getId(token);
+
+        // Cache "dadosEntrada": por usuário e dia (5 min, limpo quando ele grava algo)
+        return cacheUsuario.buscar(CacheConfig.DADOS_ENTRADA, id, data.toLocalDate().toString(),
+                () -> calcularEntradaTotal(id, data));
+    }
+
+    private List<BigDecimal> calcularEntradaTotal(Long id, LocalDateTime data) {
+
         Periodo periodo = Periodo.doMesAte(data);
 
         BigDecimal fixas = repoEntrada.somarPorNaturezaSemRendimentos(id, periodo.inicio(), periodo.fim(), Categoria.FIXA);
@@ -148,6 +161,7 @@ public class ServiceEntrada {
                         categoriaInvestimentoId
                 ));
                 entradaSalva = true;
+                cacheUsuario.limpar(idUsuario);
                 mensagemSucesso = "Entrada registrada com sucesso!";
             } catch (Exception e) {
                 e.printStackTrace();

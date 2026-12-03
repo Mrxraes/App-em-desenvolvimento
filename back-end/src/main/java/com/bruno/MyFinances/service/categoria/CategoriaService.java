@@ -7,7 +7,9 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import com.bruno.MyFinances.config.CacheConfig;
 import com.bruno.MyFinances.dto.categoria.CategoriaResponse;
 import com.bruno.MyFinances.dto.categoria.CategoriasResponse;
 import com.bruno.MyFinances.models.categoria.Categoria;
@@ -47,6 +49,8 @@ public class CategoriaService {
     // ÁRVORE PARA O APP
     // =====================================================
 
+    /** Guardada no cache "categorias" (5 min): a árvore só muda por script no banco. */
+    @Cacheable(CacheConfig.CATEGORIAS)
     public CategoriasResponse listar() {
         List<CategoriaResponse> categorias = categoriaRepository.findByAtivoTrueOrderByOrdemAsc()
                 .stream()
