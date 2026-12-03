@@ -5,6 +5,8 @@ O usuário registra entradas e saídas, acompanha o saldo do mês, analisa relat
 
 O projeto foi criado para praticar o desenvolvimento de uma aplicação completa: do cadastro e autenticação de usuários com confirmação por e-mail, passando pela integração com banco de dados, até uma interface mobile com temas e animações.
 
+> 🗺️ **Mapa completo do sistema** (mapa mental, fluxos, validações e limitações): [docs/ARQUITETURA.md](docs/ARQUITETURA.md)
+
 ---
 
 ## Sumário
@@ -33,15 +35,19 @@ O projeto foi criado para praticar o desenvolvimento de uma aplicação completa
 | Funcionalidade | Descrição |
 |---|---|
 | Cadastro com confirmação por e-mail | A conta só é ativada depois que o usuário confirma o e-mail pelo link enviado. |
-| Login com código de verificação | Além da senha, um código de 6 dígitos enviado por e-mail confirma o acesso. |
-| Sessão persistente | Após o login, um token de sessão (válido por 30 dias) fica salvo com segurança no aparelho. |
-| Recuperação de senha | Link de redefinição enviado por e-mail, com validade de 30 minutos. |
-| Entradas e saídas | Registro de receitas (salário, extra, rendimento) e despesas (fixa, variável, investimento). |
+| Login com código de verificação | Além da senha, um código de 6 dígitos enviado por e-mail confirma o acesso. Após 5 erros, o e-mail fica bloqueado por 30 minutos. |
+| Login com Google | Entrada pela conta Google; a conta pode ter uma senha opcional como segundo fator. |
+| Sessão persistente | Após o login, um token de sessão (válido por 30 dias) fica salvo com segurança no aparelho. Sair da conta ou trocar a senha encerra a sessão também no servidor. |
+| Aviso de login | E-mail avisando de cada novo acesso, com a descrição do aparelho. |
+| Recuperação de senha | Link de redefinição enviado por e-mail, com validade de 30 minutos e uso único. |
+| Entradas, gastos e investimentos | Categorias fixas e variáveis com ícones; aportes com taxa e prazo opcionais. |
+| Projeções de investimento | Quanto cada aporte deve render, pela taxa informada ou pelas taxas do Banco Central (CDI, Selic, IPCA). |
 | Painel inicial | Saldo do mês, anel de uso das entradas, comparação com o mês anterior e movimentações recentes. |
 | Transações | Lista por mês com filtros, edição e exclusão de movimentações. |
-| Relatórios | Distribuição de entradas e saídas, evolução mensal em tabela/linhas/barras/saldo e insights automáticos. |
+| Relatórios | Distribuição por categoria, evolução mensal em tabela/linhas/barras/saldo, investimentos por tipo e insights automáticos. |
 | Consultor financeiro | Chat que monta orçamento, analisa gastos, calcula metas e ensina conceitos de finanças com os dados do próprio usuário. |
 | Dados pessoais | Alteração de dados e de senha protegida por código de verificação. |
+| Excluir conta | Exclusão definitiva de todos os dados, confirmada por código enviado por e-mail. |
 | Temas | Claro, escuro e colorido, escolhidos nas configurações e salvos no aparelho. |
 
 ---
@@ -50,18 +56,25 @@ O projeto foi criado para praticar o desenvolvimento de uma aplicação completa
 
 ### Back-end
 - **Java 21**
-- **Spring Boot 3.5** — Web, Data JPA, Validation, Mail, DevTools
-- **Hibernate / JPA**
-- **Spring Security Crypto (BCrypt)** — criptografia de senhas
-- **SQL Server** (driver `mssql-jdbc`)
-- **Lombok**
+- **Spring Boot 3.5**: Web, Data JPA, Validation, Mail, Data Redis, Cache, Actuator
+- **Hibernate / JPA** (`ddl-auto=validate`: a estrutura vem dos scripts SQL)
+- **PostgreSQL**, com conexões gerenciadas pelo **HikariCP**
+- **Redis 7**: cache por usuário, limite de requisições e códigos de uso único
+- **Spring Security Crypto (BCrypt)**: criptografia de senhas
 - **Maven**
+
+### Infraestrutura
+- **Docker Compose**: PostgreSQL, Redis, 3 cópias do back-end e Nginx
+- **Nginx**: porta de entrada única e balanceamento de carga entre os 3 back-ends
+- **Spring Boot Actuator**: health checks (`liveness` e `readiness`) usados pelo Docker
+- **API SGS do Banco Central**: taxas de referência (CDI, Selic, IPCA, poupança)
 
 ### Mobile
 - **React Native** + **Expo** (Expo Router com rotas por arquivos)
 - **TypeScript**
 - **React Navigation** (abas inferiores)
-- **expo-secure-store** — armazenamento seguro do token e do tema
+- **expo-secure-store**: armazenamento seguro do token e do tema no celular (no navegador, `localStorage`)
+- **@react-native-google-signin/google-signin**: login com Google no celular
 - **react-native-svg** e **expo-linear-gradient** — gráficos, degradês e brilhos
 - **expo-haptics** — vibração leve nas interações
 - **@react-native-community/datetimepicker** — seleção de datas e meses
@@ -73,11 +86,19 @@ O projeto foi criado para praticar o desenvolvimento de uma aplicação completa
 
 ```
 MyFinances/
+├── docker-compose.yml            # Nginx + 3 back-ends + PostgreSQL + Redis
+├── .env.example                  # Modelo do .env (senhas; o .env não vai para o git)
+├── docs/ARQUITETURA.md           # Mapa mental e fluxos do sistema
+├── nginx/                        # Dockerfile + nginx.conf (balanceador)
+│
 ├── back-end/                     # API REST em Spring Boot
+│   ├── Dockerfile
+│   ├── database/postgres/        # Scripts SQL (000 a 004), rodados em ordem
 │   └── src/main/java/com/bruno/MyFinances/
-│       ├── Controller/           # Endpoints (porta de entrada da API)
-│       ├── service/              # Regras de negócio
-│       ├── repository/           # Acesso ao banco (Spring Data JPA)
+│       ├── config/               # CORS, cache, limite de requisições, tarefas agendadas
+│       ├── controller/           # Endpoints, por assunto (autenticacao, senha, usuario...)
+│       ├── service/              # Regras de negócio, mesmas pastas + seguranca, cache, email
+│       ├── repository/           # Acesso ao PostgreSQL (JPA/SQL) e ao Redis
 │       ├── models/               # Entidades JPA (tabelas)
 │       └── dto/                  # Objetos de requisição e resposta
 │
@@ -89,8 +110,9 @@ MyFinances/
     │   ├── (dadosSecurity)/      # Dados pessoais e segurança
     │   └── _layout.tsx           # Layout raiz (pilha de navegação)
     ├── components/               # Componentes reutilizáveis
-    ├── constants/Colors.ts       # Paletas dos temas
-    ├── context/                  # ThemeContext e DataContext
+    ├── constants/                # Paletas dos temas e endereço da API
+    ├── context/                  # SessaoContext, ThemeContext e DataContext
+    ├── services/                 # Armazenamento, categorias, conta, Google
     └── assets/                   # Fontes e imagens
 ```
 
@@ -100,30 +122,42 @@ MyFinances/
 
 ### Arquitetura
 
-O back-end segue a separação em camadas:
-
 ```
-App mobile ──HTTP/JSON──▶ Controller ──▶ Service ──▶ Repository ──▶ SQL Server
-                              │             │
-                              └── DTOs ◀────┘
+App ──HTTP/JSON──▶ Nginx :80 ──▶ backend1 | backend2 | backend3 (Spring Boot :8080)
+                                          │
+                     Controller ──▶ Service ──▶ Repository ──▶ PostgreSQL
+                         │             │            └────────▶ Redis
+                         └── DTOs ◀────┘
 ```
 
-- **Controller** — recebe a requisição, valida a entrada e devolve um DTO de resposta.
-- **Service** — concentra as regras de negócio (validação de senha, geração de tokens e códigos, envio de e-mail, cálculos do chat e dos relatórios).
-- **Repository** — interfaces do Spring Data JPA, com consultas nativas para filtros por mês e por intervalo de datas.
-- **Models** — entidades mapeadas para as tabelas do banco.
-- **DTOs** — mantêm o formato da API separado das entidades.
+- **Nginx**: recebe tudo na porta 80, divide entre os 3 back-ends e tenta outro se um falhar.
+- **Controller**: recebe a requisição e devolve um DTO de resposta. Não tem regra de negócio.
+- **Service**: concentra as regras de negócio (validações, tokens e códigos, e-mails, cache, cálculos do chat, dos relatórios e das projeções).
+- **Repository**: único lugar que acessa dados: Spring Data JPA e SQL nativo no PostgreSQL, `StringRedisTemplate` no Redis.
+- **Models**: entidades mapeadas para as tabelas do banco.
+- **DTOs**: mantêm o formato da API separado das entidades.
+
+Os services e controllers são instâncias únicas, compartilhadas por todas as requisições. Por isso, nenhum dado de usuário fica guardado em campos da classe: tudo é variável local.
+
+Detalhes, diagramas e limitações: [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ### Modelos (banco de dados)
 
 | Entidade | Campos principais | Função |
 |---|---|---|
-| `Usuario` | email, senha (hash BCrypt), nome, sobrenome, salário, data de nascimento, ativo | Conta do usuário. `ativo` só vira verdadeiro após confirmar o e-mail. |
-| `Entrada` | nome, tipo (`SALARIO`, `EXTRA`, `RENDIMENTO`), valor, data, observação | Receitas do usuário. |
-| `Saida` | nome, tipo (`FIXO`, `VARIAVEL`, `INVESTIMENTO`), valor, data, observação | Despesas do usuário. |
-| `TokenLogin` | token, criado em, expira em, último acesso, revogado | Sessão do app (30 dias). |
+| `Usuario` | email, senha (hash BCrypt), nome, sobrenome, salário, data de nascimento, ativo, google_id, provedor_login | Conta do usuário. `ativo` só vira verdadeiro após confirmar o e-mail. |
+| `Categoria` | movimento, natureza (fixa/variável), código, nome, ícone, taxa de referência | Árvore de categorias de entradas, gastos e investimentos. |
+| `Entrada` | nome, categoria, valor, data, observação | Receitas do usuário (rendimentos apontam o investimento de origem). |
+| `Saida` | nome, categoria, valor, data, observação | Gastos do usuário. |
+| `Investimento` | categoria, valor, data, taxa, período da taxa, prazo | Aportes, com taxa e prazo opcionais. |
+| `TaxaReferencia` | código, série SGS, taxa anual, data | Taxas do Banco Central, atualizadas todo dia às 7h. |
+| `TokenLogin` | token (só o hash SHA-256), criado em, expira em, último acesso, revogado | Sessão do app (30 dias, revogável). |
 | `TokenConfirmarEmail` | token, expiração, usado | Link de confirmação de cadastro (30 minutos, uso único). |
 | `TokenRedefinirSenha` | token, expiração, usado | Link de redefinição de senha (30 minutos, uso único). |
+| `codigo_temporario` | código, data, finalidade, usado | Códigos de 6 dígitos (login, alteração de dados, senha, exclusão). |
+| `TentativaLogin` | e-mail, IP, data, tipo (senha/código) | Base do bloqueio após 5 erros. |
+
+A estrutura do banco vem dos scripts em `back-end/database/postgres/` (o Hibernate só confere, não altera).
 
 Os valores monetários usam `BigDecimal` para evitar erros de arredondamento.
 
@@ -134,20 +168,24 @@ Todos os endpoints ficam sob o prefixo `/api`.
 #### Cadastro e login
 | Método | Rota | Descrição |
 |---|---|---|
-| POST | `/cadastro` | Cria a conta e envia o e-mail de confirmação. |
-| POST | `/confirmarCadastro` | Confirma o cadastro a partir do token. |
-| GET | `/redirecionamentoConfirmMail` | Link aberto pelo e-mail de confirmação. |
-| POST | `/login` | Valida e-mail e senha. |
-| POST | `/enviarEmailAutenticacao` | Envia o código de 6 dígitos por e-mail. |
-| POST | `/validarEmail` | Confere o código digitado (válido por 10 minutos). |
+| POST | `/cadastro` | Cria a conta (inativa). |
+| POST | `/confirmarCadastro` | Envia o e-mail com o link de confirmação. |
+| GET | `/redirecionamentoConfirmMail` | Link aberto pelo e-mail: ativa a conta e volta ao app. |
+| POST | `/trocarCodigoLogin` | Troca o código de uso único do link por uma sessão (o token nunca vai na URL). |
+| POST | `/login` | Valida e-mail e senha e envia o código de 6 dígitos. |
+| POST | `/enviarEmailAutenticacao` | Reenvia o código de 6 dígitos. |
+| POST | `/validarEmail` | Confere o código digitado (válido por 10 minutos) e cria a sessão. |
+| POST | `/loginGoogle` / `/loginGoogleSenha` | Login com Google (e senha opcional como segundo fator). |
 | POST | `/validarTokenLogin` | Verifica se o token de sessão salvo no aparelho ainda é válido. |
+| POST | `/notificarLogin` | Envia o e-mail de aviso de novo acesso. |
+| POST | `/logout` | Encerra a sessão no servidor. |
 
 #### Recuperação de senha
 | Método | Rota | Descrição |
 |---|---|---|
 | POST | `/socilitarRedefinicao` | Envia o link de redefinição por e-mail. |
 | GET | `/redirecionamentoRedefinition` | Link aberto pelo e-mail de redefinição. |
-| POST | `/redefinirSenha` | Grava a nova senha. |
+| POST | `/redefinirSenha` | Grava a nova senha e encerra todas as sessões. |
 
 #### Usuário e dados pessoais
 | Método | Rota | Descrição |
@@ -158,7 +196,9 @@ Todos os endpoints ficam sob o prefixo `/api`.
 | POST | `/validarCodigoAlteracao` | Confere esse código. |
 | POST | `/atualizarDados` | Atualiza os dados pessoais. |
 | POST | `/solicitarAlteracaoSenha` | Inicia a troca de senha. |
-| POST | `/confirmarAlteracaoSenha` | Conclui a troca de senha. |
+| POST | `/confirmarAlteracaoSenha` | Conclui a troca de senha e encerra todas as sessões. |
+| POST | `/statusSenha` / `/definirSenha` | Senha opcional das contas Google. |
+| POST | `/solicitarExclusaoConta` / `/confirmarExclusaoConta` | Exclusão definitiva da conta, com código. |
 
 #### Movimentações
 | Método | Rota | Descrição |
@@ -172,10 +212,20 @@ Todos os endpoints ficam sob o prefixo `/api`.
 | POST | `/allMovimentacoes` | Todas as movimentações do mês. |
 | POST | `/alterarMovimentacao` | Edita uma movimentação. |
 | POST | `/removerMovimentacao` | Exclui uma movimentação. |
+| GET | `/categorias` | Árvore de categorias com ícones. |
+
+#### Investimentos
+| Método | Rota | Descrição |
+|---|---|---|
+| POST | `/salvarInvestimento` | Registra um aporte (taxa e prazo opcionais). |
+| POST | `/simularInvestimento` | Prévia da projeção antes de salvar. |
+| POST | `/aportesPorTipo` | Aportes de uma categoria com projeções individuais e conjuntas. |
+| GET | `/taxasReferencia` | Taxas atuais do Banco Central. |
 
 #### Relatórios e chat
 | Método | Rota | Descrição |
 |---|---|---|
+| POST | `/resumoCategorias` | Distribuição de entradas, gastos e investimentos por categoria. |
 | POST | `/evolucaoMensal` | Entradas e saídas mês a mês em um intervalo de datas. |
 | POST | `/conversar` | Mensagem para o consultor financeiro; devolve a resposta e as próximas sugestões. |
 
@@ -184,10 +234,15 @@ Todos os endpoints ficam sob o prefixo `/api`.
 - **Senhas** são guardadas apenas como hash **BCrypt**.
 - **Regras de senha**: de 8 a 64 caracteres, com letra maiúscula, letra minúscula, número e caractere especial, e sem espaços.
 - **Confirmação de e-mail**: a conta fica inativa até o usuário abrir o link (token de uso único, 30 minutos).
-- **Verificação em duas etapas no login**: depois da senha, um código de 6 dígitos é enviado por e-mail e vale por 10 minutos.
-- **Sessão**: o token de login vale 30 dias, pode ser revogado e é validado a cada abertura do app. No aparelho ele fica no `expo-secure-store`.
-- **Alterações sensíveis** (dados pessoais e senha) exigem um novo código de verificação.
-- **Credenciais** do banco e do e-mail ficam no `application.properties`, que não é versionado.
+- **Verificação em duas etapas no login**: depois da senha, um código de 6 dígitos (gerado com `SecureRandom`) é enviado por e-mail e vale por 10 minutos.
+- **Bloqueio por tentativas**: 5 erros de senha (ou de código) do mesmo e-mail em 30 minutos bloqueiam o login por 30 minutos.
+- **Limite de requisições por IP** (Redis, compartilhado pelos 3 back-ends): rotas que enviam e-mail e rotas que conferem senha/código têm limites próprios, e há um limite geral para toda a API. Acima do limite, a resposta é `429` com `Retry-After`.
+- **Sessão**: token de 32 bytes aleatórios, válido por 30 dias. O banco guarda **só o hash SHA-256**, então um vazamento do banco não permite entrar no app. Sair da conta revoga o token no servidor, e trocar a senha revoga todas as sessões.
+- **Links do e-mail**: uso único e 30 minutos. O link de confirmação leva só um código de troca (5 minutos, uso único). O token de sessão nunca aparece em URL.
+- **Alterações sensíveis** (dados pessoais, senha e exclusão de conta) exigem um novo código de verificação.
+- **Logs** sem e-mail, senha, token ou código.
+- **Credenciais** só no arquivo `.env` (fora do git). O `application.properties` é versionado e só referencia variáveis (`${DB_USER}`, `${MAIL_PASSWORD}`...).
+- **Health checks**: o Actuator fica numa porta administrativa (9090), visível só dentro do container. O Nginx bloqueia `/actuator`.
 
 ### Consultor financeiro (chat)
 
@@ -226,7 +281,7 @@ Cada resposta traz **sugestões** de próximos assuntos, que aparecem como botõ
 | **Início** (`index`) | Saudação, saldo do mês (com opção de ocultar os valores), anel de uso das entradas (fica amarelo a partir de 70% e vermelho a partir de 90%), entradas e gastos com a variação em relação ao mês anterior, atalhos e movimentações recentes. |
 | **Transações** | Lista do mês com filtros *Todas / Entradas / Saídas*, detalhes de cada movimentação e o modo **Gerenciar** para editar ou excluir. |
 | **Relatórios** | Seleção do período, distribuição de entradas e saídas por categoria, evolução mensal em **tabela, linhas, barras ou saldo** e **insights** automáticos (mês no azul ou no vermelho, gastos acima da média, melhor mês do ano, sequência de meses positivos etc.). |
-| **Configurações** | Escolha do tema com prévia, acesso aos dados pessoais, informações sobre o app e saída da conta. |
+| **Configurações** | Escolha do tema com prévia, acesso aos dados pessoais, informações sobre o app, senha opcional (contas Google), saída e exclusão da conta. |
 
 Início, Transações e Relatórios têm um botão **"Converse com seu consultor financeiro"**, que abre o chat.
 
@@ -266,46 +321,50 @@ A escolha fica salva no aparelho. Sem preferência salva, o app segue o tema do 
 ## Como executar
 
 ### Pré-requisitos
-- Java 21 e Maven
-- SQL Server
+- Docker Desktop (PostgreSQL, Redis e, se quiser, a pilha completa)
+- Java 21 (o Maven vem junto no `./mvnw`), para rodar o back-end pela IDE
 - Node.js e npm
-- Celular com o app de desenvolvimento do Expo, ou um emulador Android/iOS
+- Celular com o Expo Go, ou um emulador Android/iOS
 
-### Back-end
+### 1. Senhas (`.env`)
 
-1. Crie o banco `MyFinances` no SQL Server.
-2. Crie o arquivo `back-end/src/main/resources/application.properties` (ele não é versionado):
+Copie o modelo e preencha. O `.env` não vai para o git:
 
-   ```properties
-   spring.application.name=MyFinances
+```bash
+cp .env.example .env
+```
 
-   # Banco de dados
-   spring.datasource.url=jdbc:sqlserver://localhost:<porta>;databaseName=MyFinances;encrypt=true;trustServerCertificate=true
-   spring.datasource.username=<usuario>
-   spring.datasource.password=<senha>
-   spring.datasource.driver-class-name=com.microsoft.sqlserver.jdbc.SQLServerDriver
+| Variável | Para quê |
+|---|---|
+| `DB_USER` / `DB_PASSWORD` | Usuário e senha do PostgreSQL |
+| `DB_PASSWORD_LOCAL` | (Opcional) senha de um PostgreSQL instalado na máquina, usado pela IDE |
+| `DB_URL` | (Opcional) endereço do banco para a IDE |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | Conta Gmail que envia os e-mails (use uma *senha de app*) |
 
-   # JPA
-   spring.jpa.hibernate.ddl-auto=update
-   spring.jpa.database-platform=org.hibernate.dialect.SQLServerDialect
+O `back-end/src/main/resources/application.properties` já vem pronto e lê essas variáveis.
 
-   # E-mail (ex.: Gmail com senha de app)
-   spring.mail.host=smtp.gmail.com
-   spring.mail.port=587
-   spring.mail.username=<seu-email>
-   spring.mail.password=<senha-de-app>
-   spring.mail.properties.mail.smtp.auth=true
-   spring.mail.properties.mail.smtp.starttls.enable=true
-   ```
+### 2a. Tudo no Docker (como em produção)
 
-3. Suba a API (porta padrão `8080`):
+```bash
+docker compose up -d --build
+```
+
+Isso sobe o Nginx (porta **80**), 3 back-ends, o PostgreSQL e o Redis. Na primeira vez, rode os scripts de `back-end/database/postgres/` em ordem (000 a 004) no banco `myfinances`.
+
+Para conferir: `docker compose ps` deve mostrar os back-ends como `healthy`.
+
+### 2b. Back-end pela IDE (desenvolvimento)
+
+1. Suba só o Redis (e o PostgreSQL, se não tiver um instalado): `docker compose up -d redis postgres`
+2. Rode os scripts SQL de `back-end/database/postgres/` no banco usado.
+3. Inicie a API (porta `8080`):
 
    ```bash
    cd back-end
    ./mvnw spring-boot:run
    ```
 
-### Mobile
+### 3. App
 
 1. Instale as dependências:
 
@@ -314,7 +373,15 @@ A escolha fica salva no aparelho. Sem preferência salva, o app segue o tema do 
    npm install
    ```
 
-2. Nas telas, ajuste a constante `API_URL` para o IP da máquina onde a API está rodando (ex.: `http://192.168.0.10:8080`). O celular precisa estar na mesma rede.
+2. Crie `mobile/.env.local` (copie o `mobile/.env.example`) com o endereço do servidor. O celular precisa estar na mesma rede:
+
+   ```bash
+   # back-end pela IDE
+   EXPO_PUBLIC_API_URL=http://<ip-da-máquina>:8080
+   # ou pilha Docker (Nginx)
+   EXPO_PUBLIC_API_URL=http://<ip-da-máquina>
+   ```
+
 3. Inicie o app:
 
    ```bash
