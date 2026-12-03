@@ -7,6 +7,8 @@ import java.util.Map;
 
 import org.springframework.boot.autoconfigure.cache.CacheProperties;
 import org.springframework.boot.autoconfigure.cache.RedisCacheManagerBuilderCustomizer;
+import org.springframework.boot.autoconfigure.data.redis.LettuceClientConfigurationBuilderCustomizer;
+import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
 import org.springframework.cache.Cache;
 import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.interceptor.CacheErrorHandler;
@@ -32,6 +34,9 @@ import com.fasterxml.jackson.databind.cfg.ConstructorDetector;
 import com.fasterxml.jackson.databind.type.TypeFactory;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
+
+import io.lettuce.core.ClientOptions;
+import io.lettuce.core.SocketOptions;
 
 /**
  * Cache no Redis. Tempo de vida: spring.cache.redis.time-to-live (5 minutos).
@@ -111,6 +116,25 @@ public class CacheConfig implements CachingConfigurer {
                 .setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY)
                 .setVisibility(PropertyAccessor.CREATOR, JsonAutoDetect.Visibility.ANY)
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    }
+
+    /**
+     * Redis fora do ar: os comandos falham NA HORA (e o cache segue direto para o banco),
+     * em vez de cada leitura/gravação esperar o timeout de 2 s. Sem isto, com o Redis
+     * parado, cada consulta com cache levava de 4 a 8 s. A reconexão continua automática.
+     */
+    @Bean
+    public LettuceClientConfigurationBuilderCustomizer redisFalhaRapida(RedisProperties redisProperties) {
+        SocketOptions.Builder socket = SocketOptions.builder();
+        if (redisProperties.getConnectTimeout() != null) {
+            socket.connectTimeout(redisProperties.getConnectTimeout());
+        }
+
+        return builder -> builder.clientOptions(ClientOptions.builder()
+                .socketOptions(socket.build())
+                .autoReconnect(true)
+                .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+                .build());
     }
 
     private static RedisCacheConfiguration configuracao(ObjectMapper json, JavaType tipo, Duration ttl) {

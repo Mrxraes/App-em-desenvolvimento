@@ -16,12 +16,23 @@ x-backend: &backend
     SPRING_DATA_REDIS_HOST: redis
     SPRING_DATA_REDIS_PORT: 6379
 
+  # Só espera na SUBIDA: depois disso, uma queda do banco ou do Redis não derruba o backend
   depends_on:
     postgres:
       condition: service_healthy
     redis:
-      condition: service_started
+      condition: service_healthy
 
+  # Pronto para receber requisições? (Actuator na porta administrativa, só dentro do container)
+  # "unhealthy" só sinaliza o problema: o Docker NÃO reinicia o container por causa disso.
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8081/actuator/health/readiness"]
+    interval: 15s
+    timeout: 5s
+    retries: 3
+    start_period: 60s
+
+  # Reinicia só se o processo Java morrer (não por health check)
   restart: unless-stopped
 
 
@@ -38,6 +49,8 @@ services:
     ports:
       - "80:80"
 
+    # service_started (e não service_healthy) de propósito: se um backend não ficar saudável,
+    # o Nginx sobe mesmo assim e atende com os outros (falhas tratadas no nginx.conf)
     depends_on:
       - backend1
       - backend2
@@ -94,6 +107,12 @@ services:
       - redis_data:/data
 
     command: redis-server --appendonly yes
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
     restart: unless-stopped
 
