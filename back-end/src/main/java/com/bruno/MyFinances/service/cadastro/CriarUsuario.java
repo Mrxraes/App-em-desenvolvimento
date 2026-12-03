@@ -14,35 +14,30 @@ import com.bruno.MyFinances.repository.usuario.UsuarioRepository;
 @Service
 public class CriarUsuario {
 
-    public boolean salvo;
-
     private final UsuarioRepository repositorio;
 
     public CriarUsuario(UsuarioRepository repositorioRecebido) {
         this.repositorio = repositorioRecebido;
     }
 
+    /**
+     * Salva o usuário e devolve se deu certo.
+     * O resultado é devolvido direto (antes ficava num campo da classe, que é uma só
+     * para o servidor inteiro: um cadastro podia ler o resultado de outro).
+     */
     //1implementar o CEP
-    public void criarUser(String nome_primeiro, String email, String senha, BigDecimal salario, LocalDate dataNascimento, String sobrenome, LocalDateTime dateHoraCriado, boolean ativo) {
+    public boolean criarUser(String nome_primeiro, String email, String senha, BigDecimal salario, LocalDate dataNascimento, String sobrenome, LocalDateTime dateHoraCriado, boolean ativo) {
         Usuario criarUser = new Usuario(nome_primeiro, email, senha, salario, dataNascimento, sobrenome, dateHoraCriado, ativo);
-        try 
+        try
         {
             repositorio.save(criarUser);
-            setUserSalvo(true);
-        } 
-        catch (Exception e) 
+            return true;
+        }
+        catch (Exception e)
         {
             e.printStackTrace();
-            setUserSalvo(false);
+            return false;
         }
-    }
-
-    public void setUserSalvo(boolean valor) {
-        this.salvo = valor;
-    }
-
-    public boolean getUserSalvo() {
-        return salvo;
     }
 
 }

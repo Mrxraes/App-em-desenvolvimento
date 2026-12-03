@@ -25,6 +25,7 @@ import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-nat
 import * as Armazenamento from "@/services/armazenamento";
 
 import { useTheme } from "@/context/ThemeContext";
+import { useSessao } from "@/context/SessaoContext";
 import type { Tema } from "@/context/ThemeContext";
 
 
@@ -314,6 +315,8 @@ function Mescla({ id, cores }: { id: string; cores: string[] }) {
 
 export default function DadosPessoais() {
 
+    const { sair } = useSessao();
+
     //////////////////
     // TEMA
     //////////////////
@@ -405,8 +408,6 @@ export default function DadosPessoais() {
         });
 
         const resultado = await response.json();
-
-        console.log(JSON.stringify(resultado) + " Resultado");
 
         if (!response.ok) {
             throw new Error(resultado.mensagem || "Erro ao realizar requisição.");
@@ -514,7 +515,13 @@ export default function DadosPessoais() {
             setConfirmarSenha("");
             setCodigoSenha("");
 
-            setMensagem(resposta.mensagem);
+            // O servidor encerrou todas as sessões (inclusive esta): sai da conta
+            // e volta ao login com o aviso de senha alterada.
+            await sair();
+            router.replace({
+                pathname: "/login",
+                params: { sucessoRedefinicao: "true" },
+            });
 
         } catch (error) {
 

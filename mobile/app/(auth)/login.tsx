@@ -969,12 +969,12 @@ export default function Login() {
         mensagemErro,
         sucessoRedefinicao,
         sucessoCadastro,
-        tokenLogin,
+        codigoLogin,
     } = useLocalSearchParams<{
         mensagemErro?: string;
         sucessoRedefinicao?: string;
         sucessoCadastro?: string;
-        tokenLogin?: string;
+        codigoLogin?: string;
     }>();
 
     // ========================================================
@@ -1100,35 +1100,58 @@ export default function Login() {
     // TOKEN DE LOGIN
     // ========================================================
 
-    const saveTokenLogin = async () => {
-
-        // Só salva se o token for um texto com conteúdo.
-        // Nulo, vazio ou lista de valores são ignorados.
+    // O link de confirmação de e-mail traz só um CÓDIGO de uso único (5 min),
+    // nunca o token de sessão. Aqui ele é trocado pelo token no servidor
+    // (o token vem no corpo da resposta, não na URL). Mesmo fluxo no app e no site.
+    // Devolve true se a sessão foi aberta.
+    const trocarCodigoLogin = async (): Promise<boolean> => {
 
         if (
-            typeof tokenLogin !== 'string' ||
-            tokenLogin.trim() === ''
+            typeof codigoLogin !== 'string' ||
+            codigoLogin.trim() === ''
         ) {
-            return;
+            return false;
         }
 
         try {
 
-            console.log('Token login criado no celular');
-
-            await Armazenamento.setItemAsync(
-                'tokenLogin',
-                tokenLogin
+            const response = await fetch(
+                `${API_URL}/trocarCodigoLogin`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        codigo: codigoLogin
+                    })
+                }
             );
+
+            const resposta = await response.json();
+
+            if (
+                resposta?.sucesso === true &&
+                typeof resposta.token === 'string'
+            ) {
+                // Libera a sessão; o GuardaRotas (app/_layout.tsx) leva para as abas.
+                await entrar(resposta.token);
+                return true;
+            }
+
+            // Código vencido ou já usado: a conta está ativa, basta entrar normalmente.
+            setPopUpMostrar(true);
+            setTitleMostrar('Conta confirmada!');
+            setMensagemMostrar('Sua conta já está ativa. Faça login para continuar.');
+            setSucessoMsg(true);
 
         } catch (error) {
 
-            console.log(
-                'Erro ao salvar token:',
-                error
-            );
+            console.log('Erro ao trocar o código de login');
 
         }
+
+        return false;
 
     };
 
@@ -1143,9 +1166,6 @@ export default function Login() {
             const token = await Armazenamento.getItemAsync(
                 'tokenLogin'
             );
-
-            console.log('Token login tentando verificar');
-            console.log(token);
 
             // Sem token válido, nada é enviado ao servidor.
 
@@ -1178,8 +1198,6 @@ export default function Login() {
 
             const tokenValido = resposta?.tokenValido === true;
 
-            console.log(tokenValido + ' token valido');
-
             if (tokenValido) {
 
                 // Libera a sessão; o GuardaRotas (app/_layout.tsx) leva para as abas.
@@ -1210,15 +1228,19 @@ export default function Login() {
 
         mensagemCadastroSucedido();
 
-        saveTokenLogin();
-
-        getTokenLogin();
+        // Primeiro tenta o código do link; se não houver (ou falhar),
+        // tenta a sessão já salva no aparelho.
+        trocarCodigoLogin().then((entrou) => {
+            if (!entrou) {
+                getTokenLogin();
+            }
+        });
 
     }, [
         mensagemErro,
         sucessoRedefinicao,
         sucessoCadastro,
-        tokenLogin,
+        codigoLogin,
     ]);
 
     // ========================================================

@@ -43,8 +43,6 @@ public class RedefinirSenha {
         boolean sucessoRedefinir = redefinirSenha.redefinirSenha(token, senha1, senha2);
         mensagem = redefinirSenha.getMensagem();
      
-        System.out.println("Mensagem: " + mensagem);
-        System.out.println("Sucesso: " + sucessoRedefinir);
 
         // consultar senha atual do banco e dizer -- SENHA NAO PODE SER IGUAL
 
@@ -57,16 +55,17 @@ public class RedefinirSenha {
     }
 
     
-    private String mensagem;
-    private boolean sucessoEnvio;
-    private String emailFormatado;
-
     @PostMapping("/socilitarRedefinicao")
     public RedefinitionResponse solicitarRedefinicao(@RequestBody RedefinitionRequest request) throws InterruptedException {
-        
 
-        String email = request.getEmail();
-        emailFormatado = email.trim().toLowerCase();
+        // Variáveis locais (antes eram campos do controller, compartilhados por todos os
+        // usuários: uma requisição podia devolver a mensagem/resultado de outra).
+        // E-mail não cadastrado recebe a mesma resposta neutra, sem dizer se ele existe.
+        String mensagem = "Se o e-mail estiver cadastrado, você receberá as instruções.";
+        boolean sucessoEnvio = true;
+
+        String email = request.getEmail() == null ? "" : request.getEmail();
+        String emailFormatado = email.trim().toLowerCase();
 
         validarEmail.validarEmail(emailFormatado);
         boolean condicaoEmail = validarEmail.getValida();

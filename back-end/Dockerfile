@@ -19,7 +19,7 @@ RUN curl --version > /dev/null
 
 COPY --from=build /app/target/*.jar app.jar
 
-# 8080 = API (acessada pelo Nginx) · 8081 = Actuator (só health checks, uso interno)
-EXPOSE 8080 8081
+# 8080 = API (acessada pelo Nginx) · 9090 = Actuator (só health checks, uso interno)
+EXPOSE 8080 9090
 
 ENTRYPOINT ["java", "-jar", "app.jar"]

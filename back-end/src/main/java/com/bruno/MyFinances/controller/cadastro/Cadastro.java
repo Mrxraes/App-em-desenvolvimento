@@ -50,24 +50,11 @@ public class Cadastro {
         this.criarToken = link;
     }
 
-    private String nome_primeiro;
-    private String sobrenome;
-    private String email;
-    private String senha;
-    private String senhaConfirm;
-    private String salario;
-    private String dataNascimento;
-    private BigDecimal salarioBig; 
-    private LocalDate dataNas; 
-    
-    private String espacoRemove;
-    private String espacoRemove1; 
-    private String existeEmail;
-    private boolean sair;
+    // Sem campos com dados de cadastro: este controller é um só para o servidor inteiro,
+    // então tudo de cada requisição fica em variáveis locais do método.
 
     @PostMapping("/cadastro")
     public CadastroResponse Cadastro(@RequestBody CadastroResquest request) throws InterruptedException{
-    sair = false;
     String nome_primeiro = null;
     String sobrenome = null;
     String email = null;
@@ -169,21 +156,12 @@ public class Cadastro {
                         mensagemData = "A data digitada não é válida.";
                     }
                     
-                    System.out.println(validoNome);
-                    System.out.println(validoSobrenome);
-                    System.out.println(validoEmail);
-                    System.out.println(validoSenha);
-                    System.out.println(validoSalario);
 
 
                     if (validoNome && validoSobrenome && validoEmail &&  validoSenha && validoSalario) {
                         String senhaHash = criptografarSenha.criptografiaSenha().encode(senha);
-                        criarUser.criarUser(nome_primeiro, emailFormatado, senhaHash, salarioBig, dataNas, sobrenome, LocalDateTime.now(), false);
-                        System.out.println("Cria cadastro, envia pra pag de espera e começa a etapa de validar email"); // USUARIO clica no link, valida token, se tudo certo da update e manda pro login mostrando sucesso ou falha
+                        cadastroSucedido = criarUser.criarUser(nome_primeiro, emailFormatado, senhaHash, salarioBig, dataNas, sobrenome, LocalDateTime.now(), false);
                         // agr so fazer a pag, redirecionamento, as mensagend so front
-
-                    } else {
-                        System.out.println("Não foi possível concluir o cadastro porque algo deu errado");
                     }
 
                     //Booelan donoEmail = validarEmail.emailAutenticacao(email.trim().toLowerCase(), "cadastro", nome_primeiro);
@@ -200,16 +178,7 @@ public class Cadastro {
         // O cadastro NÃO envia e-mail: responde assim que o usuário é salvo.
         // O e-mail de confirmação é enviado pela tela de espera (emailExiste),
         // que chama POST /api/confirmarCadastro e mostra o andamento do envio.
-        if (criarUser.getUserSalvo()) {
-            cadastroSucedido = true;
-        }
-        
-        System.out.println(mensagemNome);
-        System.out.println(mensagemSobrenome);
-        System.out.println(mensagemEmail);
-        System.out.println(mensagemSenha);
-        System.out.println(mensagemSalario);
-        System.out.println(mensagemData);
+
 
            return new CadastroResponse(validoNome, validoSobrenome, validoEmail, validoSalario, validaData, validoSenha, mensagemNome, mensagemSobrenome, mensagemEmail, mensagemSalario ,mensagemData, mensagemSenha);
 

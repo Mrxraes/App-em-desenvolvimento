@@ -32,9 +32,8 @@ build/
 ### VS Code ###
 .vscode/
 
-### Aplicação do banco de dados ###
-back-end/src/main/resources/application.properties
 node_modules
 
-### Variáveis de ambiente ###
+### Variáveis de ambiente (senhas) ###
+# O application.properties agora vai para o git: as senhas ficam só no .env
 .env

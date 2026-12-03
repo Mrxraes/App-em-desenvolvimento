@@ -8,10 +8,14 @@ x-backend: &backend
   expose:
     - "8080"
 
+  # Segredos vêm do .env da raiz (fora do git); a imagem do back-end não guarda nenhuma senha
   environment:
     SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/myfinances
     SPRING_DATASOURCE_USERNAME: ${DB_USER}
     SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+
+    MAIL_USERNAME: ${MAIL_USERNAME}
+    MAIL_PASSWORD: ${MAIL_PASSWORD}
 
     SPRING_DATA_REDIS_HOST: redis
     SPRING_DATA_REDIS_PORT: 6379
@@ -26,7 +30,7 @@ x-backend: &backend
   # Pronto para receber requisições? (Actuator na porta administrativa, só dentro do container)
   # "unhealthy" só sinaliza o problema: o Docker NÃO reinicia o container por causa disso.
   healthcheck:
-    test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8081/actuator/health/readiness"]
+    test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9090/actuator/health/readiness"]
     interval: 15s
     timeout: 5s
     retries: 3

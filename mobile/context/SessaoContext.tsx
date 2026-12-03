@@ -53,6 +53,28 @@ async function validarNoServidor(token: string): Promise<boolean | null> {
   }
 }
 
+/**
+ * Pede ao servidor para revogar o token (logout). Espera no máximo 5 s:
+ * se o servidor não responder, o app sai do mesmo jeito (o token apagado do
+ * celular não é mais usado e vence sozinho no prazo de 30 dias).
+ */
+async function revogarNoServidor(token: string): Promise<void> {
+  const controle = new AbortController();
+  const limite = setTimeout(() => controle.abort(), 5000);
+  try {
+    await fetch(`${API_URL}/logout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+      signal: controle.signal,
+    });
+  } catch (erro) {
+    console.warn('Não foi possível encerrar a sessão no servidor.', erro);
+  } finally {
+    clearTimeout(limite);
+  }
+}
+
 export function SessaoProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<StatusSessao>('verificando');
   const [token, setToken] = useState<string | null>(null);
@@ -105,6 +127,11 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const sair = useCallback(async () => {
+    // Encerra a sessão no servidor: o token é revogado e deixa de valer na hora.
+    const salvo = await Armazenamento.getItemAsync(CHAVE_TOKEN).catch(() => null);
+    if (salvo) {
+      await revogarNoServidor(salvo);
+    }
     await Armazenamento.deleteItemAsync(CHAVE_TOKEN).catch(() => {});
     setLoginRecente(false);
     setToken(null);

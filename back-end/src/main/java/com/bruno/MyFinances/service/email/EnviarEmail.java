@@ -46,7 +46,7 @@ public class EnviarEmail {
         try {
             this.emailSender.send(mensagem);
         } catch (Exception e) {
-            System.err.println("Falha ao enviar o código de login para " + email + ": " + e.getMessage());
+            System.err.println("Falha ao enviar o código de login: " + e.getMessage());
         }
     }
 
@@ -84,7 +84,7 @@ public class EnviarEmail {
             this.emailSender.send(mensagem);
         } catch (Exception e) {
             // Em segundo plano não há quem receba a exceção: registra e segue.
-            System.err.println("Falha ao enviar o aviso de login para " + email + ": " + e.getMessage());
+            System.err.println("Falha ao enviar o aviso de login: " + e.getMessage());
         }
     }
 

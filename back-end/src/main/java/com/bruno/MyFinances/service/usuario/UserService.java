@@ -481,9 +481,13 @@ public DadosPessoaisResponseStatus confirmarAlteracaoSenha(
             finalidade
     );
 
+    // 7. Encerra todas as sessões do usuário (inclusive esta): com a senha nova,
+    //    todo aparelho precisa entrar de novo. O app faz o logout ao ver o sucesso.
+    tokenLoginRepository.revogarTodasDoUsuario(idUser);
+
     return new DadosPessoaisResponseStatus(
             true,
-            "Senha alterada com sucesso."
+            "Senha alterada com sucesso. Entre novamente com a nova senha."
     );
 }
 

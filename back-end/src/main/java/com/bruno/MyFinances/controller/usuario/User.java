@@ -44,7 +44,6 @@ public class User {
 
         String nome = userService.getNomeUser(request.getToken());
 
-        System.out.println(nome);
 
         return new UserResponse(nome);
     }
@@ -59,7 +58,6 @@ public class User {
             @RequestBody DadosPessoaisRequest request
     ) {
 
-        System.out.println("Cheguei ");
 
         List<Object[]> dados = userService.carregarDadosPessoais(
                 request.getToken()
@@ -142,7 +140,6 @@ public class User {
                 @RequestBody Map<String, String> request
         ) throws MessagingException {
 
-                System.out.println("SOLICITAR");
 
         return userService.solicitarAlteracaoSenha(
                 request.get("token"),
@@ -162,10 +159,7 @@ public class User {
                 @RequestBody Map<String, String> request
         ) {
 
-        System.out.println( request.get("novaSenha") + " NOVA SENHA");
-        System.out.println( request.get("confirmarSenha") + " confirmarSenha");
 
-                System.out.println("CONFIRMAR");
         
 
         return userService.confirmarAlteracaoSenha(

@@ -104,9 +104,14 @@ public class RedirecionamentoRedefinicao {
             UsuarioRepositorio.usuarioAtivo(idUsuario);
 
             if ("true".equals(loginSucedido)) {
-                // Veio do login: já entra direto, com uma sessão nova para esse usuário.
-                String tokenLogin = criarToken.criarTokenLogin(emailDono);
-                return destino.redirecionar(request, "/login?tokenLogin=" + tokenLogin);
+                // Veio do login: já entra direto. O link leva só um código de uso único
+                // (5 min); o app/site troca por uma sessão em POST /api/trocarCodigoLogin.
+                // O token de sessão nunca aparece na URL.
+                String codigoLogin = criarToken.criarCodigoTrocaLogin(emailDono);
+                if (codigoLogin != null) {
+                    return destino.redirecionar(request, "/login?codigoLogin=" + codigoLogin);
+                }
+                // Sem Redis não dá para criar o código: conta ativada, entra pelo login normal.
             }
 
             // Veio do cadastro: volta ao login com a mensagem de sucesso.

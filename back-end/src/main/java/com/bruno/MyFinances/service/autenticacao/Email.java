@@ -18,35 +18,38 @@ public class Email {
 
     }
 
-    private String mensagem;
-    private String mensagemParam;
-    private boolean valida;
-    private String emailExistente;
-    private Boolean perfilAtivo;
+    /**
+     * Resultado da última validação FEITA NESTA REQUISIÇÃO.
+     * Esta classe é uma só para o servidor inteiro: antes o resultado ficava em campos
+     * comuns e, com dois usuários ao mesmo tempo, um podia ler o resultado do outro
+     * (inclusive "perfil ativo"). Cada requisição roda na sua própria thread, então o
+     * ThreadLocal mantém um resultado separado para cada uma, sem mudar quem chama.
+     */
+    private record Resultado(boolean valida, String emailExistente, String mensagem, Boolean perfilAtivo) {}
+
+    private static final ThreadLocal<Resultado> RESULTADO =
+            ThreadLocal.withInitial(() -> new Resultado(false, null, "", null));
 
     public void resultado(boolean valida, String existe, String mensagem, Boolean perfilAtivo) {
-        this.valida = valida;
-        this.emailExistente = existe;
-        this.mensagem = mensagem;
-        this.perfilAtivo = perfilAtivo;
+        RESULTADO.set(new Resultado(valida, existe, mensagem, perfilAtivo));
     }
 
     public boolean getValida() {
-        return valida;
+        return RESULTADO.get().valida();
     }
 
     public String getEmailExiste() {
-        return emailExistente;
+        return RESULTADO.get().emailExistente();
     }
 
     public String getMensagem() {
-        return mensagem;
+        return RESULTADO.get().mensagem();
     }
 
     public boolean getAtivo() {
         // null (nenhuma consulta feita ainda / e-mail inexistente) = não ativo.
         // Antes, devolver null como boolean derrubava a requisição (NullPointerException).
-        return Boolean.TRUE.equals(perfilAtivo);
+        return Boolean.TRUE.equals(RESULTADO.get().perfilAtivo());
     }
 
 
@@ -54,13 +57,13 @@ public class Email {
     {
         boolean espaco = false;
         boolean pontoDpsArroba = false;
-        valida = true;
+        boolean valida = true;
+        String mensagemParam = "";
         int contaArroba = 0;
         
         int indice = email.length() - 1;
 
         String existeEmail = existe.existeEmail(email);
-        System.out.println(existeEmail);
 
         if (!email.isEmpty()) {
             if (email.charAt(0) == '@' || email.charAt(indice) == '@') {
@@ -122,7 +125,7 @@ public class Email {
             mensagemParam = "Email não pode ser nulo";
         }
 
-        perfilAtivo = existe.pegarAtivo(email);
+        Boolean perfilAtivo = existe.pegarAtivo(email);
 
                 resultado(valida, existeEmail, mensagemParam, perfilAtivo);
 }
