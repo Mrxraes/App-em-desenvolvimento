@@ -1,28 +1,60 @@
+# Configuração comum dos 3 backends (cada um é uma cópia do mesmo Spring Boot)
+x-backend: &backend
+  build:
+    context: ./back-end
+    dockerfile: Dockerfile
+
+  # Só visível dentro da rede do Docker: o acesso de fora passa pelo Nginx
+  expose:
+    - "8080"
+
+  environment:
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/myfinances
+    SPRING_DATASOURCE_USERNAME: ${DB_USER}
+    SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+
+    SPRING_DATA_REDIS_HOST: redis
+    SPRING_DATA_REDIS_PORT: 6379
+
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_started
+
+  restart: unless-stopped
+
+
 services:
 
-  backend:
+  # Balanceador de carga: recebe tudo na porta 80 e divide entre os backends
+  nginx:
     build:
-      context: ./back-end
+      context: ./nginx
       dockerfile: Dockerfile
 
-    container_name: myfinances-backend
+    container_name: myfinances-nginx
 
     ports:
-      - "8080:8080"
-
-    environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/myfinances
-      SPRING_DATASOURCE_USERNAME: ${DB_USER}
-      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
-
-      SPRING_DATA_REDIS_HOST: redis
-      SPRING_DATA_REDIS_PORT: 6379
+      - "80:80"
 
     depends_on:
-      postgres:
-        condition: service_healthy
+      - backend1
+      - backend2
+      - backend3
 
     restart: unless-stopped
+
+
+  # 3 backends: até 5 conexões cada com o PostgreSQL (HikariCP) = 15 no total
+  backend1:
+    <<: *backend
+
+  backend2:
+    <<: *backend
+
+  backend3:
+    <<: *backend
 
 
   postgres:
