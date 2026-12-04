@@ -1,0 +1,2 @@
+# Roda antes de o Spring criar os beans: testa a conexão com o banco e explica a falha no log.
+org.springframework.context.ApplicationListener=com.bruno.MyFinances.config.VerificacaoBanco
