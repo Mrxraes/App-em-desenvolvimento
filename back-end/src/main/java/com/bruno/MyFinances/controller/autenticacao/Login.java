@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 
 import jakarta.servlet.http.HttpServletRequest;
+import com.bruno.MyFinances.config.IpCliente;
 import com.bruno.MyFinances.dto.autenticacao.LoginRequest;
 import com.bruno.MyFinances.dto.autenticacao.LoginResponse;
 import com.bruno.MyFinances.dto.autenticacao.ReenviarCodigoRequest;
@@ -64,11 +65,12 @@ public class Login {
     private final Token tokenMethods;
     private final CodigoTemporarioRepository codigoTemporarioRepository;
     private final LimiteTentativasLoginService limiteTentativas;
+    private final IpCliente ipCliente;
 
     public Login(Email validarEmail, EnviarEmail enviarEmail, Password validarSenha, PasswordCripto senhaMatch,
                  UsuarioRepository repositorio, Codigo cod, Token criarToken,
                  CodigoTemporarioRepository codigoTemporarioRepository,
-                 LimiteTentativasLoginService limiteTentativas) {
+                 LimiteTentativasLoginService limiteTentativas, IpCliente ipCliente) {
         this.validarEmail = validarEmail;
         this.enviarEmail = enviarEmail;
         this.validarSenha = validarSenha;
@@ -78,6 +80,7 @@ public class Login {
         this.tokenMethods = criarToken;
         this.codigoTemporarioRepository = codigoTemporarioRepository;
         this.limiteTentativas = limiteTentativas;
+        this.ipCliente = ipCliente;
     }
 
     // =====================================================
@@ -129,7 +132,7 @@ public class Login {
         } else {
             // Falha de verdade (senha errada / e-mail que não corresponde): conta para o limite.
             // Erros de preenchimento (campo vazio, formato) acima NÃO contam.
-            tentativasRestantes = limiteTentativas.registrarFalha(emailFormatado, ipDaRequisicao(http), TipoTentativaLogin.SENHA);
+            tentativasRestantes = limiteTentativas.registrarFalha(emailFormatado, ipCliente.de(http), TipoTentativaLogin.SENHA);
 
             if (tentativasRestantes == 0) {
                 long minutos = LimiteTentativasLoginService.BLOQUEIO.toMinutes();
@@ -183,7 +186,7 @@ public class Login {
         }
 
         if (resultado == Codigo.Resultado.INVALIDO) {
-            int tentativasRestantes = limiteTentativas.registrarFalha(email, ipDaRequisicao(http), TipoTentativaLogin.CODIGO);
+            int tentativasRestantes = limiteTentativas.registrarFalha(email, ipCliente.de(http), TipoTentativaLogin.CODIGO);
 
             if (tentativasRestantes == 0) {
                 long minutos = LimiteTentativasLoginService.BLOQUEIO.toMinutes();
@@ -277,14 +280,5 @@ public class Login {
 
     private static String normalizar(String email) {
         return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
-    }
-
-    /** IP de quem chamou (considera proxy/túnel, que informa o IP original no X-Forwarded-For). */
-    private static String ipDaRequisicao(HttpServletRequest http) {
-        String encaminhado = http.getHeader("X-Forwarded-For");
-        if (encaminhado != null && !encaminhado.isBlank()) {
-            return encaminhado.split(",")[0].trim();
-        }
-        return http.getRemoteAddr();
     }
 }

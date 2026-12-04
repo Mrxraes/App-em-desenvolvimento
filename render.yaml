@@ -1,0 +1,89 @@
+# =====================================================================
+# MyFinances — back-end na Render (plano grátis), criado por "Blueprint".
+#
+#   App/Site ──HTTPS──▶ Render (myfinances-api) ──▶ Neon (PostgreSQL)
+#                                  └──────────────▶ Key Value (Redis, rede interna)
+#
+# Como usar: Render → New → Blueprint → escolher este repositório.
+# A Render lê este arquivo e pede, numa tela, os valores marcados com "sync: false"
+# (segredos e URLs). Esses valores ficam SÓ na Render: nunca neste arquivo nem no git.
+#
+# Passo a passo completo: docs/DEPLOY.md
+# =====================================================================
+
+services:
+
+  # ---------- API (Spring Boot) ----------
+  - type: web
+    name: myfinances-api
+    runtime: docker
+    plan: free
+    # Mesma região do Neon (AWS US East / N. Virginia). Se o seu Neon estiver em
+    # outra região, troque aqui (oregon, ohio, virginia, frankfurt, singapore).
+    region: virginia
+    rootDir: back-end
+    dockerfilePath: ./Dockerfile
+    # Health check da Render: endpoint leve, sem banco (ver controller/saude/Ping.java)
+    healthCheckPath: /api/ping
+    # Só faz novo deploy quando algo do back-end muda (não a cada mudança no mobile)
+    buildFilter:
+      paths:
+        - back-end/**
+    envVars:
+      # --- Banco (Neon). Valores da tela "Connection details" do Neon ---
+      - key: DB_URL            # jdbc:postgresql://<host>/neondb?sslmode=require
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+
+      # --- Redis (Key Value abaixo), pela rede interna da Render ---
+      - key: SPRING_DATA_REDIS_URL
+        fromService:
+          type: keyvalue
+          name: myfinances-redis
+          property: connectionString
+
+      # --- E-mail pela API do Brevo (a Render bloqueia SMTP no plano grátis) ---
+      - key: EMAIL_PROVEDOR
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_REMETENTE   # e-mail de remetente verificado no Brevo
+        sync: false
+
+      # --- Front-end (Vercel). Preencha depois de saber a URL do site ---
+      - key: FRONTEND_URL_WEB  # ex.: https://myfinances.vercel.app
+        sync: false
+      - key: CORS_ORIGENS      # a mesma URL do site (várias: separadas por vírgula)
+        sync: false
+      - key: FRONTEND_URL_APP
+        value: myfinances://
+      # BACKEND_URL_PUBLICA e o keep-alive usam RENDER_EXTERNAL_URL, que a Render preenche sozinha.
+
+      # --- IP do cliente: a Render informa o IP original no X-Forwarded-For ---
+      - key: IP_CLIENTE_CABECALHO
+        value: X-Forwarded-For
+
+      # --- Memória: o plano grátis tem 512 MB e 0,1 CPU ---
+      - key: SERVER_TOMCAT_THREADS_MAX
+        value: "30"
+      - key: JAVA_TOOL_OPTIONS
+        value: >-
+          -Duser.timezone=America/Sao_Paulo
+          -Xms96m -Xmx256m
+          -XX:MaxMetaspaceSize=150m
+          -XX:ReservedCodeCacheSize=48m
+          -Xss512k
+          -XX:+UseSerialGC
+          -XX:TieredStopAtLevel=1
+
+  # ---------- Redis (cache e limites) ----------
+  - type: keyvalue
+    name: myfinances-redis
+    plan: free
+    region: virginia
+    # Lista vazia = só serviços desta conta Render acessam (nada pela internet)
+    ipAllowList: []
+    maxmemoryPolicy: allkeys-lru

@@ -1,0 +1,109 @@
+# =====================================================================
+# MyFinances — PRODUÇÃO no Google Cloud (VM e2-micro, free tier: 1 GB de RAM)
+#
+#   Internet ──HTTPS:443──▶ Caddy ──▶ backend ──▶ Neon (PostgreSQL)
+#                                        └─────▶ Redis (nesta VM)
+#
+# Diferenças para deploy/oracle (VM grande):
+#   - 1 backend só (não cabem 3 em 1 GB) e memória do Java limitada.
+#   - Redis com no máximo 32 MB.
+#   - start_period maior: a e2-micro tem CPU compartilhada e o Spring demora a subir.
+#
+# Antes do primeiro build, crie 2 GB de swap na VM (ver docs/DEPLOY.md):
+# o build do Maven precisa de mais memória do que a VM tem.
+#
+# Uso (na VM, dentro desta pasta):  docker compose up -d --build
+# Segredos: arquivo .env NESTA pasta (modelo: .env.example). Nunca vai para o git.
+# =====================================================================
+
+services:
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: myfinances-caddy
+    ports:
+      - "80:80"     # necessário para o Let's Encrypt e para redirecionar a HTTPS
+      - "443:443"
+    environment:
+      DOMINIO: ${DOMINIO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_dados:/data       # certificados (não perder: o Let's Encrypt limita emissões)
+      - caddy_config:/config
+    depends_on:
+      - backend
+    mem_limit: 64m
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ../../back-end
+      dockerfile: Dockerfile
+    container_name: myfinances-backend
+    expose:
+      - "8080"
+    environment:
+      SPRING_DATASOURCE_URL: ${DB_URL}
+      SPRING_DATASOURCE_USERNAME: ${DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+
+      EMAIL_PROVEDOR: brevo
+      BREVO_API_KEY: ${BREVO_API_KEY}
+      EMAIL_REMETENTE: ${EMAIL_REMETENTE}
+
+      BACKEND_URL_PUBLICA: https://${DOMINIO}
+      FRONTEND_URL_WEB: ${FRONTEND_URL_WEB}
+      FRONTEND_URL_APP: ${FRONTEND_URL_APP:-myfinances://}
+      CORS_ORIGENS: ${CORS_ORIGENS}
+
+      GOOGLE_CLIENT_ID_WEB: ${GOOGLE_CLIENT_ID_WEB:-939799095978-7309r4oj2vdtj5kuql8vi0g4eq1dardu.apps.googleusercontent.com}
+
+      # Menos threads do Tomcat: cada uma reserva memória (padrão 200 é demais para 1 GB)
+      SERVER_TOMCAT_THREADS_MAX: 50
+
+      # Memória do Java sob controle (heap 384 MB + metaspace + código ≈ 600 MB no total)
+      # e horário do Brasil.
+      JAVA_TOOL_OPTIONS: >-
+        -Duser.timezone=America/Sao_Paulo
+        -Xms128m -Xmx384m
+        -XX:MaxMetaspaceSize=160m
+        -XX:ReservedCodeCacheSize=64m
+        -Xss512k
+        -XX:+UseSerialGC
+
+    depends_on:
+      redis:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9090/actuator/health/readiness"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+
+    mem_limit: 700m
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: myfinances-redis
+    command: redis-server --appendonly yes --maxmemory 32mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_dados:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 64m
+    restart: unless-stopped
+
+
+volumes:
+  caddy_dados:
+  caddy_config:
+  redis_dados:

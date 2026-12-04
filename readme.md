@@ -7,7 +7,7 @@ O projeto foi criado para praticar o desenvolvimento de uma aplicação completa
 
 > 🗺️ **Mapa completo do sistema** (mapa mental, fluxos, validações e limitações): [docs/ARQUITETURA.md](docs/ARQUITETURA.md)
 >
-> 🚀 **Deploy gratuito** (Vercel + Oracle Cloud + Neon + Brevo): [docs/DEPLOY.md](docs/DEPLOY.md)
+> 🚀 **Deploy gratuito** (Vercel + Render + Neon + Brevo): [docs/DEPLOY.md](docs/DEPLOY.md)
 >
 > 📈 **Teste de carga e estresse** (k6): [testes/k6/README.md](testes/k6/README.md)
 

@@ -25,6 +25,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public class LimiteRequisicoesConfig implements WebMvcConfigurer {
 
     private final LimiteRequisicoesService limiteRequisicoes;
+    private final IpCliente ipCliente;
     private final boolean ativo;
 
     /**
@@ -32,9 +33,10 @@ public class LimiteRequisicoesConfig implements WebMvcConfigurer {
      * (k6): no Docker Desktop todos os acessos chegam com o mesmo IP, e o limite barraria
      * o próprio teste. Em produção, nunca desligue.
      */
-    public LimiteRequisicoesConfig(LimiteRequisicoesService limiteRequisicoes,
+    public LimiteRequisicoesConfig(LimiteRequisicoesService limiteRequisicoes, IpCliente ipCliente,
             @Value("${app.limite-requisicoes.ativo:true}") boolean ativo) {
         this.limiteRequisicoes = limiteRequisicoes;
+        this.ipCliente = ipCliente;
         this.ativo = ativo;
     }
 
@@ -55,7 +57,7 @@ public class LimiteRequisicoesConfig implements WebMvcConfigurer {
                 }
 
                 LimiteRequisicoesService.Decisao decisao =
-                        limiteRequisicoes.verificar(caminho(request), ipDoCliente(request));
+                        limiteRequisicoes.verificar(caminho(request), ipCliente.de(request));
 
                 if (decisao.permitido()) {
                     return true;
@@ -69,25 +71,13 @@ public class LimiteRequisicoesConfig implements WebMvcConfigurer {
                         + LimiteRequisicoesService.mensagem(decisao.segundosParaLiberar()) + "\"}");
                 return false;
             }
-        }).addPathPatterns("/api/**");
+        }).addPathPatterns("/api/**")
+          // Ping do keep-alive e do health check da Render: chamado o tempo todo e não custa nada
+          .excludePathPatterns("/api/ping");
     }
 
     private static String caminho(HttpServletRequest request) {
         String uri = request.getRequestURI();
         return uri.length() > 1 && uri.endsWith("/") ? uri.substring(0, uri.length() - 1) : uri;
-    }
-
-    /**
-     * IP de quem chamou. Atrás do Nginx vale o X-Real-IP, que o próprio Nginx preenche
-     * com o endereço da conexão (o cliente não consegue forjar). O X-Forwarded-For NÃO
-     * é usado aqui: o cliente pode inventar valores nele para escapar do limite.
-     * Rodando pela IDE (sem Nginx), vale o endereço da conexão.
-     */
-    private static String ipDoCliente(HttpServletRequest request) {
-        String realIp = request.getHeader("X-Real-IP");
-        String ip = realIp != null && !realIp.isBlank() ? realIp.trim() : request.getRemoteAddr();
-        // Só caracteres de IP (v4/v6), no máximo 45: evita chaves estranhas no Redis
-        String limpo = ip.replaceAll("[^0-9a-fA-F:.]", "");
-        return limpo.length() > 45 ? limpo.substring(0, 45) : limpo;
     }
 }
