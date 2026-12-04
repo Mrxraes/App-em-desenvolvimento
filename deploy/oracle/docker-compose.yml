@@ -1,0 +1,110 @@
+# =====================================================================
+# MyFinances — PRODUÇÃO na Oracle Cloud (VM Always Free, Ampere A1 / ARM)
+#
+#   Internet ──HTTPS:443──▶ Caddy ──▶ backend1 | backend2 | backend3 ──▶ Neon (PostgreSQL)
+#                                              └──────────────▶ Redis (nesta VM)
+#
+# Diferenças para o docker-compose.yml da raiz (desenvolvimento):
+#   - Sem PostgreSQL local: o banco é o Neon (DB_URL no .env).
+#   - Caddy no lugar do Nginx: HTTPS automático (Let's Encrypt) + balanceamento.
+#   - Nenhuma porta de banco/Redis publicada: só 80 e 443 ficam abertas.
+#   - E-mail pela API do Brevo (a nuvem pode bloquear SMTP).
+#
+# Uso (na VM, dentro desta pasta):  docker compose up -d --build
+# Segredos: arquivo .env NESTA pasta (modelo: .env.example). Nunca vai para o git.
+# =====================================================================
+
+x-backend: &backend
+  build:
+    context: ../../back-end
+    dockerfile: Dockerfile
+
+  expose:
+    - "8080"
+
+  environment:
+    SPRING_DATASOURCE_URL: ${DB_URL}
+    SPRING_DATASOURCE_USERNAME: ${DB_USER}
+    SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+
+    SPRING_DATA_REDIS_HOST: redis
+    SPRING_DATA_REDIS_PORT: 6379
+
+    EMAIL_PROVEDOR: brevo
+    BREVO_API_KEY: ${BREVO_API_KEY}
+    EMAIL_REMETENTE: ${EMAIL_REMETENTE}
+
+    BACKEND_URL_PUBLICA: https://${DOMINIO}
+    FRONTEND_URL_WEB: ${FRONTEND_URL_WEB}
+    FRONTEND_URL_APP: ${FRONTEND_URL_APP:-myfinances://}
+    CORS_ORIGENS: ${CORS_ORIGENS}
+
+    GOOGLE_CLIENT_ID_WEB: ${GOOGLE_CLIENT_ID_WEB:-939799095978-7309r4oj2vdtj5kuql8vi0g4eq1dardu.apps.googleusercontent.com}
+
+    # Horário do Brasil no Java (e, por consequência, nas sessões com o banco)
+    JAVA_TOOL_OPTIONS: -Duser.timezone=America/Sao_Paulo -XX:MaxRAMPercentage=60
+
+  depends_on:
+    redis:
+      condition: service_healthy
+
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9090/actuator/health/readiness"]
+    interval: 15s
+    timeout: 5s
+    retries: 3
+    start_period: 90s
+
+  # Limite de memória por backend (a VM gratuita tem até 24 GB; sobra bastante)
+  mem_limit: 1g
+
+  restart: unless-stopped
+
+
+services:
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: myfinances-caddy
+    ports:
+      - "80:80"     # necessário para o Let's Encrypt e para redirecionar a HTTPS
+      - "443:443"
+    environment:
+      DOMINIO: ${DOMINIO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_dados:/data       # certificados (não perder: o Let's Encrypt limita emissões)
+      - caddy_config:/config
+    depends_on:
+      - backend1
+      - backend2
+      - backend3
+    restart: unless-stopped
+
+  backend1:
+    <<: *backend
+
+  backend2:
+    <<: *backend
+
+  backend3:
+    <<: *backend
+
+  redis:
+    image: redis:7-alpine
+    container_name: myfinances-redis
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_dados:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+
+volumes:
+  caddy_dados:
+  caddy_config:
+  redis_dados:

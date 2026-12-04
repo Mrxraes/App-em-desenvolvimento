@@ -2,6 +2,7 @@ package com.bruno.MyFinances.config;
 
 import java.nio.charset.StandardCharsets;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,13 +25,25 @@ import jakarta.servlet.http.HttpServletResponse;
 public class LimiteRequisicoesConfig implements WebMvcConfigurer {
 
     private final LimiteRequisicoesService limiteRequisicoes;
+    private final boolean ativo;
 
-    public LimiteRequisicoesConfig(LimiteRequisicoesService limiteRequisicoes) {
+    /**
+     * app.limite-requisicoes.ativo (padrão true). Só deve ser false em TESTE DE CARGA local
+     * (k6): no Docker Desktop todos os acessos chegam com o mesmo IP, e o limite barraria
+     * o próprio teste. Em produção, nunca desligue.
+     */
+    public LimiteRequisicoesConfig(LimiteRequisicoesService limiteRequisicoes,
+            @Value("${app.limite-requisicoes.ativo:true}") boolean ativo) {
         this.limiteRequisicoes = limiteRequisicoes;
+        this.ativo = ativo;
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        if (!ativo) {
+            System.out.println("ATENÇÃO: limite de requisições DESLIGADO (app.limite-requisicoes.ativo=false). Use só em teste de carga.");
+            return;
+        }
         registry.addInterceptor(new HandlerInterceptor() {
             @Override
             public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)

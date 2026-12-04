@@ -6,6 +6,10 @@ O usuário registra entradas e saídas, acompanha o saldo do mês, analisa relat
 O projeto foi criado para praticar o desenvolvimento de uma aplicação completa: do cadastro e autenticação de usuários com confirmação por e-mail, passando pela integração com banco de dados, até uma interface mobile com temas e animações.
 
 > 🗺️ **Mapa completo do sistema** (mapa mental, fluxos, validações e limitações): [docs/ARQUITETURA.md](docs/ARQUITETURA.md)
+>
+> 🚀 **Deploy gratuito** (Vercel + Oracle Cloud + Neon + Brevo): [docs/DEPLOY.md](docs/DEPLOY.md)
+>
+> 📈 **Teste de carga e estresse** (k6): [testes/k6/README.md](testes/k6/README.md)
 
 ---
 

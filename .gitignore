@@ -37,3 +37,6 @@ node_modules
 ### Variáveis de ambiente (senhas) ###
 # O application.properties agora vai para o git: as senhas ficam só no .env
 .env
+
+### Resultados do teste de carga (k6) ###
+testes/k6/resultados/

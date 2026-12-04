@@ -20,6 +20,9 @@ x-backend: &backend
     SPRING_DATA_REDIS_HOST: redis
     SPRING_DATA_REDIS_PORT: 6379
 
+    # Limite de requisições por IP. Só "false" em teste de carga local (k6); padrão: ligado
+    APP_LIMITE_REQUISICOES_ATIVO: ${LIMITE_REQUISICOES_ATIVO:-true}
+
   # Só espera na SUBIDA: depois disso, uma queda do banco ou do Redis não derruba o backend
   depends_on:
     postgres:

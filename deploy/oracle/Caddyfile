@@ -1,0 +1,47 @@
+# MyFinances — porta de entrada em produção (Caddy)
+# - HTTPS automático: o Caddy pede e renova o certificado do Let's Encrypt para {$DOMINIO}.
+# - Balanceia entre os 3 backends e tenta outro se um falhar.
+# - Só repassa a API; o /actuator (health checks) não sai da VM.
+
+{$DOMINIO} {
+	encode gzip
+
+	# Health checks ficam só dentro do Docker
+	respond /actuator* 404
+
+	reverse_proxy backend1:8080 backend2:8080 backend3:8080 {
+		lb_policy round_robin
+		# Se um backend falhar, tenta outro por até 5 s
+		lb_try_duration 5s
+		lb_try_interval 250ms
+
+		# Verificação ativa: só manda tráfego para backend "pronto" (readiness, porta 9090)
+		health_uri /actuator/health/readiness
+		health_port 9090
+		health_interval 10s
+		health_timeout 3s
+
+		# IP real de quem chamou: o back-end usa X-Real-IP no limite de requisições.
+		# Sobrescreve qualquer valor que o cliente tenha mandado (não dá para forjar).
+		header_up X-Real-IP {remote_host}
+	}
+
+	# Cabeçalhos de segurança básicos
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	log {
+		# Sem query string no log: os links do e-mail levam tokens na URL
+		format filter {
+			request>uri query {
+				delete token
+				delete codigoLogin
+			}
+		}
+	}
+}
