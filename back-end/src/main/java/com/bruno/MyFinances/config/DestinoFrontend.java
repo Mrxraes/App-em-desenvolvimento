@@ -33,6 +33,10 @@ public class DestinoFrontend {
             @Value("${app.frontend.url-web:http://localhost:8081}") String urlWeb) {
         this.urlApp = semBarraNoFim(urlApp);
         this.urlWeb = semBarraNoFim(urlWeb);
+
+        // Diagnóstico: mostra no log os endereços em uso (entre colchetes, para
+        // aparecer qualquer caractere sobrando). Não são dados sensíveis.
+        System.out.println("Links do e-mail -> web: [" + this.urlWeb + "] | app: [" + this.urlApp + "]");
     }
 
     /** true se o link foi aberto num celular ou tablet. */
@@ -50,9 +54,10 @@ public class DestinoFrontend {
         return "redirect:" + base + caminho;
     }
 
-    // trim(): um espaço colado por engano na variável de ambiente virava "%20" no link
+    // URL nunca tem espaço: remove QUALQUER espaço (inclusive invisíveis, como o
+    // espaço "não separável"), em qualquer posição. Um espaço virava "%20" no link.
     private static String semBarraNoFim(String url) {
-        String limpa = url == null ? "" : url.trim();
+        String limpa = url == null ? "" : url.replaceAll("[\\s\\p{Z}\\u200B\\uFEFF]", "");
         return limpa.endsWith("/") ? limpa.substring(0, limpa.length() - 1) : limpa;
     }
 }
