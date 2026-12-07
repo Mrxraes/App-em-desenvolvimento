@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import BarraNavegacao from '@/components/BarraNavegacao';
 import { useDesktop } from '@/hooks/use-desktop';
 import { DataProvider } from '../../context/DataContext';
+import { AssistenteProvider } from '@/context/AssistenteContext';
 import {
   ThemeProvider,
   useTheme,
@@ -24,14 +25,15 @@ function TabsContent() {
 
   return (
     <DataProvider>
+      <AssistenteProvider>
       <Tabs
         // Barra personalizada: no celular, pílula flutuante embaixo com botão central;
-        // no computador, menu lateral à esquerda.
+        // no computador, barra superior com o menu e o assistente.
         tabBar={(props) => <BarraNavegacao {...props} />}
         screenOptions={{
           headerShown: false,
           animation: 'fade',
-          tabBarPosition: desktop ? 'left' : 'bottom',
+          tabBarPosition: desktop ? 'top' : 'bottom',
 
           // Cores dos ícones e textos
           tabBarActiveTintColor: Colors.primary,
@@ -135,6 +137,7 @@ function TabsContent() {
         />
 
       </Tabs>
+      </AssistenteProvider>
     </DataProvider>
   );
 }

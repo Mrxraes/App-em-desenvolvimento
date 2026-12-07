@@ -1,24 +1,23 @@
 import { API_BASE_URL as API_URL } from '@/constants/api';
 import { useTheme } from '../../context/ThemeContext';
-import type { Tema } from '../../context/ThemeContext';
 import { useSessao } from '../../context/SessaoContext';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
+import { LinearGradient as Degrade } from 'expo-linear-gradient';
 import {
+  ComponentProps,
   ReactNode,
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
   Animated,
-  Dimensions,
   Easing,
   Platform,
   Pressable,
@@ -26,34 +25,28 @@ import {
   StyleProp,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
-import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import SeletorData from '@/components/SeletorData';
 import { useFonts } from '@expo-google-fonts/poppins';
 import { useData } from '../../context/DataContext';
-import ChatFinanceiro from '../../components/ChatFinanceiro';
+import { useAssistente } from '../../context/AssistenteContext';
 import NumeroAnimado from '../../components/NumeroAnimado';
 import IconeCategoria from '../../components/IconeCategoria';
+import BotaoAssistente from '../../components/design/BotaoAssistente';
+import Entrada from '../../components/design/Entrada';
+import Mescla from '../../components/design/Mescla';
+import { comAlfa, criarPaleta, type Paleta } from '../../components/design/paleta';
+import { FONTE, LARGURA_CONTEUDO } from '../../components/design/tokens';
+import { useLayout, type TipoLayout } from '../../hooks/use-layout';
 import { corDoGrupo, iconeDoGrupo, type NomeIcone } from '../../services/categorias';
 import { infoDispositivo } from '../../services/dispositivo';
 
 
 /* ───────────────────────── TIPOS ───────────────────────── */
-type CoresTema = {
-  primary: string;
-  primaryDark: string;
-  background: string;
-  surface: string;
-  text: string;
-  textSecondary: string;
-  border: string;
-  success: string;
-  error: string;
-};
-
 type Movimentacao = {
   data: string;
   valor: string | number;
@@ -76,227 +69,6 @@ type ResumoFinanceiro = {
   porcentagemGastos?: string | number | null;
 };
 
-/* ───────────────────────── UTILITÁRIOS DE COR ───────────────────────── */
-function paraRgb(cor: string): [number, number, number] | null {
-  const c = (cor ?? '').trim();
-  if (c.startsWith('#')) {
-    let h = c.slice(1);
-    if (h.length === 3 || h.length === 4) h = h.split('').map((x) => x + x).join('');
-    if (h.length >= 6) {
-      const n = parseInt(h.slice(0, 6), 16);
-      if (!Number.isNaN(n)) return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-    }
-    return null;
-  }
-  const m = c.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-}
-
-function comAlfa(cor: string, alfa: number): string {
-  const rgb = paraRgb(cor);
-  return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alfa})` : cor;
-}
-
-/** Luminância relativa (WCAG), de 0 (preto) a 1 (branco). */
-function luminanciaRelativa(cor: string): number {
-  const rgb = paraRgb(cor);
-  if (!rgb) return 0;
-  const [r, g, b] = rgb.map((v) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** Razão de contraste (WCAG) entre duas cores: de 1 (igual) a 21 (preto x branco). */
-function contraste(a: string, b: string): number {
-  const la = luminanciaRelativa(a);
-  const lb = luminanciaRelativa(b);
-  const [claro, escuro] = la > lb ? [la, lb] : [lb, la];
-  return (claro + 0.05) / (escuro + 0.05);
-}
-
-function misturar(a: string, b: string, t: number): string {
-  const ra = paraRgb(a);
-  const rb = paraRgb(b);
-  if (!ra || !rb) return a;
-  const m = ra.map((v, i) => Math.round(v + (rb[i] - v) * t));
-  return `rgb(${m[0]},${m[1]},${m[2]})`;
-}
-
-/**
- * Se `cor` não for legível sobre os fundos informados, aproxima-a da cor de
- * referência (o texto do tema) aos poucos, até atingir o contraste mínimo.
- */
-function garantirContraste(cor: string, fundos: string[], minimo: number, referencia: string): string {
-  const ok = (c: string) => fundos.every((f) => contraste(c, f) >= minimo);
-  if (ok(cor)) return cor;
-  for (let t = 0.15; t <= 1.0001; t += 0.15) {
-    const candidata = misturar(cor, referencia, t);
-    if (ok(candidata)) return candidata;
-  }
-  return referencia;
-}
-
-/* ───────────────────────── VALIDAÇÃO DO TEMA ───────────────────────── */
-const CORES_PADRAO: CoresTema = {
-  primary: '#6366F1',
-  primaryDark: '#4F46E5',
-  background: '#0B0A1A',
-  surface: '#15132B',
-  text: '#FFFFFF',
-  textSecondary: '#A8A4C8',
-  border: '#2A2745',
-  success: '#34D399',
-  error: '#F87171',
-};
-
-/**
- * Garante que todas as chaves do tema existam e estejam em formato que a tela entende
- * (#RGB, #RRGGBB, rgb() ou rgba()). Chave inválida usa um valor padrão e avisa no console.
- */
-function normalizarCores(bruto: Partial<CoresTema> | undefined): CoresTema {
-  const resultado: CoresTema = { ...CORES_PADRAO };
-  (Object.keys(CORES_PADRAO) as (keyof CoresTema)[]).forEach((chave) => {
-    const valor = bruto?.[chave];
-    if (typeof valor === 'string' && paraRgb(valor)) {
-      resultado[chave] = valor;
-    } else if (__DEV__) {
-      console.warn(
-        `[HomeScreen] Cor "${chave}" ausente ou em formato não suportado (use #RRGGBB ou rgb()). Usando valor padrão.`,
-      );
-    }
-  });
-  return resultado;
-}
-
-/* ───────────────────────── PALETA DERIVADA DO TEMA ───────────────────────── */
-/** Cores extras que só o tema "colorido" (RainbowColors) possui. */
-type Espectro = { violet: string; cyan: string; emerald: string; amber: string; coral: string; pink: string };
-
-const ESPECTRO_PADRAO: Espectro = {
-  violet: '#8B5CF6',
-  cyan: '#06B6D4',
-  emerald: '#10B981',
-  amber: '#F59E0B',
-  coral: '#F43F5E',
-  pink: '#EC4899',
-};
-
-/**
- * Recebe o NOME do tema escolhido pelo usuário ('claro' | 'escuro' | 'colorido') e as cores dele.
- *
- * - O nome decide a identidade: no 'colorido' entram as cores extras (violet, cyan, emerald...).
- * - A luminância garante legibilidade: "escuro" aqui significa texto mais claro que o fundo
- *   (cartões translúcidos e brilho); caso contrário, cartões sólidos com borda fina e sombra leve.
- * - Textos e cores de destaque passam por checagem de contraste e são ajustados se ficarem apagados.
- */
-function criarPaleta(bruto: CoresTema & Partial<Espectro> & { warning?: string }, tema: Tema) {
-  const base = normalizarCores(bruto);
-  const fundo = base.background;
-  const escuro = luminanciaRelativa(base.text) > luminanciaRelativa(fundo);
-  const colorido = tema === 'colorido';
-
-  // Cartões sólidos (tema claro/colorido) também servem de fundo para o texto.
-  const fundosDeTexto = escuro ? [fundo] : [fundo, base.surface];
-
-  const texto =
-    contraste(base.text, fundo) >= 4.5
-      ? base.text
-      : contraste('#FFFFFF', fundo) >= contraste('#000000', fundo)
-        ? '#FFFFFF'
-        : '#000000';
-
-  const textoSuave = garantirContraste(base.textSecondary, fundosDeTexto, 4.5, texto);
-  const textoFraco = garantirContraste(base.textSecondary, fundosDeTexto, 3.2, texto);
-  const primaria = garantirContraste(base.primary, fundosDeTexto, 3, texto);
-  const verde = garantirContraste(base.success, fundosDeTexto, 3, texto);
-  const vermelho = garantirContraste(base.error, fundosDeTexto, 3, texto);
-  // Amarelo de "atenção" vem do tema (Colors.warning) e é usado como está, sem misturar
-  // com o texto (a mistura deixava o tom apagado nos temas claros).
-  const alertaTema = typeof bruto?.warning === 'string' && paraRgb(bruto.warning) ? bruto.warning : null;
-  const amarelo = alertaTema ?? '#FBBF24';
-
-  // Espectro do tema colorido (com valores padrão se alguma cor faltar).
-  const cores = {} as Espectro;
-  (Object.keys(ESPECTRO_PADRAO) as (keyof Espectro)[]).forEach((chave) => {
-    const valor = bruto?.[chave];
-    const valida = typeof valor === 'string' && paraRgb(valor) ? valor : null;
-    if (colorido && !valida && __DEV__) {
-      console.warn(`[HomeScreen] Tema colorido sem a cor "${chave}". Usando valor padrão.`);
-    }
-    cores[chave] = garantirContraste(valida ?? ESPECTRO_PADRAO[chave], fundosDeTexto, 2.4, texto);
-  });
-  const espectro = [cores.violet, cores.cyan, cores.emerald, cores.amber, cores.coral, cores.pink];
-
-  // Se a cor primária quase não se distingue do fundo, o brilho usa a cor do texto.
-  const corBrilho = contraste(primaria, fundo) >= 1.6 ? primaria : texto;
-
-  // Manchas de luz do fundo: uma só cor nos temas claro/escuro; várias no colorido.
-  const blobs = colorido
-    ? [
-        { cor: cores.violet, cx: '58%', cy: '22%', rx: '80%', ry: '38%', op: 0.26 },
-        { cor: cores.cyan, cx: '0%', cy: '44%', rx: '62%', ry: '28%', op: 0.18 },
-        { cor: cores.pink, cx: '100%', cy: '12%', rx: '58%', ry: '26%', op: 0.18 },
-      ]
-    : [
-        { cor: corBrilho, cx: '58%', cy: '30%', rx: '80%', ry: '46%', op: escuro ? 0.5 : 0.1 },
-        { cor: corBrilho, cx: '8%', cy: '6%', rx: '60%', ry: '28%', op: escuro ? 0.3 : 0.06 },
-      ];
-
-  const bordaClara = contraste(base.border, base.surface) >= 1.1 ? base.border : comAlfa(texto, 0.14);
-
-  if (__DEV__) {
-    console.log('[HomeScreen] Tema aplicado:', {
-      tema,
-      textoClaroSobreFundoEscuro: escuro,
-      contrasteTexto: Number(contraste(texto, fundo).toFixed(1)),
-      contrastePrimaria: Number(contraste(primaria, fundo).toFixed(1)),
-    });
-  }
-
-  return {
-    tema,
-    colorido,
-    escuro,
-    fundoBase: fundo,
-    texto,
-    textoSuave,
-    textoFraco,
-    divisor: comAlfa(texto, escuro ? 0.12 : 0.1),
-    botaoSuave: comAlfa(texto, 0.07),
-    trilho: comAlfa(texto, escuro ? 0.12 : 0.09),
-
-    cartaoFundo: escuro ? comAlfa(texto, 0.06) : base.surface,
-    cartaoBorda: escuro ? comAlfa(texto, 0.12) : bordaClara,
-
-    primaria,
-    primariaFundo: comAlfa(primaria, 0.16),
-
-    verde,
-    verdeFundo: comAlfa(verde, 0.14),
-    vermelho,
-    vermelhoFundo: comAlfa(vermelho, 0.14),
-    amarelo,
-
-    cores,
-    espectro,
-    blobs,
-    corBrilho,
-    corTransacoes: colorido ? cores.cyan : primaria,
-    corRelatorios: colorido ? cores.violet : primaria,
-
-    // Degradês discretos usados só no tema colorido.
-    mesclaEspectro: espectro,
-    mesclaResumo: [cores.emerald, cores.cyan, cores.coral],
-
-    // Números grandes: fino quando há contraste de sobra; mais firme nos demais casos.
-    fonteNumero: escuro && contraste(texto, fundo) >= 7 ? 'PlusJakartaExtraLight' : 'PlusJakartaMedium',
-  };
-}
-
-type Paleta = ReturnType<typeof criarPaleta>;
-
 /** Cor do ícone de cada movimentação. No tema colorido cada categoria ganha uma cor do espectro. */
 function corCategoria(movimento: Movimentacao, P: Paleta): string {
   const semantica = movimento.tabela === 'entrada' ? P.verde : P.vermelho;
@@ -316,7 +88,7 @@ function corCategoria(movimento: Movimentacao, P: Paleta): string {
   }
 }
 
-type Visual = { P: Paleta; styles: ReturnType<typeof criarEstilos> };
+type Visual = { P: Paleta; styles: ReturnType<typeof criarEstilos>; tipo: TipoLayout };
 const VisualContext = createContext<Visual | null>(null);
 
 function useVisual(): Visual {
@@ -401,17 +173,17 @@ function obterIconeMovimentacao(movimento: Movimentacao): keyof typeof Ionicons.
   }
 }
 
-/** Entrada subindo = bom (verde). Saída subindo = ruim (vermelho). */
-function obterEstiloVariacao(porcentagem: string, tipo: 'entrada' | 'saida', P: Paleta) {
+/**
+ * Entrada subindo = bom. Saída subindo = ruim.
+ * `bom` é null quando não houve variação.
+ */
+function obterVariacao(porcentagem: string, tipo: 'entrada' | 'saida') {
   const valor = Number(porcentagem.replace('%', '').replace(',', '.'));
-
   if (!Number.isFinite(valor) || valor === 0) {
-    return { cor: P.textoSuave, icone: 'remove-outline' as const };
+    return { bom: null as boolean | null, icone: 'remove-outline' as const };
   }
-
-  const bom = tipo === 'entrada' ? valor > 0 : valor < 0;
   return {
-    cor: bom ? P.verde : P.vermelho,
+    bom: tipo === 'entrada' ? valor > 0 : valor < 0,
     icone: valor > 0 ? ('arrow-up' as const) : ('arrow-down' as const),
   };
 }
@@ -419,17 +191,22 @@ function obterEstiloVariacao(porcentagem: string, tipo: 'entrada' | 'saida', P: 
 /** Usa o relógio do celular: madrugada e noite = boa noite. */
 function saudacaoPorHorario(): string {
   const hora = new Date().getHours();
-  if (hora < 5) return 'Boa noite,';
-  if (hora < 12) return 'Bom dia,';
-  if (hora < 18) return 'Boa tarde,';
-  return 'Boa noite,';
+  if (hora < 5) return 'Boa noite';
+  if (hora < 12) return 'Bom dia';
+  if (hora < 18) return 'Boa tarde';
+  return 'Boa noite';
+}
+
+function nomeDoMes(data: Date): string {
+  const texto = data.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
 }
 
 /* ───────────────────────── FUNDO: BRILHO SUAVE ───────────────────────── */
 function FundoBrilho() {
   const { P } = useVisual();
-  const { width } = Dimensions.get('window');
-  const respiro = useRef(new Animated.Value(0)).current;
+  const { width } = useWindowDimensions();
+  const [respiro] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -472,49 +249,32 @@ function Cartao({ children, style }: { children: ReactNode; style?: StyleProp<Vi
   return <View style={[styles.cartao, style]}>{children}</View>;
 }
 
-/* ───────────────────────── MESCLA (degradê discreto do tema colorido) ───────────────────────── */
-/**
- * Degradê que preenche o elemento pai (que deve ter overflow: 'hidden' e borderRadius).
- * Só use quando P.colorido for verdadeiro. O `id` precisa ser único para cada degradê na tela.
- */
-function Mescla({
-  id,
-  cores,
-  opacidade = 1,
-  direcao = 'diagonal',
-}: {
-  id: string;
-  cores: string[];
-  opacidade?: number;
-  direcao?: 'horizontal' | 'diagonal';
-}) {
+function TituloCartao({ titulo, subtitulo, acao }: { titulo: string; subtitulo?: string; acao?: ReactNode }) {
+  const { styles } = useVisual();
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <Svg width="100%" height="100%">
-        <Defs>
-          <LinearGradient id={id} x1="0" y1="0" x2="1" y2={direcao === 'diagonal' ? '1' : '0'}>
-            {cores.map((cor, i) => (
-              <Stop
-                key={i}
-                offset={cores.length > 1 ? i / (cores.length - 1) : 0}
-                stopColor={cor}
-                stopOpacity={opacidade}
-              />
-            ))}
-          </LinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
-      </Svg>
+    <View style={styles.cartaoCabecalho}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.cartaoTitulo}>{titulo}</Text>
+        {subtitulo ? <Text style={styles.cartaoSubtitulo}>{subtitulo}</Text> : null}
+      </View>
+      {acao}
     </View>
   );
 }
 
 /* ───────────────────────── ANEL COM PONTO DE LUZ ───────────────────────── */
-const CirculoAnimado = Animated.createAnimatedComponent(Circle);
+/**
+ * Na web, o Animated repassa `collapsable={false}` ao componente animado, e o SVG o
+ * transforma num atributo HTML inválido (aviso no console). Aqui ele é descartado.
+ */
+function CirculoWeb({ collapsable: _ignorado, ...props }: ComponentProps<typeof Circle> & { collapsable?: boolean }) {
+  return <Circle {...props} />;
+}
+const CirculoAnimado = Animated.createAnimatedComponent(Platform.OS === 'web' ? CirculoWeb : Circle);
 
 /**
  * Gira um elemento do SVG em volta de (cx, cy).
- * - Celular: rotation + origin (como sempre foi).
+ * - Celular: rotation + origin.
  * - Web: o react-native-svg converte `origin` no atributo "transform-origin", que o React
  *   rejeita; então usamos o transform padrão do SVG, rotate(ângulo cx cy), que faz o mesmo giro.
  */
@@ -549,11 +309,13 @@ function AnelLuz({
 }) {
   const { P, styles } = useVisual();
   const centro = tamanho / 2;
-  const raio = (tamanho - espessura - 20) / 2; // sobra espaço para o brilho
+  const folga = Math.round(tamanho * 0.085); // espaço para o brilho
+  const raio = (tamanho - espessura - folga) / 2;
   const circunferencia = 2 * Math.PI * raio;
   const fracaoSegura = Math.min(Math.max(fracao, 0), 1);
   const temArco = fracaoSegura > 0.001;
   const total = Math.max(fracaoSegura * circunferencia, 0.5);
+  const escala = tamanho / 236;
 
   const n = Math.max(cores.length, 1);
   const pecas = cores.map((cor, i) => ({
@@ -596,7 +358,7 @@ function AnelLuz({
                 cy={centro}
                 r={raio}
                 stroke={p.cor}
-                strokeWidth={espessura + 16}
+                strokeWidth={espessura + 16 * escala}
                 strokeLinecap={p.ponta}
                 fill="none"
                 opacity={intensidadeBrilho}
@@ -637,15 +399,15 @@ function AnelLuz({
           style={[StyleSheet.absoluteFill, { opacity: visivelPonto, transform: [{ rotate: giro }] }]}
         >
           <Svg width={tamanho} height={tamanho}>
-            <Circle cx={centro} cy={centro - raio} r={17} fill={corPonto} opacity={P.escuro ? 0.3 : 0.2} />
-            <Circle cx={centro} cy={centro - raio} r={8} fill="#FFFFFF" stroke={corPonto} strokeWidth={3} />
+            <Circle cx={centro} cy={centro - raio} r={17 * escala} fill={corPonto} opacity={P.escuro ? 0.3 : 0.2} />
+            <Circle cx={centro} cy={centro - raio} r={Math.max(5, 8 * escala)} fill="#FFFFFF" stroke={corPonto} strokeWidth={3} />
           </Svg>
         </Animated.View>
       )}
 
-      <Animated.View style={[styles.anelCentro, { opacity: temArco ? opacidadeCentro : 1 }]}>
-        <Text style={styles.anelTitulo}>{titulo}</Text>
-        <Text style={styles.anelTexto}>{texto}</Text>
+      <Animated.View style={[styles.anelCentro, { width: tamanho * 0.6, opacity: temArco ? opacidadeCentro : 1 }]}>
+        <Text style={[styles.anelTitulo, { fontSize: Math.round(46 * escala) }]}>{titulo}</Text>
+        <Text style={[styles.anelTexto, { fontSize: escala < 0.7 ? 11 : 13 }]}>{texto}</Text>
       </Animated.View>
     </View>
   );
@@ -656,10 +418,14 @@ export default function HomeScreen() {
   // `Colors` precisa vir daqui para a tela acompanhar a paleta escolhida pelo usuário.
   const { tema, Colors, carregarTema, carregando: carregandoTema } = useTheme();
   const { data, setData } = useData();
+  const { abrirAssistente } = useAssistente();
+  const { tipo } = useLayout();
+  const desktop = tipo === 'desktop';
+  const celular = tipo === 'celular';
 
   const P = useMemo(() => criarPaleta(Colors, tema), [Colors, tema]);
-  const styles = useMemo(() => criarEstilos(P), [P]);
-  const visual = useMemo(() => ({ P, styles }), [P, styles]);
+  const styles = useMemo(() => criarEstilos(P, tipo), [P, tipo]);
+  const visual = useMemo(() => ({ P, styles, tipo }), [P, styles, tipo]);
 
   // O token vem só da sessão (memória + armazenamento seguro), nunca da URL.
   const sessao = useSessao();
@@ -678,10 +444,9 @@ export default function HomeScreen() {
   const [ocultarValores, setOcultarValores] = useState(false);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
-  const [chatAberto, setChatAberto] = useState(false);
 
   // 0 → 1: quanto do anel já foi desenhado.
-  const progresso = useRef(new Animated.Value(0)).current;
+  const [progresso] = useState(() => new Animated.Value(0));
   const [tick, setTick] = useState(0);
 
   const [fontsLoaded] = useFonts({
@@ -872,19 +637,355 @@ export default function HomeScreen() {
     );
   }
 
-  const entradaVariacao = obterEstiloVariacao(porcentagemEntradaMonth, 'entrada', P);
-  const saidaVariacao = obterEstiloVariacao(porcentagemSaidaMonth, 'saida', P);
   const mostrarPercentual = (valor: string) => `${valor}${valor.includes('%') ? '' : '%'}`;
 
   const tituloAnel = semDados ? '—' : ocultarValores ? '••%' : formatarPorcentagem(fracaoGasto);
   const textoAnel = semDados ? 'sem dados' : 'usado';
+  const D = P.sobreDestaque;
 
   const acoes = [
-    { rotulo: 'Nova receita', icone: 'add-circle-outline' as const, cor: P.verde, onPress: adicionarReceita },
-    { rotulo: 'Nova despesa', icone: 'remove-circle-outline' as const, cor: P.vermelho, onPress: adicionarDespesa },
-    { rotulo: 'Transações', icone: 'swap-vertical-outline' as const, cor: P.corTransacoes, onPress: gerenciarTransacoes },
-    { rotulo: 'Relatórios', icone: 'bar-chart-outline' as const, cor: P.corRelatorios, onPress: relatorios },
+    { rotulo: 'Nova receita', descricao: 'Registrar uma entrada', icone: 'add-circle-outline' as const, cor: P.verde, onPress: adicionarReceita },
+    { rotulo: 'Nova despesa', descricao: 'Registrar um gasto', icone: 'remove-circle-outline' as const, cor: P.vermelho, onPress: adicionarDespesa },
+    { rotulo: 'Transações', descricao: 'Editar ou excluir', icone: 'swap-vertical-outline' as const, cor: P.corTransacoes, onPress: gerenciarTransacoes },
+    { rotulo: 'Relatórios', descricao: 'Ver análises', icone: 'bar-chart-outline' as const, cor: P.corRelatorios, onPress: relatorios },
   ];
+
+  /* ═════════════ BLOCOS ═════════════ */
+
+  const seletorData = (
+    <Pressable
+      onPress={() => setMostrarPicker(true)}
+      style={({ pressed }) => [styles.seletorData, pressed && { opacity: 0.8 }]}
+      accessibilityRole="button"
+      accessibilityLabel="Alterar data de referência"
+    >
+      <Ionicons name="calendar-outline" size={16} color={P.textoSuave} />
+      <Text style={styles.seletorDataTexto}>{dataReferencia.toLocaleDateString('pt-BR')}</Text>
+      <Ionicons name="chevron-down" size={15} color={P.textoSuave} />
+    </Pressable>
+  );
+
+  const cabecalho = (
+    <View style={styles.topo}>
+      <View style={styles.topoTextos}>
+        <Text style={styles.sobretitulo}>{celular ? '' : 'Visão geral · '}{nomeDoMes(dataReferencia)}</Text>
+        <Text style={styles.titulo} numberOfLines={1}>
+          {saudacaoPorHorario()}, {nameUser || 'Usuário'}
+        </Text>
+      </View>
+      {seletorData}
+    </View>
+  );
+
+  const estatistica = (
+    rotulo: string,
+    valor: number,
+    rodape: ReactNode,
+    ultima = false,
+  ) =>
+    celular ? (
+      // Celular: uma linha por estatística (nome e variação à esquerda, valor
+      // inteiro à direita), em vez de três colunas espremidas.
+      <View style={[styles.estatLinha, !ultima && styles.estatLinhaDivisor]}>
+        <View style={styles.estatLinhaEsquerda}>
+          <Text style={styles.estatRotulo} numberOfLines={1}>{rotulo}</Text>
+          {rodape}
+        </View>
+        <Text style={styles.estatLinhaValor} numberOfLines={1} adjustsFontSizeToFit>
+          <NumeroAnimado valor={valor} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+        </Text>
+      </View>
+    ) : (
+    <View style={[styles.estat, !ultima && styles.estatDivisor]}>
+      <Text style={styles.estatRotulo} numberOfLines={1}>{rotulo}</Text>
+      <Text style={styles.estatValor} numberOfLines={1} adjustsFontSizeToFit>
+        <NumeroAnimado valor={valor} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+      </Text>
+      {rodape}
+    </View>
+  );
+
+  const chipVariacao = (porcentagem: string, tipoVar: 'entrada' | 'saida') => {
+    const v = obterVariacao(porcentagem, tipoVar);
+    const cor = v.bom === null ? D.suave : v.bom ? D.verde : D.vermelho;
+    return (
+      <View style={styles.chip}>
+        <Ionicons name={v.icone} size={11} color={cor} />
+        <Text style={[styles.chipTexto, { color: cor }]}>{mostrarPercentual(porcentagem)}</Text>
+      </View>
+    );
+  };
+
+  const cartaoSaldo = (
+    <View style={styles.saldo}>
+      <Degrade colors={P.destaque} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      {/* luz suave no canto, como nas referências */}
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <Svg width="100%" height="100%">
+          <Defs>
+            <RadialGradient id="luzSaldo" cx="100%" cy="0%" rx="70%" ry="90%">
+              <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.2" />
+              <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height="100%" fill="url(#luzSaldo)" />
+        </Svg>
+      </View>
+
+      <View style={styles.saldoTopo}>
+        <View style={styles.saldoRotuloLinha}>
+          <Text style={styles.saldoRotulo}>Saldo atual</Text>
+          <Pressable
+            onPress={() => setOcultarValores((v) => !v)}
+            hitSlop={12}
+            style={styles.botaoOlho}
+            accessibilityRole="button"
+            accessibilityLabel={ocultarValores ? 'Mostrar valores' : 'Ocultar valores'}
+          >
+            <Ionicons name={ocultarValores ? 'eye-off-outline' : 'eye-outline'} size={16} color={D.texto} />
+          </Pressable>
+        </View>
+        {!semDados && (
+          <View style={styles.status}>
+            <Ionicons name={saldoPositivo ? 'arrow-up' : 'arrow-down'} size={13} color={saldoPositivo ? D.verde : D.vermelho} />
+            <Text style={[styles.statusTexto, { color: saldoPositivo ? D.verde : D.vermelho }]}>
+              {saldoPositivo ? 'No azul' : 'No vermelho'}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <Text style={styles.saldoValor} numberOfLines={1} adjustsFontSizeToFit>
+        <NumeroAnimado valor={saldoAtual} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+      </Text>
+      <Text style={styles.saldoLegenda}>Entradas menos gastos e investimentos do mês</Text>
+
+      <View style={styles.estats}>
+        {estatistica('Entradas', entradas, chipVariacao(porcentagemEntradaMonth, 'entrada'))}
+        {estatistica('Gastos', gastos, chipVariacao(porcentagemSaidaMonth, 'saida'))}
+        {estatistica(
+          'Investido',
+          investido,
+          <View style={styles.chip}>
+            <Ionicons name="rocket-outline" size={11} color={D.suave} />
+            <Text style={[styles.chipTexto, { color: D.suave }]}>no mês</Text>
+          </View>,
+          true,
+        )}
+      </View>
+      <Text style={styles.saldoRodape}>Variação em relação ao mês anterior</Text>
+    </View>
+  );
+
+  const faixasAnel = [
+    { cor: P.colorido ? P.cores.violet : P.primaria, texto: 'até 70%' },
+    { cor: P.amarelo, texto: '70% a 90%' },
+    { cor: P.vermelho, texto: 'acima de 90%' },
+  ];
+
+  const legendaAnel = (
+    <View style={celular ? styles.anelLegendaLateral : styles.anelLegenda}>
+      <Text style={styles.anelResumo}>
+        <Text style={styles.anelResumoForte}>{ocultarValores ? 'R$ ••••' : formatarDinheiro(gastos)}</Text>
+        {' gastos de '}
+        <Text style={styles.anelResumoForte}>{ocultarValores ? 'R$ ••••' : formatarDinheiro(entradas)}</Text>
+      </Text>
+      <View style={[styles.faixas, celular && { justifyContent: 'flex-start' }]}>
+        {faixasAnel.map((f) => (
+          <View key={f.texto} style={styles.faixa}>
+            <View style={[styles.faixaPonto, { backgroundColor: f.cor }]} />
+            <Text style={styles.faixaTexto}>{f.texto}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+
+  const cartaoAnel = (
+    <Cartao style={styles.cartaoCheio}>
+      <TituloCartao titulo="Uso das entradas" subtitulo="Quanto do que entrou já foi gasto" />
+      {celular ? (
+        <View style={styles.anelLinha}>
+          <AnelLuz fracao={fracaoGasto} cores={coresAnel} progresso={progresso} titulo={tituloAnel} texto={textoAnel} tamanho={128} espessura={8} />
+          {legendaAnel}
+        </View>
+      ) : (
+        <View style={styles.anelColuna}>
+          <AnelLuz
+            fracao={fracaoGasto}
+            cores={coresAnel}
+            progresso={progresso}
+            titulo={tituloAnel}
+            texto={textoAnel}
+            tamanho={desktop ? 196 : 176}
+            espessura={desktop ? 10 : 9}
+          />
+          {legendaAnel}
+        </View>
+      )}
+    </Cartao>
+  );
+
+  const cartaoAtalhos = (
+    <Cartao style={styles.cartaoCheio}>
+      <TituloCartao titulo="Atalhos" />
+      <View style={styles.gradeAcoes}>
+        {acoes.map((acao, i) => (
+          <Pressable
+            key={acao.rotulo}
+            style={({ pressed }) => [styles.acao, pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] }]}
+            onPress={acao.onPress}
+            accessibilityRole="button"
+            accessibilityLabel={acao.rotulo}
+          >
+            {P.colorido && <Mescla id={`acao${i}`} cores={[acao.cor, P.cores.pink]} opacidade={0.08} />}
+            <View style={[styles.acaoIcone, { backgroundColor: comAlfa(acao.cor, 0.14) }]}>
+              <Ionicons name={acao.icone} size={20} color={acao.cor} />
+            </View>
+            <View style={celular ? { flex: 1, minWidth: 0 } : { width: '100%' }}>
+              <Text style={styles.acaoTexto} numberOfLines={celular ? 1 : 2}>{acao.rotulo}</Text>
+              <Text style={styles.acaoDescricao} numberOfLines={celular ? 1 : 2}>{acao.descricao}</Text>
+            </View>
+          </Pressable>
+        ))}
+      </View>
+    </Cartao>
+  );
+
+  const listaRecentes =
+    carregando && movimentacoes.length === 0 ? (
+      <View style={styles.estadoContainer}>
+        <ActivityIndicator size="small" color={P.primaria} />
+        <Text style={styles.estadoTexto}>Carregando...</Text>
+      </View>
+    ) : erro && movimentacoes.length === 0 ? (
+      <View style={styles.estadoContainer}>
+        <Ionicons name="cloud-offline-outline" size={28} color={P.textoSuave} />
+        <Text style={styles.estadoTexto}>{erro}</Text>
+        <Pressable onPress={carregarDashboard} style={styles.botaoTentar}>
+          <Text style={styles.botaoTentarTexto}>Tentar novamente</Text>
+        </Pressable>
+      </View>
+    ) : movimentacoes.length === 0 ? (
+      <View style={styles.estadoContainer}>
+        <Ionicons name="receipt-outline" size={30} color={P.textoSuave} />
+        <Text style={styles.estadoTitulo}>Nenhuma movimentação</Text>
+        <Text style={styles.estadoTexto}>Suas entradas e gastos aparecerão aqui.</Text>
+      </View>
+    ) : (
+      movimentacoes.slice(0, 4).map((movimento, index, lista) => {
+        const ehEntrada = movimento.tabela === 'entrada';
+        const ehInvestimento = movimento.tabela === 'investimento';
+        const cor = ehInvestimento ? P.cores.violet : ehEntrada ? P.verde : P.vermelho;
+        const temCategoria = !!movimento.categoria && !!movimento.icone;
+        // Registros antigos (sem categoria) usam o visual anterior
+        const corIcone = temCategoria
+          ? corDoGrupo(movimento.movimento, movimento.natureza, P.cores)
+          : corCategoria(movimento, P);
+        const categoria = temCategoria ? (movimento.categoriaNome ?? '') : formatarCategoria(movimento.tipo);
+        const titulo = !categoria || categoria === 'Indefinido'
+          ? (ehInvestimento ? 'Investimento' : ehEntrada ? 'Entrada' : 'Saída')
+          : categoria;
+        const rotuloTipo = ehInvestimento ? 'Investimento' : ehEntrada ? 'Entrada' : 'Gasto';
+        return (
+          <View
+            key={`${movimento.data}-${movimento.tipo}-${index}`}
+            style={[styles.linhaMov, index < lista.length - 1 && styles.linhaMovBorda]}
+          >
+            {temCategoria ? (
+              <IconeCategoria
+                icone={movimento.icone as NomeIcone}
+                cor={corIcone}
+                tamanho={40}
+                iconeGrupo={iconeDoGrupo(movimento.movimento, movimento.natureza)}
+                corFundo={P.fundoBase}
+              />
+            ) : (
+              <View style={[styles.movIcone, { backgroundColor: comAlfa(corIcone, 0.14) }]}>
+                {P.colorido && <Mescla id={`iconeMov${index}`} cores={[corIcone, P.cores.pink]} opacidade={0.22} />}
+                <Ionicons name={obterIconeMovimentacao(movimento)} size={20} color={corIcone} />
+              </View>
+            )}
+
+            <View style={styles.movInfo}>
+              <Text style={styles.movNome} numberOfLines={1}>
+                {titulo}
+              </Text>
+              <Text style={styles.movData} numberOfLines={1}>
+                {rotuloTipo} · {formatarDataMovimentacao(movimento.data, dataReferencia)}
+              </Text>
+            </View>
+
+            <Text style={[styles.movValor, { color: cor }]} numberOfLines={1} adjustsFontSizeToFit>
+              {ehInvestimento ? '' : ehEntrada ? '+ ' : '- '}
+              <NumeroAnimado valor={movimento.valor} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+            </Text>
+          </View>
+        );
+      })
+    );
+
+  const cartaoRecentes = (
+    <Cartao style={styles.cartaoCheio}>
+      <TituloCartao
+        titulo="Recentes"
+        subtitulo="Últimas movimentações"
+        acao={
+          <Pressable onPress={verTodasMovimentacoes} style={styles.verTodas} hitSlop={8} accessibilityRole="button">
+            <Text style={styles.verTodasTexto}>Ver todas</Text>
+            <Ionicons name="chevron-forward" color={P.primaria} size={15} />
+          </Pressable>
+        }
+      />
+      <View>{listaRecentes}</View>
+    </Cartao>
+  );
+
+  /* ═════════════ ORGANIZAÇÃO POR TAMANHO DE TELA ═════════════ */
+  let corpo: ReactNode;
+  if (desktop) {
+    corpo = (
+      <>
+        <Entrada ordem={0}>{cabecalho}</Entrada>
+        <View style={styles.linha}>
+          <Entrada ordem={1} style={styles.colunaLarga}>{cartaoSaldo}</Entrada>
+          <Entrada ordem={2} style={styles.colunaEstreita}>{cartaoAnel}</Entrada>
+        </View>
+        <View style={styles.linha}>
+          <Entrada ordem={3} style={styles.colunaLarga}>{cartaoRecentes}</Entrada>
+          <Entrada ordem={4} style={styles.colunaEstreita}>{cartaoAtalhos}</Entrada>
+        </View>
+      </>
+    );
+  } else if (tipo === 'tablet') {
+    corpo = (
+      <>
+        <Entrada ordem={0}>
+          <BotaoAssistente P={P} pagina="inicio" onPress={() => abrirAssistente('inicio')} />
+        </Entrada>
+        <Entrada ordem={1}>{cabecalho}</Entrada>
+        <Entrada ordem={2}>{cartaoSaldo}</Entrada>
+        <View style={styles.linha}>
+          <Entrada ordem={3} style={styles.colunaMetade}>{cartaoAnel}</Entrada>
+          <Entrada ordem={4} style={styles.colunaMetade}>{cartaoAtalhos}</Entrada>
+        </View>
+        <Entrada ordem={5}>{cartaoRecentes}</Entrada>
+      </>
+    );
+  } else {
+    corpo = (
+      <>
+        <Entrada ordem={0}>
+          <BotaoAssistente P={P} pagina="inicio" onPress={() => abrirAssistente('inicio')} compacto />
+        </Entrada>
+        <Entrada ordem={1}>{cabecalho}</Entrada>
+        <Entrada ordem={2}>{cartaoSaldo}</Entrada>
+        <Entrada ordem={3}>{cartaoAnel}</Entrada>
+        <Entrada ordem={4}>{cartaoAtalhos}</Entrada>
+        <Entrada ordem={5}>{cartaoRecentes}</Entrada>
+      </>
+    );
+  }
 
   return (
     <VisualContext.Provider value={visual}>
@@ -892,42 +993,7 @@ export default function HomeScreen() {
         <FundoBrilho />
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-          {/* ───── CONSULTOR FINANCEIRO (abre o chat) ───── */}
-          <Pressable
-            style={styles.botaoConsultor}
-            onPress={() => setChatAberto(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Conversar com o consultor financeiro"
-          >
-            {P.colorido && <Mescla id="botaoConsultor" cores={[P.cores.violet, P.cores.pink]} opacidade={0.12} direcao="horizontal" />}
-            <View style={styles.botaoConsultorIcone}>
-              <Ionicons name="sparkles" size={18} color={P.primaria} />
-            </View>
-            <Text style={styles.botaoConsultorTexto} numberOfLines={1}>
-              Converse com seu consultor financeiro
-            </Text>
-            <Ionicons name="chevron-forward" size={18} color={P.textoSuave} />
-          </Pressable>
-
-          {/* ───── TOPO: saudação + data ───── */}
-          <View style={styles.topo}>
-            <View style={styles.topoTextos}>
-              <Text style={styles.saudacao}>{saudacaoPorHorario()}</Text>
-              <Text style={styles.nomeUsuario} numberOfLines={1}>
-                {nameUser || 'Usuário'}
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              onPress={() => setMostrarPicker(true)}
-              style={styles.seletorData}
-              accessibilityRole="button"
-              accessibilityLabel="Alterar data de referência"
-            >
-              <Text style={styles.seletorDataTexto}>{dataReferencia.toLocaleDateString('pt-BR')}</Text>
-              <Ionicons name="chevron-down" size={15} color={P.textoSuave} />
-            </TouchableOpacity>
-          </View>
+          {corpo}
 
           {mostrarPicker && (
             <SeletorData
@@ -938,342 +1004,227 @@ export default function HomeScreen() {
               maximumDate={new Date()}
             />
           )}
-
-          {/* ───── SALDO ───── */}
-          <View style={styles.hero}>
-            <View style={styles.heroRotuloLinha}>
-              <Text style={styles.heroRotulo}>Saldo atual</Text>
-              <Pressable
-                onPress={() => setOcultarValores((v) => !v)}
-                hitSlop={12}
-                accessibilityRole="button"
-                accessibilityLabel={ocultarValores ? 'Mostrar valores' : 'Ocultar valores'}
-              >
-                <Ionicons name={ocultarValores ? 'eye-off-outline' : 'eye-outline'} size={18} color={P.textoSuave} />
-              </Pressable>
-            </View>
-
-            <Text style={styles.heroValor} numberOfLines={1} adjustsFontSizeToFit>
-              <NumeroAnimado valor={saldoAtual} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
-            </Text>
-
-            {!semDados && (
-              <View style={styles.heroStatus}>
-                <Ionicons
-                  name={saldoPositivo ? 'arrow-up' : 'arrow-down'}
-                  size={15}
-                  color={saldoPositivo ? P.verde : P.vermelho}
-                />
-                <Text style={[styles.heroStatusTexto, { color: saldoPositivo ? P.verde : P.vermelho }]}>
-                  {saldoPositivo ? 'No azul' : 'No vermelho'}
-                </Text>
-              </View>
-            )}
-
-            {/* detalhe colorido: barrinha de espectro sob o saldo */}
-            {P.colorido && (
-              <View style={styles.heroBarra}>
-                <Mescla id="barraSaldo" cores={P.mesclaEspectro} direcao="horizontal" />
-              </View>
-            )}
-          </View>
-
-          {/* ───── ANEL ───── */}
-          <View style={styles.anelArea}>
-            <AnelLuz fracao={fracaoGasto} cores={coresAnel} progresso={progresso} titulo={tituloAnel} texto={textoAnel} />
-          </View>
-
-          {/* ───── ENTRADAS | GASTOS ───── */}
-          <Cartao style={styles.resumo}>
-            {P.colorido && (
-              <>
-                <Mescla id="lavagemResumo" cores={P.mesclaResumo} opacidade={0.08} direcao="horizontal" />
-                <View style={styles.faixa}>
-                  <Mescla id="faixaResumo" cores={P.mesclaEspectro} direcao="horizontal" />
-                </View>
-              </>
-            )}
-
-            <View style={styles.resumoColuna}>
-              <Text style={styles.resumoRotulo}>Entradas</Text>
-              <Text style={styles.resumoValor} numberOfLines={1} adjustsFontSizeToFit>
-                <NumeroAnimado valor={entradas} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
-              </Text>
-              <View style={styles.variacao}>
-                <Ionicons name={entradaVariacao.icone} size={12} color={entradaVariacao.cor} />
-                <Text style={[styles.variacaoTexto, { color: entradaVariacao.cor }]}>
-                  {mostrarPercentual(porcentagemEntradaMonth)}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.resumoDivisor} />
-
-            <View style={styles.resumoColuna}>
-              <Text style={styles.resumoRotulo}>Gastos</Text>
-              <Text style={styles.resumoValor} numberOfLines={1} adjustsFontSizeToFit>
-                <NumeroAnimado valor={gastos} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
-              </Text>
-              <View style={styles.variacao}>
-                <Ionicons name={saidaVariacao.icone} size={12} color={saidaVariacao.cor} />
-                <Text style={[styles.variacaoTexto, { color: saidaVariacao.cor }]}>
-                  {mostrarPercentual(porcentagemSaidaMonth)}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.resumoDivisor} />
-
-            {/* Investido: separado dos gastos */}
-            <View style={styles.resumoColuna}>
-              <Text style={styles.resumoRotulo}>Investido</Text>
-              <Text style={[styles.resumoValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
-                <NumeroAnimado valor={investido} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
-              </Text>
-              <View style={styles.variacao}>
-                <Ionicons name="rocket-outline" size={12} color={P.cores.violet} />
-                <Text style={[styles.variacaoTexto, { color: P.cores.violet }]}>no mês</Text>
-              </View>
-            </View>
-          </Cartao>
-          <Text style={styles.legendaResumo}>Variação em relação ao mês anterior</Text>
-
-          {/* ───── AÇÕES ───── */}
-          <View style={styles.gradeAcoes}>
-            {acoes.map((acao, i) => (
-              <TouchableOpacity
-                key={acao.rotulo}
-                style={styles.acao}
-                onPress={acao.onPress}
-                accessibilityRole="button"
-                accessibilityLabel={acao.rotulo}
-              >
-                {P.colorido && <Mescla id={`acao${i}`} cores={[acao.cor, P.cores.pink]} opacidade={0.1} />}
-                <Ionicons name={acao.icone} size={22} color={acao.cor} />
-                <Text style={styles.acaoTexto}>{acao.rotulo}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* ───── RECENTES ───── */}
-          <View style={styles.secaoCabecalho}>
-            <Text style={styles.secaoTitulo}>Recentes</Text>
-            <Pressable onPress={verTodasMovimentacoes} style={styles.verTodas} hitSlop={8}>
-              <Text style={styles.verTodasTexto}>Ver todas</Text>
-              <Ionicons name="chevron-forward" color={P.primaria} size={15} />
-            </Pressable>
-          </View>
-
-          <Cartao style={styles.listaCartao}>
-            {carregando && movimentacoes.length === 0 ? (
-              <View style={styles.estadoContainer}>
-                <ActivityIndicator size="small" color={P.primaria} />
-                <Text style={styles.estadoTexto}>Carregando...</Text>
-              </View>
-            ) : erro && movimentacoes.length === 0 ? (
-              <View style={styles.estadoContainer}>
-                <Ionicons name="cloud-offline-outline" size={28} color={P.textoSuave} />
-                <Text style={styles.estadoTexto}>{erro}</Text>
-                <Pressable onPress={carregarDashboard} style={styles.botaoTentar}>
-                  <Text style={styles.botaoTentarTexto}>Tentar novamente</Text>
-                </Pressable>
-              </View>
-            ) : movimentacoes.length === 0 ? (
-              <View style={styles.estadoContainer}>
-                <Ionicons name="receipt-outline" size={30} color={P.textoSuave} />
-                <Text style={styles.estadoTitulo}>Nenhuma movimentação</Text>
-                <Text style={styles.estadoTexto}>Suas entradas e gastos aparecerão aqui.</Text>
-              </View>
-            ) : (
-              movimentacoes.slice(0, 4).map((movimento, index, lista) => {
-                const ehEntrada = movimento.tabela === 'entrada';
-                const ehInvestimento = movimento.tabela === 'investimento';
-                const cor = ehInvestimento ? P.cores.violet : ehEntrada ? P.verde : P.vermelho;
-                const temCategoria = !!movimento.categoria && !!movimento.icone;
-                // Registros antigos (sem categoria) usam o visual anterior
-                const corIcone = temCategoria
-                  ? corDoGrupo(movimento.movimento, movimento.natureza, P.cores)
-                  : corCategoria(movimento, P);
-                const categoria = temCategoria ? (movimento.categoriaNome ?? '') : formatarCategoria(movimento.tipo);
-                const titulo = !categoria || categoria === 'Indefinido'
-                  ? (ehInvestimento ? 'Investimento' : ehEntrada ? 'Entrada' : 'Saída')
-                  : categoria;
-                const rotuloTipo = ehInvestimento ? 'Investimento' : ehEntrada ? 'Entrada' : 'Gasto';
-                return (
-                  <View
-                    key={`${movimento.data}-${movimento.tipo}-${index}`}
-                    style={[styles.linhaMov, index < lista.length - 1 && styles.linhaMovBorda]}
-                  >
-                    {temCategoria ? (
-                      <IconeCategoria
-                        icone={movimento.icone as NomeIcone}
-                        cor={corIcone}
-                        tamanho={40}
-                        iconeGrupo={iconeDoGrupo(movimento.movimento, movimento.natureza)}
-                        corFundo={P.fundoBase}
-                      />
-                    ) : (
-                      <View style={[styles.movIcone, { backgroundColor: comAlfa(corIcone, 0.14) }]}>
-                        {P.colorido && <Mescla id={`iconeMov${index}`} cores={[corIcone, P.cores.pink]} opacidade={0.22} />}
-                        <Ionicons name={obterIconeMovimentacao(movimento)} size={20} color={corIcone} />
-                      </View>
-                    )}
-
-                    <View style={styles.movInfo}>
-                      <Text style={styles.movNome} numberOfLines={1}>
-                        {titulo}
-                      </Text>
-                      <Text style={styles.movData}>
-                        {rotuloTipo} · {formatarDataMovimentacao(movimento.data, dataReferencia)}
-                      </Text>
-                    </View>
-
-                    <Text style={[styles.movValor, { color: cor }]} numberOfLines={1} adjustsFontSizeToFit>
-                      {ehInvestimento ? '' : ehEntrada ? '+ ' : '- '}
-                      <NumeroAnimado valor={movimento.valor} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
-                    </Text>
-                  </View>
-                );
-              })
-            )}
-          </Cartao>
         </ScrollView>
-
-        <ChatFinanceiro
-          visivel={chatAberto}
-          aoFechar={() => setChatAberto(false)}
-          P={P}
-          apiUrl={API_URL}
-          token={tokenAtual}
-          dataReferencia={dataReferencia}
-          pagina="inicio"
-        />
       </View>
     </VisualContext.Provider>
   );
 }
 
-/* ───────────────────────── ESTILOS (gerados a partir da paleta do tema) ───────────────────────── */
-function criarEstilos(P: Paleta) {
+/* ───────────────────────── ESTILOS (gerados a partir da paleta e do tamanho da tela) ───────────────────────── */
+function criarEstilos(P: Paleta, tipo: TipoLayout) {
+  const desktop = tipo === 'desktop';
+  const celular = tipo === 'celular';
+  const D = P.sobreDestaque;
+  const vao = desktop ? 18 : 14;
+
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: P.fundoBase },
     loadingScreen: { alignItems: 'center', justifyContent: 'center' },
-    // No computador o conteúdo fica centralizado com largura máxima (no celular não muda nada).
-    scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48, width: '100%', maxWidth: 960, alignSelf: 'center' },
+    scrollContent: {
+      width: '100%',
+      maxWidth: desktop ? LARGURA_CONTEUDO.desktop : tipo === 'tablet' ? LARGURA_CONTEUDO.tablet : undefined,
+      alignSelf: 'center',
+      paddingHorizontal: desktop ? 24 : celular ? 18 : 28,
+      paddingTop: desktop ? 28 : celular ? 54 : 40,
+      paddingBottom: 48,
+      gap: vao,
+    },
 
+    /* Grade */
+    linha: { flexDirection: 'row', alignItems: 'stretch', gap: vao },
+    colunaLarga: { flex: 7, minWidth: 0 },
+    colunaEstreita: { flex: 5, minWidth: 0 },
+    colunaMetade: { flex: 1, minWidth: 0 },
+
+    /* Cartões */
     cartao: {
-      borderRadius: 28,
+      borderRadius: 24,
       borderWidth: 1,
       borderColor: P.cartaoBorda,
       backgroundColor: P.cartaoFundo,
       overflow: 'hidden',
+      padding: celular ? 16 : 20,
       ...(P.escuro
         ? {}
-        : { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
+        : { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 12, elevation: 2 }),
     },
+    cartaoCheio: { flex: 1 },
+    cartaoCabecalho: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 12 },
+    cartaoTitulo: { fontFamily: FONTE.negrito, fontSize: 16, color: P.texto, letterSpacing: -0.2 },
+    cartaoSubtitulo: { fontFamily: FONTE.regular, fontSize: 12.5, color: P.textoSuave, marginTop: 2 },
 
-    /* Detalhes coloridos (só no tema colorido) */
-    faixa: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
-
-    /* Botão do consultor financeiro (chat) */
-    botaoConsultor: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      minHeight: 52,
-      paddingLeft: 8,
-      paddingRight: 16,
-      marginBottom: 22,
-      borderRadius: 26,
-      backgroundColor: P.cartaoFundo,
-      borderWidth: 1,
-      borderColor: P.cartaoBorda,
-      overflow: 'hidden',
-    },
-    botaoConsultorIcone: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: P.primariaFundo },
-    botaoConsultorTexto: { flex: 1, fontFamily: 'PlusJakartaSemiBold', fontSize: 14, color: P.textoSuave },
-
-    /* Topo */
-    topo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+    /* Cabeçalho */
+    topo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: celular ? 6 : 0 },
     topoTextos: { flex: 1, minWidth: 0 },
-    saudacao: { fontFamily: 'PlusJakartaMedium', fontSize: 14, color: P.textoSuave },
-    nomeUsuario: { fontFamily: 'PlusJakartaBold', fontSize: 22, color: P.texto, marginTop: 2 },
+    sobretitulo: {
+      fontFamily: FONTE.negrito,
+      fontSize: 11.5,
+      letterSpacing: 0.9,
+      textTransform: 'uppercase',
+      color: P.primaria,
+    },
+    titulo: {
+      fontFamily: FONTE.negrito,
+      fontSize: desktop ? 30 : celular ? 22 : 26,
+      letterSpacing: -0.6,
+      color: P.texto,
+      marginTop: 4,
+    },
     seletorData: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 7,
       minHeight: 44,
-      paddingHorizontal: 18,
+      paddingHorizontal: celular ? 12 : 16,
       borderRadius: 22,
       backgroundColor: P.cartaoFundo,
       borderWidth: 1,
       borderColor: P.cartaoBorda,
     },
-    seletorDataTexto: { fontFamily: 'PlusJakartaMedium', fontSize: 14, color: P.texto },
+    seletorDataTexto: { fontFamily: FONTE.semi, fontSize: 13.5, color: P.texto },
 
-    /* Saldo */
-    hero: { alignItems: 'center', marginTop: 44 },
-    heroRotuloLinha: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    heroRotulo: { fontFamily: 'PlusJakartaMedium', fontSize: 15, color: P.textoSuave },
-    heroValor: { fontFamily: P.fonteNumero, fontSize: 54, color: P.texto, marginTop: 6, maxWidth: '100%' },
-    heroStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 },
-    heroStatusTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 14 },
-    heroBarra: { width: 56, height: 3, borderRadius: 2, marginTop: 14, overflow: 'hidden' },
-
-    /* Anel */
-    anelArea: { alignItems: 'center', marginTop: 16 },
-    anelCentro: { position: 'absolute', alignItems: 'center', justifyContent: 'center', width: 130 },
-    anelTitulo: { fontFamily: P.fonteNumero, fontSize: 46, color: P.texto },
-    anelTexto: { fontFamily: 'PlusJakartaMedium', fontSize: 13, color: P.textoSuave, marginTop: 2 },
-
-    /* Entradas | Gastos */
-    resumo: { flexDirection: 'row', alignItems: 'stretch', marginTop: 12, paddingVertical: 20, paddingHorizontal: 8 },
-    resumoColuna: { flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: 8 },
-    resumoDivisor: { width: StyleSheet.hairlineWidth, backgroundColor: P.divisor, marginVertical: 4 },
-    resumoRotulo: { fontFamily: 'PlusJakartaMedium', fontSize: 13, color: P.textoSuave },
-    resumoValor: { fontFamily: 'PlusJakartaSemiBold', fontSize: 20, color: P.texto, marginTop: 6, maxWidth: '100%' },
-    variacao: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
-    variacaoTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 13 },
-    legendaResumo: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoFraco, textAlign: 'center', marginTop: 10 },
-
-    /* Ações */
-    gradeAcoes: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 28 },
-    acao: {
-      flexGrow: 1,
-      flexBasis: '45%',
-      flexDirection: 'row',
+    /* Saldo (cartão de destaque) */
+    saldo: {
+      flex: 1,
+      borderRadius: 26,
+      overflow: 'hidden',
+      padding: desktop ? 26 : celular ? 18 : 22,
+      justifyContent: 'space-between',
+      shadowColor: P.destaque[1],
+      shadowOpacity: P.escuro ? 0.35 : 0.28,
+      shadowRadius: 22,
+      shadowOffset: { width: 0, height: 10 },
+      elevation: 6,
+    },
+    saldoTopo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+    saldoRotuloLinha: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    saldoRotulo: { fontFamily: FONTE.semi, fontSize: 14, color: D.suave },
+    botaoOlho: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
       alignItems: 'center',
       justifyContent: 'center',
+      backgroundColor: D.fundoSuave,
+    },
+    status: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 10,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: D.fundoSuave,
+    },
+    statusTexto: { fontFamily: FONTE.negrito, fontSize: 12 },
+    saldoValor: {
+      fontFamily: FONTE.negrito,
+      fontSize: desktop ? 54 : celular ? 38 : 46,
+      letterSpacing: desktop ? -1.6 : -1,
+      color: D.texto,
+      marginTop: desktop ? 14 : 10,
+      maxWidth: '100%',
+    },
+    saldoLegenda: { fontFamily: FONTE.regular, fontSize: 12.5, color: D.suave, marginTop: 4 },
+
+    estats: {
+      flexDirection: celular ? 'column' : 'row',
+      marginTop: desktop ? 26 : 18,
+      paddingTop: desktop ? 18 : 14,
+      borderTopWidth: 1,
+      borderTopColor: D.divisor,
+    },
+    estat: { flex: 1, minWidth: 0, paddingRight: celular ? 8 : 12 },
+    estatDivisor: { borderRightWidth: 1, borderRightColor: D.divisor, marginRight: celular ? 10 : 16 },
+    estatRotulo: { fontFamily: FONTE.semi, fontSize: 12, color: D.suave },
+    estatValor: {
+      fontFamily: FONTE.negrito,
+      fontSize: desktop ? 20 : celular ? 15 : 18,
+      letterSpacing: -0.3,
+      color: D.texto,
+      marginTop: 4,
+      maxWidth: '100%',
+    },
+    estatLinha: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+    estatLinhaDivisor: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: D.divisor },
+    estatLinhaEsquerda: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
+    estatLinhaValor: { fontFamily: FONTE.negrito, fontSize: 16, letterSpacing: -0.3, color: D.texto, maxWidth: '60%' },
+    chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: celular ? 'center' : 'flex-start',
+      gap: 3,
+      marginTop: celular ? 0 : 6,
+      paddingHorizontal: 7,
+      height: 20,
+      borderRadius: 6,
+      backgroundColor: D.fundoSuave,
+    },
+    chipTexto: { fontFamily: FONTE.negrito, fontSize: 11 },
+    saldoRodape: { fontFamily: FONTE.regular, fontSize: 11.5, color: D.suave, marginTop: 14 },
+
+    /* Anel */
+    anelColuna: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, paddingTop: 4 },
+    anelLinha: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+    anelCentro: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
+    anelTitulo: { fontFamily: P.fonteNumero, color: P.texto },
+    anelTexto: { fontFamily: FONTE.regular, color: P.textoSuave, marginTop: 2 },
+    anelLegenda: { alignItems: 'center', gap: 10 },
+    anelLegendaLateral: { flex: 1, minWidth: 0, gap: 10 },
+    anelResumo: { fontFamily: FONTE.regular, fontSize: 13, color: P.textoSuave, textAlign: celular ? 'left' : 'center' },
+    anelResumoForte: { fontFamily: FONTE.negrito, color: P.texto },
+    faixas: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 12, rowGap: 6 },
+    faixa: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    faixaPonto: { width: 8, height: 8, borderRadius: 3 },
+    faixaTexto: { fontFamily: FONTE.regular, fontSize: 11.5, color: P.textoSuave },
+
+    /* Atalhos */
+    // Celular: botões em linha (ícone + texto). Tablet/computador: blocos
+    // (ícone em cima, texto embaixo) que crescem até ocupar a altura do cartão,
+    // sem sobrar espaço vazio ao lado do cartão vizinho.
+    gradeAcoes: {
+      flex: 1,
+      flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 10,
-      minHeight: 56,
-      paddingHorizontal: 12,
-      borderRadius: 28,
-      backgroundColor: P.cartaoFundo,
+      alignContent: celular ? 'flex-start' : 'stretch',
+    },
+    acao: {
+      flexGrow: 1,
+      flexBasis: celular ? '46%' : '45%',
+      flexDirection: celular ? 'row' : 'column',
+      alignItems: celular ? 'center' : 'flex-start',
+      justifyContent: celular ? 'flex-start' : 'space-between',
+      gap: 10,
+      minHeight: celular ? 60 : 96,
+      paddingHorizontal: celular ? 12 : 14,
+      paddingVertical: celular ? 10 : 14,
+      borderRadius: 16,
+      backgroundColor: P.campoFundo,
       borderWidth: 1,
       borderColor: P.cartaoBorda,
       overflow: 'hidden',
     },
-    acaoTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 14, color: P.texto },
+    acaoIcone: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    acaoTexto: { fontFamily: FONTE.negrito, fontSize: 13.5, color: P.texto },
+    acaoDescricao: { fontFamily: FONTE.regular, fontSize: 11.5, color: P.textoSuave, marginTop: 1 },
 
     /* Recentes */
-    secaoCabecalho: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 32, marginBottom: 12 },
-    secaoTitulo: { fontFamily: 'PlusJakartaBold', fontSize: 18, color: P.texto },
-    verTodas: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-    verTodasTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 14, color: P.primaria },
-    listaCartao: { paddingHorizontal: 18, paddingVertical: 4 },
-    linhaMov: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 12 },
+    verTodas: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 28 },
+    verTodasTexto: { fontFamily: FONTE.semi, fontSize: 13.5, color: P.primaria },
+    linhaMov: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 10 },
     linhaMovBorda: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: P.divisor },
     movIcone: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
     movInfo: { flex: 1, minWidth: 0 },
-    movNome: { fontFamily: 'PlusJakartaSemiBold', fontSize: 15, color: P.texto },
-    movData: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave, marginTop: 2 },
-    movValor: { maxWidth: '40%', fontFamily: 'PlusJakartaBold', fontSize: 15, textAlign: 'right' },
+    movNome: { fontFamily: FONTE.semi, fontSize: 14.5, color: P.texto },
+    movData: { fontFamily: FONTE.regular, fontSize: 12, color: P.textoSuave, marginTop: 2 },
+    movValor: { maxWidth: '42%', fontFamily: FONTE.negrito, fontSize: 14.5, textAlign: 'right' },
 
     /* Estados vazios / erro */
     estadoContainer: { minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 20 },
-    estadoTitulo: { fontFamily: 'PlusJakartaBold', color: P.texto, fontSize: 15 },
-    estadoTexto: { fontFamily: 'PlusJakartaMedium', color: P.textoSuave, fontSize: 13, textAlign: 'center', paddingHorizontal: 20 },
+    estadoTitulo: { fontFamily: FONTE.negrito, color: P.texto, fontSize: 15 },
+    estadoTexto: { fontFamily: FONTE.regular, color: P.textoSuave, fontSize: 13, textAlign: 'center', paddingHorizontal: 20 },
     botaoTentar: { marginTop: 4, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 18, backgroundColor: P.primariaFundo },
-    botaoTentarTexto: { fontFamily: 'PlusJakartaBold', fontSize: 13, color: P.primaria },
+    botaoTentarTexto: { fontFamily: FONTE.negrito, fontSize: 13, color: P.primaria },
   });
 }
