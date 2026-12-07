@@ -15,8 +15,12 @@ import { useData } from '@/context/DataContext';
 import { useSessao } from '@/context/SessaoContext';
 
 type ContextoAssistente = {
-  /** Abre o chat. `pagina` identifica a tela para a opção "Sobre esta tela". */
-  abrirAssistente: (pagina: string) => void;
+  /**
+   * Abre o chat. `pagina` identifica a tela para a opção "Sobre esta tela".
+   * `dataReferencia` (opcional): mês que a tela está mostrando (ex.: Transações);
+   * sem ela, vale a data escolhida no Início.
+   */
+  abrirAssistente: (pagina: string, dataReferencia?: Date) => void;
 };
 
 const AssistenteContext = createContext<ContextoAssistente | null>(null);
@@ -28,15 +32,18 @@ export function AssistenteProvider({ children }: { children: ReactNode }) {
 
   const [visivel, setVisivel] = useState(false);
   const [pagina, setPagina] = useState('inicio');
+  const [dataDaTela, setDataDaTela] = useState<Date | null>(null);
 
-  const abrirAssistente = useCallback((novaPagina: string) => {
+  const abrirAssistente = useCallback((novaPagina: string, dataReferencia?: Date) => {
     setPagina(novaPagina);
+    setDataDaTela(dataReferencia ?? null);
     setVisivel(true);
   }, []);
 
   const valor = useMemo(() => ({ abrirAssistente }), [abrirAssistente]);
 
-  const dataReferencia = data instanceof Date && !Number.isNaN(data.getTime()) ? data : new Date();
+  const dataGlobal = data instanceof Date && !Number.isNaN(data.getTime()) ? data : new Date();
+  const dataReferencia = dataDaTela ?? dataGlobal;
 
   return (
     <AssistenteContext.Provider value={valor}>

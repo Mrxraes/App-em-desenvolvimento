@@ -1,5 +1,9 @@
-import { API_BASE_URL, API_URL } from '@/constants/api';
-import ChatFinanceiro from '@/components/ChatFinanceiro';
+import { API_URL } from '@/constants/api';
+import BotaoAssistente from '@/components/design/BotaoAssistente';
+import { usePaleta } from '@/components/design/paleta';
+import { FONTE, LARGURA_CONTEUDO } from '@/components/design/tokens';
+import { useAssistente } from '@/context/AssistenteContext';
+import { useLayout, type TipoLayout } from '@/hooks/use-layout';
 import React, {
     ReactNode,
     useCallback,
@@ -495,6 +499,28 @@ function converterValor(valor: string): number {
     return Number(normalizado);
 }
 
+/** Texto para a busca: minúsculo e sem acentos ("Salário" acha "salario"). */
+function normalizarTexto(texto: string): string {
+    return texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/** Título de cada dia na lista: "Hoje", "Ontem" ou "Sexta, 5 de dezembro". */
+function rotuloDia(data: Date): string {
+    if (Number.isNaN(data.getTime())) return "Sem data";
+
+    const hoje = new Date();
+    const inicioHoje = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()).getTime();
+    const inicioDia = new Date(data.getFullYear(), data.getMonth(), data.getDate()).getTime();
+    const dias = Math.round((inicioHoje - inicioDia) / (24 * 60 * 60 * 1000));
+
+    if (dias === 0) return "Hoje";
+    if (dias === 1) return "Ontem";
+
+    const semana = data.toLocaleDateString("pt-BR", { weekday: "long" }).split("-")[0];
+    const diaMes = data.toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
+    return `${semana.charAt(0).toUpperCase()}${semana.slice(1)}, ${diaMes}`;
+}
+
 function normalizarTabela(tabela: string): string {
     return tabela.trim().toLowerCase();
 }
@@ -651,7 +677,12 @@ export default function Transacoes() {
     const temaAtivo = validarTema(tema);
 
     const P = useMemo(() => criarPaleta(Colors, temaAtivo), [Colors, temaAtivo]);
-    const estilos = useMemo(() => criarEstilos(P), [P]);
+    const { tipo: tipoLayout } = useLayout();
+    const desktop = tipoLayout === "desktop";
+    const celular = tipoLayout === "celular";
+    const estilos = useMemo(() => criarEstilos(P, tipoLayout), [P, tipoLayout]);
+    const { abrirAssistente } = useAssistente();
+    const PD = usePaleta(); // paleta da base visual (botão do assistente)
 
     const [fontsLoaded] = useFonts({
         PlusJakartaExtraLight: require("../../assets/fonts/PlusJakartaSans-ExtraLight.ttf"),
@@ -662,8 +693,6 @@ export default function Transacoes() {
 
     // O token vem só da sessão (memória + armazenamento seguro), nunca da URL.
     const { token } = useSessao();
-
-    const [chatAberto, setChatAberto] = useState(false);
 
     const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
 
@@ -868,6 +897,70 @@ export default function Transacoes() {
         if (!filtroCategoria) return movimentacoesDoGrupo;
         return movimentacoesDoGrupo.filter((m) => categoriaParaFiltro(m) === filtroCategoria);
     }, [movimentacoesDoGrupo, filtroCategoria, categoriaParaFiltro]);
+
+    // 4) Busca: só no que já foi carregado do mês (não consulta o servidor)
+    const [busca, setBusca] = useState("");
+    const termoBusca = normalizarTexto(busca.trim());
+    const movimentacoesVisiveis = useMemo(() => {
+        if (!termoBusca) return movimentacoesFiltradas;
+        return movimentacoesFiltradas.filter((m) =>
+            normalizarTexto(
+                [
+                    m.nome,
+                    m.categoriaNome ?? "",
+                    obterNomeTipo(m.tipo),
+                    m.categoriaInvestimentoNome ?? "",
+                    m.obs ?? "",
+                    formatarMoeda(m.valor),
+                ].join(" ")
+            ).includes(termoBusca)
+        );
+    }, [movimentacoesFiltradas, termoBusca]);
+
+    const temFiltroAtivo = filtro !== "TODAS" || filtroNatureza !== "TODAS" || filtroCategoria !== null || termoBusca !== "";
+
+    function limparFiltros() {
+        setFiltro("TODAS");
+        setBusca("");
+    }
+
+    // 5) Lista agrupada por dia (a lista já vem do mais novo para o mais antigo)
+    const gruposPorDia = useMemo(() => {
+        const grupos: { chave: string; titulo: string; itens: Movimentacao[] }[] = [];
+        movimentacoesVisiveis.forEach((m) => {
+            const d = converterData(m.dataRegistro);
+            const chave = Number.isNaN(d.getTime()) ? "sem-data" : `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+            let grupo = grupos[grupos.length - 1];
+            if (!grupo || grupo.chave !== chave) {
+                grupo = { chave, titulo: rotuloDia(d), itens: [] };
+                grupos.push(grupo);
+            }
+            grupo.itens.push(m);
+        });
+        return grupos;
+    }, [movimentacoesVisiveis]);
+
+    // 6) Resumo do mês e quantidade de registros de cada filtro
+    const resumoMes = useMemo(() => {
+        const quantidade: Record<Filtro, number> = { TODAS: movimentacoes.length, ENTRADAS: 0, GASTOS: 0, INVESTIMENTOS: 0 };
+        let entradas = 0;
+        let gastos = 0;
+        let investido = 0;
+        movimentacoes.forEach((m) => {
+            const v = Number(m.valor) || 0;
+            if (m.tabela === "entrada") {
+                entradas += v;
+                quantidade.ENTRADAS++;
+            } else if (m.tabela === "saida") {
+                gastos += v;
+                quantidade.GASTOS++;
+            } else if (m.tabela === "investimento") {
+                investido += v;
+            }
+            if (m.tabela === "investimento" || m.categoria === RENDIMENTOS_INVESTIMENTOS) quantidade.INVESTIMENTOS++;
+        });
+        return { entradas, gastos, investido, quantidade };
+    }, [movimentacoes]);
 
     // =====================================================
     // ABA INVESTIMENTOS: totais do mês + desempenho acumulado
@@ -1548,8 +1641,9 @@ export default function Transacoes() {
                         {item.nome}
                     </Text>
 
-                    <Text style={estilos.movData}>
-                        {item.categoriaNome ?? obterNomeTipo(item.tipo)} · {formatarData(item.dataRegistro)} · {formatarHorario(item.dataRegistro)}
+                    {/* A data aparece no título do dia; aqui ficam categoria e horário */}
+                    <Text style={estilos.movData} numberOfLines={1}>
+                        {item.categoriaNome ?? obterNomeTipo(item.tipo)} · {formatarHorario(item.dataRegistro)}
                     </Text>
                 </Pressable>
 
@@ -1617,263 +1711,408 @@ export default function Transacoes() {
         (d) => d.rentabilidadePercentual !== null && Number(d.rentabilidadePercentual) > 0
     );
 
+    /* ═════════════ PEDAÇOS DA TELA (montados conforme o tamanho) ═════════════ */
+
+    const assistente = (
+        <BotaoAssistente
+            P={PD}
+            pagina="transacoes"
+            onPress={() => abrirAssistente("transacoes", dataSelecionada)}
+            compacto={celular}
+        />
+    );
+
+    const seletorMes = (
+        <View style={estilos.seletorMes}>
+            <Pressable
+                onPress={() => mudarMes(-1)}
+                style={estilos.botaoMes}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Mês anterior"
+            >
+                <Ionicons name="chevron-back" size={20} color={P.corMes} />
+            </Pressable>
+
+            <View style={estilos.mesCentro}>
+                <Ionicons name="calendar-outline" size={16} color={P.corMes} />
+                <Text style={estilos.textoMes} numberOfLines={1}>{formatarMes(dataSelecionada)}</Text>
+            </View>
+
+            <Pressable
+                onPress={() => mudarMes(1)}
+                style={estilos.botaoMes}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Próximo mês"
+            >
+                <Ionicons name="chevron-forward" size={20} color={P.corMes} />
+            </Pressable>
+        </View>
+    );
+
+    const botaoGerenciar = (
+        <Pressable
+            style={[estilos.botaoGerenciar, modoGerenciamento && estilos.botaoGerenciarAtivo]}
+            onPress={() => setModoGerenciamento((atual) => !atual)}
+            accessibilityRole="button"
+            accessibilityLabel={modoGerenciamento ? "Concluir gerenciamento" : "Gerenciar movimentações"}
+        >
+            {modoGerenciamento && P.colorido && <Mescla id="gerenciarAtivo" cores={P.mesclaPrimaria} />}
+            <Ionicons
+                name={modoGerenciamento ? "checkmark-outline" : "settings-outline"}
+                size={18}
+                color={modoGerenciamento ? P.sobrePrimaria : P.corGerenciar}
+            />
+            <Text style={[estilos.textoBotaoGerenciar, modoGerenciamento && estilos.textoBotaoGerenciarAtivo]}>
+                {modoGerenciamento ? "Concluir" : "Gerenciar"}
+            </Text>
+        </Pressable>
+    );
+
+    const cabecalho = (
+        <View style={estilos.topo}>
+            <View style={estilos.topoTextos}>
+                <Text style={estilos.sobretitulo} numberOfLines={1}>Movimentações do mês</Text>
+                <Text style={estilos.titulo} numberOfLines={1}>
+                    Transações
+                </Text>
+            </View>
+            {desktop && seletorMes}
+            {botaoGerenciar}
+        </View>
+    );
+
+    const itensResumo = [
+        { rotulo: "Entradas", valor: resumoMes.entradas, cor: P.verde },
+        { rotulo: "Gastos", valor: resumoMes.gastos, cor: P.vermelho },
+        { rotulo: "Investido", valor: resumoMes.investido, cor: P.cores.violet },
+    ];
+
+    const cartaoResumo = (
+        <Cartao estilos={estilos} style={estilos.resumo}>
+            {itensResumo.map((r, i) => (
+                <View key={r.rotulo} style={[estilos.resumoItem, i > 0 && estilos.resumoDivisor]}>
+                    <View style={estilos.resumoRotuloLinha}>
+                        <View style={[estilos.resumoPonto, { backgroundColor: r.cor }]} />
+                        <Text style={estilos.resumoRotulo} numberOfLines={1}>{r.rotulo}</Text>
+                    </View>
+                    <Text style={estilos.resumoValor} numberOfLines={1} adjustsFontSizeToFit>
+                        <NumeroAnimado valor={r.valor} formatar={formatarMoeda} />
+                    </Text>
+                </View>
+            ))}
+        </Cartao>
+    );
+
+    const campoBusca = (
+        <View style={estilos.busca}>
+            <Ionicons name="search" size={18} color={P.textoSuave} />
+            <TextInput
+                value={busca}
+                onChangeText={setBusca}
+                placeholder={celular ? "Buscar movimentações" : "Buscar por nome, categoria, observação ou valor"}
+                placeholderTextColor={P.textoFraco}
+                style={estilos.buscaInput}
+                selectionColor={P.primaria}
+                keyboardAppearance={P.escuro ? "dark" : "light"}
+                returnKeyType="search"
+                autoCorrect={false}
+                autoCapitalize="none"
+                accessibilityLabel="Buscar movimentações"
+            />
+            {busca !== "" && (
+                <Pressable onPress={() => setBusca("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Limpar busca">
+                    <Ionicons name="close-circle" size={18} color={P.textoSuave} />
+                </Pressable>
+            )}
+        </View>
+    );
+
+    const chipsTipo = filtros.map((opcao) => {
+        const selecionado = filtro === opcao.value;
+        return (
+            <Pressable
+                key={opcao.value}
+                onPress={() => setFiltro(opcao.value)}
+                style={[estilos.filtroBotao, selecionado && estilos.filtroBotaoSelecionado]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: selecionado }}
+                accessibilityLabel={`Filtrar: ${opcao.label}`}
+            >
+                {selecionado && P.colorido && (
+                    <Mescla id={`filtro${opcao.value}`} cores={P.mesclaArcoIris} direcao="horizontal" />
+                )}
+                <Text
+                    style={[
+                        estilos.filtroTexto,
+                        selecionado && estilos.filtroTextoSelecionado,
+                        selecionado && P.colorido && estilos.filtroTextoArcoIris,
+                    ]}
+                >
+                    {opcao.label}
+                </Text>
+                <View style={[estilos.filtroContagem, selecionado && estilos.filtroContagemSelecionada]}>
+                    <Text style={[estilos.filtroContagemTexto, selecionado && { color: P.colorido ? "#FFFFFF" : P.sobrePrimaria }]}>
+                        {resumoMes.quantidade[opcao.value]}
+                    </Text>
+                </View>
+            </Pressable>
+        );
+    });
+
+    const seletorTipo = celular ? (
+        <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={estilos.filtros}
+            style={estilos.filtrosRolagem}
+        >
+            {chipsTipo}
+        </ScrollView>
+    ) : (
+        <View style={[estilos.filtros, estilos.filtrosQuebra]}>{chipsTipo}</View>
+    );
+
+    /* Fixa / Variável (Entradas e Gastos) */
+    const subFiltros = movimentoDoFiltro && (
+        <View style={estilos.subFiltros}>
+            {([
+                { valor: "TODAS", rotulo: "Todas" },
+                { valor: "FIXA", rotulo: movimentoDoFiltro === "GASTO" ? "Fixos" : "Fixas" },
+                { valor: "VARIAVEL", rotulo: "Variáveis" },
+            ] as const).map((op) => {
+                const ativo = filtroNatureza === op.valor;
+                const cor = op.valor === "TODAS" ? P.primaria : corDoGrupo(movimentoDoFiltro, op.valor, P.cores);
+                return (
+                    <Pressable
+                        key={op.valor}
+                        onPress={() => { setFiltroNatureza(op.valor); setFiltroCategoria(null); }}
+                        style={[estilos.subFiltroBotao, ativo && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) }]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: ativo }}
+                        accessibilityLabel={`Filtrar: ${op.rotulo}`}
+                    >
+                        {op.valor !== "TODAS" && (
+                            <Ionicons name={iconeDoGrupo(movimentoDoFiltro, op.valor)} size={15} color={ativo ? cor : P.textoSuave} />
+                        )}
+                        <Text style={[estilos.subFiltroTexto, ativo && { color: cor }]}>{op.rotulo}</Text>
+                    </Pressable>
+                );
+            })}
+        </View>
+    );
+
+    /* Categorias presentes no mês */
+    const chipsDeCategoria = categoriasDoMes.map((c) => {
+        const ativo = filtroCategoria === c.codigo;
+        const cor = corDoGrupo(c.movimento, c.natureza, P.cores);
+        return (
+            <Pressable
+                key={c.codigo}
+                onPress={() => setFiltroCategoria(ativo ? null : c.codigo)}
+                style={[estilos.chipCategoria, ativo && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) }]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: ativo }}
+                accessibilityLabel={`Filtrar categoria: ${c.nome}`}
+            >
+                <Ionicons name={c.icone} size={15} color={cor} />
+                <Text style={[estilos.chipCategoriaTexto, ativo && { color: P.texto }]} numberOfLines={1}>
+                    {c.nome}
+                </Text>
+            </Pressable>
+        );
+    });
+
+    const categorias = filtro !== "TODAS" && categoriasDoMes.length > 0 && (
+        desktop ? (
+            <View style={[estilos.chipsCategorias, estilos.chipsCategoriasQuebra]}>{chipsDeCategoria}</View>
+        ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={estilos.chipsCategorias}>
+                {chipsDeCategoria}
+            </ScrollView>
+        )
+    );
+
+    /* Aba Investimentos: resumo + qual rende mais */
+    const cartaoInvestimentos = filtro === "INVESTIMENTOS" && (
+        <Cartao estilos={estilos} style={estilos.investCartao}>
+            <View style={estilos.investTotais}>
+                <View style={estilos.investColuna}>
+                    <Text style={estilos.investRotulo}>Aplicado no mês</Text>
+                    <Text style={[estilos.investValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                        {formatarMoeda(totaisInvestimento.aplicado)}
+                    </Text>
+                </View>
+                <View style={estilos.investDivisor} />
+                <View style={estilos.investColuna}>
+                    <Text style={estilos.investRotulo}>Rendeu no mês</Text>
+                    <Text style={[estilos.investValor, { color: P.verde }]} numberOfLines={1} adjustsFontSizeToFit>
+                        {formatarMoeda(totaisInvestimento.rendido)}
+                    </Text>
+                </View>
+            </View>
+
+            <Text style={estilos.investSubtitulo}>Desempenho por tipo (desde o início)</Text>
+
+            {carregandoDesempenho ? (
+                <ActivityIndicator color={P.textoSuave} style={{ marginVertical: 10 }} />
+            ) : desempenho.length === 0 ? (
+                <Text style={estilos.investAjuda}>
+                    Registre seus aportes em Investimentos e, quando um investimento render, lance uma
+                    Receita em “Rendimentos de Investimentos” dizendo qual investimento rendeu. Assim o
+                    MyFinances mostra qual dos seus investimentos rende mais.
+                </Text>
+            ) : (
+                desempenho.map((d) => {
+                    const rent = d.rentabilidadePercentual === null ? null : Number(d.rentabilidadePercentual);
+                    const ehMelhor = melhorInvestimento?.codigo === d.codigo;
+                    return (
+                        <View key={d.codigo} style={estilos.investLinha}>
+                            <IconeCategoria icone={d.icone as NomeIcone} cor={P.cores.violet} tamanho={36} destaque={ehMelhor} />
+                            <View style={estilos.investLinhaInfo}>
+                                <View style={estilos.investLinhaTopo}>
+                                    <Text style={estilos.investLinhaNome} numberOfLines={1}>{d.nome}</Text>
+                                    {ehMelhor && (
+                                        <View style={[estilos.seloMelhor, { backgroundColor: comAlfa(P.verde, 0.16) }]}>
+                                            <Text style={[estilos.seloMelhorTexto, { color: P.verde }]}>Rende mais</Text>
+                                        </View>
+                                    )}
+                                </View>
+                                <Text style={estilos.investLinhaTexto} numberOfLines={1}>
+                                    Aplicado {formatarMoeda(d.aportado)} · rendeu {formatarMoeda(d.rendido)}
+                                </Text>
+                            </View>
+                            <Text style={[estilos.investRent, { color: rent !== null && rent > 0 ? P.verde : P.textoSuave }]}>
+                                {rent === null ? "—" : `${rent > 0 ? "+" : ""}${rent.toFixed(2).replace(".", ",")}%`}
+                            </Text>
+                        </View>
+                    );
+                })
+            )}
+        </Cartao>
+    );
+
+    const botaoLimparFiltros = temFiltroAtivo && (
+        <Pressable
+            onPress={limparFiltros}
+            style={estilos.botaoLimpar}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Limpar busca e filtros"
+        >
+            <Ionicons name="refresh" size={15} color={P.primaria} />
+            <Text style={estilos.botaoLimparTexto}>Limpar busca e filtros</Text>
+        </Pressable>
+    );
+
+    const conteudoLista = carregando ? (
+        <View style={estilos.estadoContainer}>
+            <ActivityIndicator size="small" color={P.primaria} />
+            <Text style={estilos.estadoTexto}>Carregando movimentações...</Text>
+        </View>
+    ) : movimentacoes.length === 0 ? (
+        <View style={estilos.estadoContainer}>
+            <Ionicons name="receipt-outline" size={30} color={P.textoSuave} />
+            <Text style={estilos.estadoTitulo}>Nenhuma movimentação neste mês</Text>
+            <Text style={estilos.estadoTexto}>Use o botão + para registrar uma entrada, um gasto ou um investimento.</Text>
+        </View>
+    ) : movimentacoesVisiveis.length === 0 ? (
+        <View style={estilos.estadoContainer}>
+            <Ionicons name="search-outline" size={30} color={P.textoSuave} />
+            <Text style={estilos.estadoTitulo}>Nada encontrado</Text>
+            <Text style={estilos.estadoTexto}>
+                {termoBusca
+                    ? `Nenhuma movimentação com “${busca.trim()}” neste filtro.`
+                    : "Não há registros para esse filtro neste mês."}
+            </Text>
+            {botaoLimparFiltros}
+        </View>
+    ) : (
+        gruposPorDia.map((grupo, indice) => (
+            <View key={grupo.chave} style={indice > 0 ? estilos.grupoSeparado : undefined}>
+                <View style={estilos.grupoCabecalho}>
+                    <Text style={estilos.grupoTitulo} numberOfLines={1}>{grupo.titulo}</Text>
+                    <Text style={estilos.grupoQuantidade}>
+                        {grupo.itens.length} {grupo.itens.length === 1 ? "movimentação" : "movimentações"}
+                    </Text>
+                </View>
+                {grupo.itens.map(renderizarMovimentacao)}
+            </View>
+        ))
+    );
+
+    const secaoLista = (
+        <View>
+            <View style={estilos.secaoCabecalho}>
+                <Text style={estilos.secaoTitulo}>Movimentações</Text>
+                <Text style={estilos.secaoQuantidade}>
+                    {temFiltroAtivo
+                        ? `${movimentacoesVisiveis.length} de ${movimentacoes.length}`
+                        : `${movimentacoes.length} ${movimentacoes.length === 1 ? "registro" : "registros"}`}
+                </Text>
+            </View>
+
+            {modoGerenciamento && (
+                <View style={estilos.aviso}>
+                    <Ionicons name="information-circle-outline" size={19} color={P.primaria} />
+                    <Text style={estilos.avisoTexto}>
+                        Toque em uma movimentação para visualizar os detalhes ou use os ícones para editar e excluir.
+                    </Text>
+                </View>
+            )}
+
+            <Cartao estilos={estilos} style={estilos.listaCartao}>
+                {conteudoLista}
+            </Cartao>
+        </View>
+    );
+
     return (
         <View style={estilos.container}>
             <FundoBrilho P={P} />
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={estilos.scrollContent}>
-                {/* ───── CONSULTOR FINANCEIRO (abre o chat) ───── */}
-                <Pressable
-                    style={estilos.botaoConsultor}
-                    onPress={() => setChatAberto(true)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Conversar com o consultor financeiro"
-                >
-                    {P.colorido && (
-                        <Mescla id="botaoConsultor" cores={P.mesclaPrimaria} opacidade={0.12} direcao="horizontal" />
-                    )}
-                    <View style={estilos.botaoConsultorIcone}>
-                        <Ionicons name="sparkles" size={18} color={P.primaria} />
-                    </View>
-                    <Text style={estilos.botaoConsultorTexto} numberOfLines={1}>
-                        Converse com seu consultor financeiro
-                    </Text>
-                    <Ionicons name="chevron-forward" size={18} color={P.textoSuave} />
-                </Pressable>
-
-                {/* ───── TOPO: título + gerenciar ───── */}
-                <View style={estilos.topo}>
-                    <View style={estilos.topoTextos}>
-                        <Text style={estilos.subtituloTopo}>Acompanhe suas movimentações</Text>
-                        <Text style={estilos.titulo} numberOfLines={1}>
-                            Transações
-                        </Text>
-                    </View>
-
-                    <Pressable
-                        style={[estilos.botaoGerenciar, modoGerenciamento && estilos.botaoGerenciarAtivo]}
-                        onPress={() => setModoGerenciamento((atual) => !atual)}
-                        accessibilityRole="button"
-                        accessibilityLabel={modoGerenciamento ? "Concluir gerenciamento" : "Gerenciar movimentações"}
-                    >
-                        {modoGerenciamento && P.colorido && <Mescla id="gerenciarAtivo" cores={P.mesclaPrimaria} />}
-                        <Ionicons
-                            name={modoGerenciamento ? "checkmark-outline" : "settings-outline"}
-                            size={18}
-                            color={modoGerenciamento ? P.sobrePrimaria : P.corGerenciar}
-                        />
-                        <Text style={[estilos.textoBotaoGerenciar, modoGerenciamento && estilos.textoBotaoGerenciarAtivo]}>
-                            {modoGerenciamento ? "Concluir" : "Gerenciar"}
-                        </Text>
-                    </Pressable>
-                </View>
-
-                {/* ───── SELETOR DE MÊS ───── */}
-                <Cartao estilos={estilos} style={estilos.seletorMes}>
-                    {P.colorido && (
-                        <View style={estilos.faixa}>
-                            <Mescla id="faixaMes" cores={P.mesclaEspectro} direcao="horizontal" />
-                        </View>
-                    )}
-
-                    <Pressable
-                        onPress={() => mudarMes(-1)}
-                        style={estilos.botaoMes}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel="Mês anterior"
-                    >
-                        <Ionicons name="chevron-back" size={22} color={P.corMes} />
-                    </Pressable>
-
-                    <View style={estilos.mesCentro}>
-                        <Ionicons name="calendar-outline" size={18} color={P.corMes} />
-                        <Text style={estilos.textoMes}>{formatarMes(dataSelecionada)}</Text>
-                    </View>
-
-                    <Pressable
-                        onPress={() => mudarMes(1)}
-                        style={estilos.botaoMes}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel="Próximo mês"
-                    >
-                        <Ionicons name="chevron-forward" size={22} color={P.corMes} />
-                    </Pressable>
-                </Cartao>
-
-                {/* ───── FILTROS ───── */}
-                <View style={estilos.filtros}>
-                    {filtros.map((opcao) => {
-                        const selecionado = filtro === opcao.value;
-
-                        return (
-                           <Pressable
-                            key={opcao.value}
-                            onPress={() => setFiltro(opcao.value)}
-                            style={[estilos.filtroBotao, selecionado && estilos.filtroBotaoSelecionado]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Filtrar: ${opcao.label}`}
-                        >
-                            {selecionado && P.colorido && (
-                                <Mescla id={`filtro${opcao.value}`} cores={P.mesclaArcoIris} direcao="horizontal" />
-                            )}
-                            <Text
-                                style={[
-                                    estilos.filtroTexto,
-                                    selecionado && estilos.filtroTextoSelecionado,
-                                    selecionado && P.colorido && estilos.filtroTextoArcoIris,
-                                ]}
-                            >
-                                {opcao.label}
-                            </Text>
-                        </Pressable>
-                        );
-                    })}
-                </View>
-
-                {/* ───── FIXA / VARIÁVEL (Entradas e Gastos) ───── */}
-                {movimentoDoFiltro && (
-                    <View style={estilos.subFiltros}>
-                        {([
-                            { valor: "TODAS", rotulo: "Todas" },
-                            { valor: "FIXA", rotulo: movimentoDoFiltro === "GASTO" ? "Fixos" : "Fixas" },
-                            { valor: "VARIAVEL", rotulo: movimentoDoFiltro === "GASTO" ? "Variáveis" : "Variáveis" },
-                        ] as const).map((op) => {
-                            const ativo = filtroNatureza === op.valor;
-                            const cor = op.valor === "TODAS" ? P.primaria : corDoGrupo(movimentoDoFiltro, op.valor, P.cores);
-                            return (
-                                <Pressable
-                                    key={op.valor}
-                                    onPress={() => { setFiltroNatureza(op.valor); setFiltroCategoria(null); }}
-                                    style={[estilos.subFiltroBotao, ativo && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) }]}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Filtrar: ${op.rotulo}`}
-                                >
-                                    {op.valor !== "TODAS" && (
-                                        <Ionicons name={iconeDoGrupo(movimentoDoFiltro, op.valor)} size={15} color={ativo ? cor : P.textoSuave} />
-                                    )}
-                                    <Text style={[estilos.subFiltroTexto, ativo && { color: cor }]}>{op.rotulo}</Text>
-                                </Pressable>
-                            );
-                        })}
-                    </View>
-                )}
-
-                {/* ───── CATEGORIAS DO MÊS ───── */}
-                {filtro !== "TODAS" && categoriasDoMes.length > 0 && (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={estilos.chipsCategorias}>
-                        {categoriasDoMes.map((c) => {
-                            const ativo = filtroCategoria === c.codigo;
-                            const cor = corDoGrupo(c.movimento, c.natureza, P.cores);
-                            return (
-                                <Pressable
-                                    key={c.codigo}
-                                    onPress={() => setFiltroCategoria(ativo ? null : c.codigo)}
-                                    style={[estilos.chipCategoria, ativo && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) }]}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Filtrar categoria: ${c.nome}`}
-                                >
-                                    <Ionicons name={c.icone} size={15} color={cor} />
-                                    <Text style={[estilos.chipCategoriaTexto, ativo && { color: P.texto }]} numberOfLines={1}>
-                                        {c.nome}
-                                    </Text>
-                                </Pressable>
-                            );
-                        })}
-                    </ScrollView>
-                )}
-
-                {/* ───── ABA INVESTIMENTOS: resumo + qual rende mais ───── */}
-                {filtro === "INVESTIMENTOS" && (
-                    <Cartao estilos={estilos} style={estilos.investCartao}>
-                        <View style={estilos.investTotais}>
-                            <View style={estilos.investColuna}>
-                                <Text style={estilos.investRotulo}>Aplicado no mês</Text>
-                                <Text style={[estilos.investValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
-                                    {formatarMoeda(totaisInvestimento.aplicado)}
-                                </Text>
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={estilos.scrollContent}
+                keyboardShouldPersistTaps="handled"
+            >
+                {desktop ? (
+                    <>
+                        {cabecalho}
+                        {/* Computador: busca e filtros à esquerda, lista à direita */}
+                        <View style={estilos.colunas}>
+                            <View style={estilos.colunaFiltros}>
+                                <Cartao estilos={estilos} style={estilos.cartaoFiltros}>
+                                    <Text style={estilos.cartaoTitulo}>Buscar e filtrar</Text>
+                                    {campoBusca}
+                                    {seletorTipo}
+                                    {subFiltros}
+                                    {categorias}
+                                    {botaoLimparFiltros}
+                                </Cartao>
+                                {cartaoResumo}
+                                {cartaoInvestimentos}
                             </View>
-                            <View style={estilos.investDivisor} />
-                            <View style={estilos.investColuna}>
-                                <Text style={estilos.investRotulo}>Rendeu no mês</Text>
-                                <Text style={[estilos.investValor, { color: P.verde }]} numberOfLines={1} adjustsFontSizeToFit>
-                                    {formatarMoeda(totaisInvestimento.rendido)}
-                                </Text>
-                            </View>
+                            <View style={estilos.colunaLista}>{secaoLista}</View>
                         </View>
-
-                        <Text style={estilos.investSubtitulo}>Desempenho por tipo (desde o início)</Text>
-
-                        {carregandoDesempenho ? (
-                            <ActivityIndicator color={P.textoSuave} style={{ marginVertical: 10 }} />
-                        ) : desempenho.length === 0 ? (
-                            <Text style={estilos.investAjuda}>
-                                Registre seus aportes em Investimentos e, quando um investimento render, lance uma
-                                Receita em “Rendimentos de Investimentos” dizendo qual investimento rendeu. Assim o
-                                MyFinances mostra qual dos seus investimentos rende mais.
-                            </Text>
-                        ) : (
-                            desempenho.map((d) => {
-                                const rent = d.rentabilidadePercentual === null ? null : Number(d.rentabilidadePercentual);
-                                const ehMelhor = melhorInvestimento?.codigo === d.codigo;
-                                return (
-                                    <View key={d.codigo} style={estilos.investLinha}>
-                                        <IconeCategoria icone={d.icone as NomeIcone} cor={P.cores.violet} tamanho={36} destaque={ehMelhor} />
-                                        <View style={estilos.investLinhaInfo}>
-                                            <View style={estilos.investLinhaTopo}>
-                                                <Text style={estilos.investLinhaNome} numberOfLines={1}>{d.nome}</Text>
-                                                {ehMelhor && (
-                                                    <View style={[estilos.seloMelhor, { backgroundColor: comAlfa(P.verde, 0.16) }]}>
-                                                        <Text style={[estilos.seloMelhorTexto, { color: P.verde }]}>Rende mais</Text>
-                                                    </View>
-                                                )}
-                                            </View>
-                                            <Text style={estilos.investLinhaTexto} numberOfLines={1}>
-                                                Aplicado {formatarMoeda(d.aportado)} · rendeu {formatarMoeda(d.rendido)}
-                                            </Text>
-                                        </View>
-                                        <Text style={[estilos.investRent, { color: rent !== null && rent > 0 ? P.verde : P.textoSuave }]}>
-                                            {rent === null ? "—" : `${rent > 0 ? "+" : ""}${rent.toFixed(2).replace(".", ",")}%`}
-                                        </Text>
-                                    </View>
-                                );
-                            })
-                        )}
-                    </Cartao>
+                    </>
+                ) : (
+                    <>
+                        {assistente}
+                        {cabecalho}
+                        {seletorMes}
+                        {cartaoResumo}
+                        <View style={estilos.blocoFiltros}>
+                            {campoBusca}
+                            {seletorTipo}
+                            {subFiltros}
+                            {categorias}
+                        </View>
+                        {cartaoInvestimentos}
+                        {secaoLista}
+                    </>
                 )}
-
-                {/* ───── LISTA ───── */}
-                <View style={estilos.secaoCabecalho}>
-                    <Text style={estilos.secaoTitulo}>Movimentações</Text>
-                    <Text style={estilos.secaoQuantidade}>{movimentacoesFiltradas.length} registro(s)</Text>
-                </View>
-
-                {modoGerenciamento && (
-                    <View style={estilos.aviso}>
-                        <Ionicons name="information-circle-outline" size={19} color={P.primaria} />
-                        <Text style={estilos.avisoTexto}>
-                            Toque em uma movimentação para visualizar os detalhes ou use os ícones para editar e excluir.
-                        </Text>
-                    </View>
-                )}
-
-                <Cartao estilos={estilos} style={estilos.listaCartao}>
-                    {carregando ? (
-                        <View style={estilos.estadoContainer}>
-                            <ActivityIndicator size="small" color={P.primaria} />
-                            <Text style={estilos.estadoTexto}>Carregando movimentações...</Text>
-                        </View>
-                    ) : movimentacoesFiltradas.length === 0 ? (
-                        <View style={estilos.estadoContainer}>
-                            <Ionicons name="receipt-outline" size={30} color={P.textoSuave} />
-                            <Text style={estilos.estadoTitulo}>Nenhuma movimentação</Text>
-                            <Text style={estilos.estadoTexto}>Não há registros para esse mês e filtro.</Text>
-                        </View>
-                    ) : (
-                        movimentacoesFiltradas.map(renderizarMovimentacao)
-                    )}
-                </Cartao>
             </ScrollView>
 
             {/* ───── MODAL: visualizar / editar / excluir ───── */}
@@ -1977,77 +2216,75 @@ export default function Transacoes() {
                 </View>
             </Modal>
 
-            <ChatFinanceiro
-                visivel={chatAberto}
-                aoFechar={() => setChatAberto(false)}
-                P={P}
-                apiUrl={API_BASE_URL}
-                token={token ?? undefined}
-                dataReferencia={dataSelecionada}
-                pagina="transacoes"
-            />
         </View>
     );
 }
 
 /* ───────────────────────── ESTILOS (gerados a partir da paleta do tema) ───────────────────────── */
-function criarEstilos(P: Paleta) {
+function criarEstilos(P: Paleta, tipo: TipoLayout) {
+    const desktop = tipo === "desktop";
+    const celular = tipo === "celular";
+    const vao = desktop ? 20 : 16;
+
     return StyleSheet.create({
         container: { flex: 1, backgroundColor: P.fundoBase },
         loadingScreen: { alignItems: "center", justifyContent: "center" },
-        // No computador o conteúdo fica centralizado com largura máxima (no celular não muda nada).
-        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48, width: "100%", maxWidth: 960, alignSelf: "center" },
-
-        /* Botão do consultor financeiro (chat) — igual ao da Home */
-        botaoConsultor: {
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            minHeight: 52,
-            paddingLeft: 8,
-            paddingRight: 16,
-            marginBottom: 22,
-            borderRadius: 26,
-            backgroundColor: P.cartaoFundo,
-            borderWidth: 1,
-            borderColor: P.cartaoBorda,
-            overflow: "hidden",
+        // Largura máxima por faixa de tela (mesmo ritmo do Início).
+        scrollContent: {
+            width: "100%",
+            maxWidth: desktop ? LARGURA_CONTEUDO.desktop : tipo === "tablet" ? LARGURA_CONTEUDO.tablet : undefined,
+            alignSelf: "center",
+            paddingHorizontal: desktop ? 24 : celular ? 18 : 28,
+            paddingTop: desktop ? 28 : celular ? 54 : 40,
+            paddingBottom: 48,
+            gap: vao,
         },
-        botaoConsultorIcone: {
-            width: 36,
-            height: 36,
-            borderRadius: 18,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: P.primariaFundo,
-        },
-        botaoConsultorTexto: { flex: 1, fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.textoSuave },
 
         cartao: {
-            borderRadius: 28,
+            borderRadius: 24,
             borderWidth: 1,
             borderColor: P.cartaoBorda,
             backgroundColor: P.cartaoFundo,
             overflow: "hidden",
             ...(P.escuro
                 ? {}
-                : { shadowColor: "#000000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
+                : { shadowColor: "#000000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 12, elevation: 2 }),
         },
+        cartaoTitulo: { fontFamily: FONTE.negrito, fontSize: 16, color: P.texto, letterSpacing: -0.2 },
 
         /* Faixa colorida fina (tema colorido) */
         faixa: { position: "absolute", top: 0, left: 0, right: 0, height: 3 },
 
+        /* Grade do computador */
+        colunas: { flexDirection: "row", alignItems: "flex-start", gap: vao },
+        colunaFiltros: { flex: 4, minWidth: 0, gap: vao },
+        colunaLista: { flex: 7, minWidth: 0 },
+        cartaoFiltros: { padding: 20, gap: 14 },
+        blocoFiltros: { gap: 12 },
+
         /* Topo */
-        topo: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+        topo: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: celular ? 6 : 0 },
         topoTextos: { flex: 1, minWidth: 0 },
-        subtituloTopo: { fontFamily: "PlusJakartaMedium", fontSize: 14, color: P.textoSuave },
-        titulo: { fontFamily: "PlusJakartaBold", fontSize: 22, color: P.texto, marginTop: 2 },
+        sobretitulo: {
+            fontFamily: FONTE.negrito,
+            fontSize: 11.5,
+            letterSpacing: 0.9,
+            textTransform: "uppercase",
+            color: P.primaria,
+        },
+        titulo: {
+            fontFamily: FONTE.negrito,
+            fontSize: desktop ? 30 : celular ? 22 : 26,
+            letterSpacing: -0.6,
+            color: P.texto,
+            marginTop: 4,
+        },
         botaoGerenciar: {
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
             minHeight: 44,
-            paddingHorizontal: 18,
+            paddingHorizontal: 16,
             borderRadius: 22,
             backgroundColor: P.cartaoFundo,
             borderWidth: 1,
@@ -2055,7 +2292,7 @@ function criarEstilos(P: Paleta) {
             overflow: "hidden",
         },
         botaoGerenciarAtivo: { backgroundColor: P.primaria, borderColor: P.primaria },
-        textoBotaoGerenciar: { fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.corGerenciar },
+        textoBotaoGerenciar: { fontFamily: FONTE.semi, fontSize: 14, color: P.corGerenciar },
         textoBotaoGerenciarAtivo: { color: P.sobrePrimaria },
 
         /* Seletor de mês */
@@ -2063,41 +2300,116 @@ function criarEstilos(P: Paleta) {
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            marginTop: 24,
-            paddingHorizontal: 8,
-            paddingVertical: 6,
+            minHeight: 48,
+            paddingHorizontal: 4,
+            borderRadius: 24,
+            backgroundColor: P.cartaoFundo,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            ...(desktop ? { width: 280 } : {}),
         },
-        botaoMes: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
-        mesCentro: { flexDirection: "row", alignItems: "center", gap: 8 },
-        textoMes: { fontFamily: "PlusJakartaSemiBold", fontSize: 15, color: P.texto },
+        botaoMes: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 20 },
+        mesCentro: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+        textoMes: { fontFamily: FONTE.semi, fontSize: 14.5, color: P.texto },
 
-        /* Filtros */
-        filtros: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 24 },
+        /* Resumo do mês */
+        resumo: { flexDirection: "row", paddingVertical: 14, paddingHorizontal: celular ? 12 : 16 },
+        resumoItem: { flex: 1, minWidth: 0, paddingHorizontal: celular ? 6 : 10 },
+        resumoDivisor: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: P.divisor },
+        resumoRotuloLinha: { flexDirection: "row", alignItems: "center", gap: 6 },
+        resumoPonto: { width: 8, height: 8, borderRadius: 3 },
+        resumoRotulo: { fontFamily: FONTE.semi, fontSize: 12, color: P.textoSuave },
+        resumoValor: { fontFamily: FONTE.negrito, fontSize: celular ? 14 : 16, color: P.texto, marginTop: 4, letterSpacing: -0.3 },
+
+        /* Busca */
+        busca: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            minHeight: 46,
+            paddingHorizontal: 14,
+            borderRadius: 14,
+            backgroundColor: P.escuro ? comAlfa(P.texto, 0.05) : P.fundoBase,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+        },
+        buscaInput: {
+            flex: 1,
+            minWidth: 0,
+            paddingVertical: 10,
+            fontFamily: FONTE.regular,
+            fontSize: 14,
+            color: P.texto,
+            ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}),
+        },
+
+        /* Filtros por tipo */
+        filtrosRolagem: { flexGrow: 0, marginHorizontal: -18 },
+        filtros: { flexDirection: "row", gap: 8, paddingHorizontal: celular ? 18 : 0 },
+        filtrosQuebra: { flexWrap: "wrap" },
         filtroBotao: {
-            minHeight: 44,
-            justifyContent: "center",
-            paddingHorizontal: 20,
-            borderRadius: 22,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            minHeight: 40,
+            paddingLeft: 16,
+            paddingRight: 8,
+            borderRadius: 20,
             backgroundColor: P.cartaoFundo,
             borderWidth: 1,
             borderColor: P.cartaoBorda,
             overflow: "hidden",
         },
         filtroBotaoSelecionado: { backgroundColor: P.primaria, borderColor: P.primaria },
-        filtroTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.textoSuave },
+        filtroTexto: { fontFamily: FONTE.semi, fontSize: 13.5, color: P.textoSuave },
         filtroTextoSelecionado: { color: P.sobrePrimaria },
         filtroTextoArcoIris: {
-                    color: "#FFFFFF",
-                    fontFamily: "PlusJakartaBold",
-                    textShadowColor: "rgba(0,0,0,0.35)",
-                    textShadowOffset: { width: 0, height: 1 },
-                    textShadowRadius: 3,
-                },
+            color: "#FFFFFF",
+            fontFamily: FONTE.negrito,
+            textShadowColor: "rgba(0,0,0,0.35)",
+            textShadowOffset: { width: 0, height: 1 },
+            textShadowRadius: 3,
+        },
+        filtroContagem: {
+            minWidth: 24,
+            height: 24,
+            paddingHorizontal: 6,
+            borderRadius: 12,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: P.botaoSuave,
+        },
+        filtroContagemSelecionada: { backgroundColor: "rgba(255,255,255,0.22)" },
+        filtroContagemTexto: { fontFamily: FONTE.negrito, fontSize: 11.5, color: P.textoSuave },
+
+        botaoLimpar: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, marginTop: 4 },
+        botaoLimparTexto: { fontFamily: FONTE.semi, fontSize: 13, color: P.primaria },
+
+        /* Grupos por dia */
+        grupoSeparado: { marginTop: 6 },
+        grupoCabecalho: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            paddingTop: 14,
+            paddingBottom: 4,
+        },
+        grupoTitulo: {
+            flex: 1,
+            fontFamily: FONTE.negrito,
+            fontSize: 11.5,
+            letterSpacing: 0.6,
+            textTransform: "uppercase",
+            color: P.textoSuave,
+        },
+        grupoQuantidade: { fontFamily: FONTE.regular, fontSize: 11.5, color: P.textoFraco },
+
         /* Lista */
-        secaoCabecalho: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 32, marginBottom: 12 },
+        secaoCabecalho: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
         secaoTitulo: { fontFamily: "PlusJakartaBold", fontSize: 18, color: P.texto },
         secaoQuantidade: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoFraco },
-        listaCartao: { paddingHorizontal: 18, paddingVertical: 4 },
+        listaCartao: { paddingHorizontal: celular ? 16 : 20, paddingTop: 2, paddingBottom: 8 },
         linhaMov: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 68, paddingVertical: 12 },
         linhaMovBorda: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: P.divisor },
         movIcone: {
@@ -2230,7 +2542,7 @@ function criarEstilos(P: Paleta) {
         opcoesTipo: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 
         /* Filtros detalhados */
-        subFiltros: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 },
+        subFiltros: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
         subFiltroBotao: {
             flexDirection: "row",
             alignItems: "center",
@@ -2243,7 +2555,8 @@ function criarEstilos(P: Paleta) {
             backgroundColor: P.botaoSuave,
         },
         subFiltroTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 13, color: P.textoSuave },
-        chipsCategorias: { gap: 8, paddingTop: 12, paddingRight: 8 },
+        chipsCategorias: { flexDirection: "row", gap: 8, paddingRight: 8 },
+        chipsCategoriasQuebra: { flexWrap: "wrap", paddingRight: 0 },
         chipCategoria: {
             flexDirection: "row",
             alignItems: "center",
@@ -2259,7 +2572,7 @@ function criarEstilos(P: Paleta) {
         chipCategoriaTexto: { fontFamily: "PlusJakartaSemiBold", fontSize: 12, color: P.textoSuave, flexShrink: 1 },
 
         /* Aba Investimentos */
-        investCartao: { marginTop: 16, padding: 18 },
+        investCartao: { padding: 18 },
         investTotais: { flexDirection: "row", alignItems: "stretch" },
         investColuna: { flex: 1, minWidth: 0, alignItems: "center" },
         investDivisor: { width: StyleSheet.hairlineWidth, backgroundColor: P.divisor, marginHorizontal: 8 },
