@@ -208,6 +208,8 @@ public class Cadastro {
             // depois eu so quero mostrar se o e-mail sem a sintaxe certa, depois disso a msg sera "Se existir algum e-mail, vc receberá as instruções"
         } else if (!"1".equals(emailExiste)) {
             mensagem = "Não encontramos um cadastro com este e-mail.";
+            // a mensagem devia ser encontramos um cadastro com este email
+            //ENTENDER COMO ISSO SE INSERE NO MEU SISTEMA
         } else {
 
             String primeiro_nome = repositorio.consultarNome(emailFormatado);
