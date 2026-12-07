@@ -1095,7 +1095,7 @@ export default function Configuracoes() {
                     {/* View que "segura" o toque: tocar dentro não fecha o pop-up,
                         e a rolagem do conteúdo continua funcionando. */}
                     <View
-                        style={[styles.modalCartao, styles.sobreCartao, { maxHeight: Math.round(alturaTela * 0.88) }]}
+                        style={[styles.modalCartao, styles.sobreCartao]}
                         onStartShouldSetResponder={() => true}
                     >
                         {P.colorido && (
@@ -1142,7 +1142,9 @@ export default function Configuracoes() {
 
                         {/* CONTEÚDO (rola quando não cabe na tela) */}
                         <ScrollView
-                            style={styles.sobreRolagem}
+                            // Altura máxima explícita: o pop-up inteiro ocupa até 88% da tela,
+                            // descontando cabeçalho + abas (~190) e o botão (~70).
+                            style={[styles.sobreRolagem, { maxHeight: Math.max(180, Math.round(alturaTela * 0.88) - 260) }]}
                             contentContainerStyle={styles.sobreRolagemConteudo}
                             showsVerticalScrollIndicator={false}
                         >
@@ -1184,7 +1186,7 @@ export default function Configuracoes() {
 
                         {/* Botão sempre visível, fora da rolagem */}
                         <TouchableOpacity
-                            style={[styles.botaoConfirmar, styles.botaoUnico, styles.sobreBotao]}
+                            style={styles.sobreBotao}
                             activeOpacity={0.7}
                             onPress={() => setModalSobre(false)}
                             accessibilityRole="button"
@@ -1888,7 +1890,7 @@ function criarEstilos(P: Paleta) {
         sobreAbaAtiva: { backgroundColor: P.primaria },
         sobreAbaTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 13, color: P.textoSuave },
         sobreAbaTextoAtivo: { fontFamily: 'PlusJakartaBold', color: textoSobre(P.primaria) },
-        sobreRolagem: { width: '100%', flexGrow: 0, flexShrink: 1 },
+        sobreRolagem: { width: '100%', flexGrow: 0, flexShrink: 0 },
         sobreRolagemConteudo: { paddingBottom: 4 },
         sobreSubtitulo: {
             fontFamily: 'PlusJakartaBold',
@@ -1904,6 +1906,24 @@ function criarEstilos(P: Paleta) {
             textAlign: 'center',
             marginBottom: 4,
         },
-        sobreBotao: { marginTop: 14 },
+        // Estilo próprio, SEM flex: 1. O flex: 1 do botaoConfirmar (feito para dois
+        // botões lado a lado) deixava o navegador encolher o botão até altura zero
+        // quando o conteúdo não cabia: sobrava só o texto, sem o fundo.
+        sobreBotao: {
+            width: '100%',
+            height: 50,
+            minHeight: 50,
+            flexGrow: 0,
+            flexShrink: 0,
+            flexBasis: 'auto',
+            marginTop: 14,
+            borderRadius: 25,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: P.primaria,
+            ...(P.escuro
+                ? {}
+                : { shadowColor: P.primaria, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 10, elevation: 3 }),
+        },
     });
 }
