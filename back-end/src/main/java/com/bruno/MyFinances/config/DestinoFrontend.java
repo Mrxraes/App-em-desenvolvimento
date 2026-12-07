@@ -50,7 +50,9 @@ public class DestinoFrontend {
         return "redirect:" + base + caminho;
     }
 
+    // trim(): um espaço colado por engano na variável de ambiente virava "%20" no link
     private static String semBarraNoFim(String url) {
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+        String limpa = url == null ? "" : url.trim();
+        return limpa.endsWith("/") ? limpa.substring(0, limpa.length() - 1) : limpa;
     }
 }
