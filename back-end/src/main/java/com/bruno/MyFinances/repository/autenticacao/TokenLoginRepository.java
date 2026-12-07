@@ -1,6 +1,7 @@
 package com.bruno.MyFinances.repository.autenticacao;
 
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -27,16 +28,22 @@ public interface TokenLoginRepository extends JpaRepository<TokenLogin, Long> {
          * Dono de uma sessão VÁLIDA: não revogada e dentro do prazo.
          * Token revogado (logout), vencido ou inexistente → null, e as rotas que usam
          * este método deixam de enxergar os dados do usuário.
-         * (LOCALTIMESTAMP usa o fuso da conexão, o mesmo do LocalDateTime.now() do Java.)
+         * O "agora" vem do Java (o mesmo relógio que gravou expira_em), e não do
+         * LOCALTIMESTAMP do banco: no Neon a conexão fica em UTC e o Java em
+         * America/Sao_Paulo, e a sessão vencia 3 horas antes do previsto.
          */
+        default Long getId(String token) {
+                return getIdValidoEm(token, LocalDateTime.now());
+        }
+
         @Query(value="""
                 SELECT usuario_id FROM token_login
                 WHERE token = encode(sha256(convert_to(:token, 'UTF8')), 'hex')
                   AND revogado = FALSE
-                  AND expira_em > LOCALTIMESTAMP
+                  AND expira_em > :agora
                 """, nativeQuery = true
         )
-        Long getId(@Param("token") String token);
+        Long getIdValidoEm(@Param("token") String token, @Param("agora") LocalDateTime agora);
 
         /** Encerra a sessão (logout). Devolve quantas linhas mudaram (0 = token desconhecido). */
         @Modifying

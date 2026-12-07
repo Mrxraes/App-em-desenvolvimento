@@ -40,8 +40,20 @@ public class CodigoTemporarioRepository {
     @PersistenceContext
     private EntityManager em;
 
+    /** Um código vale por 10 minutos a partir de data_criada. */
+    private static final long VALIDADE_MINUTOS = 10;
+
     private static LocalDateTime micros(LocalDateTime data) {
         return data == null ? null : data.truncatedTo(ChronoUnit.MICROS);
+    }
+
+    /**
+     * "Agora" medido pelo MESMO relógio que gravou data_criada (LocalDateTime.now() do Java).
+     * Não usar LOCALTIMESTAMP do banco: no Neon a conexão fica em UTC e o Java em
+     * America/Sao_Paulo, então o banco achava que todo código tinha 3 horas de idade.
+     */
+    private static LocalDateTime agora() {
+        return micros(LocalDateTime.now());
     }
 
     // =====================================================
@@ -81,12 +93,14 @@ public class CodigoTemporarioRepository {
                 AND cod = :codigo
                 AND finalidade = :finalidade
                 AND usado = FALSE
-                AND data_criada <= LOCALTIMESTAMP
-                AND data_criada + INTERVAL '10 minutes' >= LOCALTIMESTAMP
+                AND data_criada <= :agora
+                AND data_criada >= :limite
                 """)
                 .setParameter("idUsuario", idUsuario)
                 .setParameter("codigo", codigo)
                 .setParameter("finalidade", finalidade)
+                .setParameter("agora", agora())
+                .setParameter("limite", agora().minusMinutes(VALIDADE_MINUTOS))
                 .executeUpdate();
         return alterados > 0;
     }
@@ -142,12 +156,14 @@ public class CodigoTemporarioRepository {
                 AND cod = :codigo
                 AND usado = FALSE
                 AND finalidade = :finalidade
-                AND data_criada <= LOCALTIMESTAMP
-                AND data_criada + INTERVAL '10 minutes' >= LOCALTIMESTAMP
+                AND data_criada <= :agora
+                AND data_criada >= :limite
                 """)
                 .setParameter("id", id)
                 .setParameter("codigo", codigo)
                 .setParameter("finalidade", finalidade)
+                .setParameter("agora", agora())
+                .setParameter("limite", agora().minusMinutes(VALIDADE_MINUTOS))
                 .getSingleResult();
 
         return total == null ? 0 : ((Number) total).intValue();
