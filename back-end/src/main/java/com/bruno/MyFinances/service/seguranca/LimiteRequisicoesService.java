@@ -45,6 +45,7 @@ public class LimiteRequisicoesService {
 
             // Conferem senha, token ou código de 6 dígitos: contra tentativa e erro
             Map.entry("/api/login", new Regra("login", 20, MIN_15)),
+            Map.entry("/api/identificarLogin", new Regra("identificar-login", 20, MIN_15)),
             Map.entry("/api/validarEmail", new Regra("validar-codigo-login", 20, MIN_15)),
             Map.entry("/api/loginGoogle", new Regra("login-google", 20, MIN_15)),
             Map.entry("/api/loginGoogleSenha", new Regra("login-google-senha", 20, MIN_15)),

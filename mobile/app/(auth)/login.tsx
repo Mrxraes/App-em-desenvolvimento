@@ -938,6 +938,39 @@ export default function Login() {
     const [campoFocado, setCampoFocado] = useState<'email' | 'senha' | null>(null);
 
     // ========================================================
+    // LOGIN EM ETAPAS
+    // 'email': só o e-mail aparece (botão "Continuar").
+    // 'senha': o back-end pediu a senha; o campo surge com animação.
+    // (Conta do Google sem senha vai direto para a tela do código.)
+    // ========================================================
+
+    const [etapa, setEtapa] = useState<'email' | 'senha'>('email');
+    const [identificando, setIdentificando] = useState(false);
+
+    // useState (e não useRef) para o lint não acusar leitura de ref na renderização
+    const [animSenha] = useState(() => new Animated.Value(0));
+
+    const mostrarCampoSenha = (mostrar: boolean) => {
+        Animated.timing(animSenha, {
+            toValue: mostrar ? 1 : 0,
+            duration: mostrar ? 320 : 160,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: Platform.OS !== 'web',
+        }).start();
+    };
+
+    // Mudou o e-mail depois de identificar: volta para a 1ª etapa
+    const alterarEmail = (texto: string) => {
+        setEmail(texto);
+        if (etapa === 'senha') {
+            setEtapa('email');
+            setSenha('');
+            setMsg('');
+            mostrarCampoSenha(false);
+        }
+    };
+
+    // ========================================================
     // ESTADOS DO POPUP
     // ========================================================
 
@@ -1254,7 +1287,83 @@ export default function Login() {
     };
 
     // ========================================================
-    // LOGIN
+    // 1ª ETAPA: IDENTIFICAR O E-MAIL
+    // O back-end responde SENHA, CODIGO ou ERRO — sem dizer se a conta existe.
+    // ========================================================
+
+    const handleContinuar = async () => {
+
+        const emailLimpo = (email ?? '').trim();
+
+        if (emailLimpo === '') {
+            setMsg('Digite o seu e-mail.');
+            return;
+        }
+
+        if (identificando) {
+            return;
+        }
+
+        setMsg('');
+        setIdentificando(true);
+
+        try {
+
+            const response = await fetch(
+                `${API_URL}/identificarLogin`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ email: emailLimpo }),
+                }
+            );
+
+            if (!response.ok) {
+                const erro = await response.json().catch(() => null);
+                setMsg(
+                    erro?.mensagem ||
+                    `Erro no servidor (código ${response.status}). Tente novamente em instantes.`
+                );
+                return;
+            }
+
+            const resultado: { proximoPasso?: string; mensagem?: string } = await response.json();
+
+            if (resultado.proximoPasso === 'SENHA') {
+
+                setEtapa('senha');
+                mostrarCampoSenha(true);
+
+            } else if (resultado.proximoPasso === 'CODIGO') {
+
+                // Código já enviado: segue para a verificação
+                router.push({
+                    pathname: '/verificacaoUser',
+                    params: { email: emailLimpo },
+                });
+
+            } else {
+
+                setMsg(resultado.mensagem || 'Não foi possível continuar. Tente novamente.');
+
+            }
+
+        } catch (error) {
+
+            setMsg('Não foi possível se conectar ao servidor');
+            console.log(error);
+
+        } finally {
+
+            setIdentificando(false);
+
+        }
+    };
+
+    // ========================================================
+    // LOGIN (2ª ETAPA: SENHA)
     // ========================================================
 
     const handleLogin = async () => {
@@ -1717,16 +1826,32 @@ export default function Login() {
                                 placeholder="seu@gmail.com"
                                 placeholderTextColor={P.textoFraco}
                                 value={email}
-                                onChangeText={setEmail}
+                                onChangeText={alterarEmail}
                                 onFocus={() => setCampoFocado('email')}
                                 onBlur={() => setCampoFocado(null)}
+                                returnKeyType={etapa === 'email' ? 'next' : 'done'}
+                                onSubmitEditing={etapa === 'email' ? handleContinuar : undefined}
                             />
 
                         </View>
 
                         {/* ==================================================
-                            SENHA
+                            SENHA (2ª etapa: surge com animação quando o
+                            back-end pede a senha)
                         ================================================== */}
+
+                        {etapa === 'senha' && (
+                        <Animated.View
+                            style={{
+                                opacity: animSenha,
+                                transform: [{
+                                    translateY: animSenha.interpolate({
+                                        inputRange: [0, 1],
+                                        outputRange: [-12, 0],
+                                    }),
+                                }],
+                            }}
+                        >
 
                         <View style={estilos.AlinhaSenhaText}>
 
@@ -1771,6 +1896,9 @@ export default function Login() {
                                 onChangeText={setSenha}
                                 onFocus={() => setCampoFocado('senha')}
                                 onBlur={() => setCampoFocado(null)}
+                                autoFocus
+                                returnKeyType="done"
+                                onSubmitEditing={handleLogin}
                             />
 
                             <Pressable
@@ -1800,6 +1928,9 @@ export default function Login() {
                             </Pressable>
 
                         </View>
+
+                        </Animated.View>
+                        )}
 
                         {/* ==================================================
                             ERRO
@@ -1832,13 +1963,19 @@ export default function Login() {
                                 estilos.button,
                                 pressed && estilos.buttonPressed
                             ]}
-                            onPress={handleLogin}
+                            onPress={etapa === 'email' ? handleContinuar : handleLogin}
+                            disabled={identificando}
                             accessibilityRole="button"
+                            accessibilityState={{ busy: identificando }}
                         >
 
-                            <Text style={estilos.buttonText}>
-                                Entrar
-                            </Text>
+                            {identificando ? (
+                                <ActivityIndicator size="small" color={textoSobre(P.primaria)} />
+                            ) : (
+                                <Text style={estilos.buttonText}>
+                                    {etapa === 'email' ? 'Continuar' : 'Entrar'}
+                                </Text>
+                            )}
 
                         </Pressable>
 

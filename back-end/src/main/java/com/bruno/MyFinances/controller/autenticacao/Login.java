@@ -1,8 +1,6 @@
 package com.bruno.MyFinances.controller.autenticacao;
 
-import java.math.BigInteger;
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,10 +23,10 @@ import com.bruno.MyFinances.models.autenticacao.TipoTentativaLogin;
 import com.bruno.MyFinances.repository.autenticacao.CodigoTemporarioRepository;
 import com.bruno.MyFinances.repository.usuario.UsuarioRepository;
 import com.bruno.MyFinances.service.autenticacao.Codigo;
+import com.bruno.MyFinances.service.autenticacao.CodigoLoginService;
 import com.bruno.MyFinances.service.autenticacao.Email;
 import com.bruno.MyFinances.service.autenticacao.LimiteTentativasLoginService;
 import com.bruno.MyFinances.service.autenticacao.Token;
-import com.bruno.MyFinances.service.email.EnviarEmail;
 import com.bruno.MyFinances.service.senha.Password;
 import com.bruno.MyFinances.service.senha.PasswordCripto;
 
@@ -54,10 +52,9 @@ import com.bruno.MyFinances.service.senha.PasswordCripto;
 public class Login {
 
     private static final long VALIDADE_CODIGO_MINUTOS = 10;
-    private static final long INTERVALO_REENVIO_SEGUNDOS = 30;
 
     private final Email validarEmail;
-    private final EnviarEmail enviarEmail;
+    private final CodigoLoginService codigoLogin;
     private final Password validarSenha;
     private final PasswordCripto senhaMatch;
     private final UsuarioRepository repositorio;
@@ -67,12 +64,12 @@ public class Login {
     private final LimiteTentativasLoginService limiteTentativas;
     private final IpCliente ipCliente;
 
-    public Login(Email validarEmail, EnviarEmail enviarEmail, Password validarSenha, PasswordCripto senhaMatch,
+    public Login(Email validarEmail, CodigoLoginService codigoLogin, Password validarSenha, PasswordCripto senhaMatch,
                  UsuarioRepository repositorio, Codigo cod, Token criarToken,
                  CodigoTemporarioRepository codigoTemporarioRepository,
                  LimiteTentativasLoginService limiteTentativas, IpCliente ipCliente) {
         this.validarEmail = validarEmail;
-        this.enviarEmail = enviarEmail;
+        this.codigoLogin = codigoLogin;
         this.validarSenha = validarSenha;
         this.senhaMatch = senhaMatch;
         this.repositorio = repositorio;
@@ -243,7 +240,7 @@ public class Login {
         if (ultimo == null || ultimo.plusMinutes(VALIDADE_CODIGO_MINUTOS).isBefore(agora)) {
             return new ReenviarCodigoResponse(false, "Faça login novamente para receber um novo código.");
         }
-        if (ultimo.plusSeconds(INTERVALO_REENVIO_SEGUNDOS).isAfter(agora)) {
+        if (codigoLogin.enviadoHaPouco(idUsuario)) {
             return new ReenviarCodigoResponse(false, "Aguarde alguns segundos para pedir um novo código.");
         }
 
@@ -260,22 +257,9 @@ public class Login {
     // AUXILIARES
     // =====================================================
 
-    /** Gera um código novo para o usuário (apagando os anteriores dele) e envia em segundo plano. */
+    /** Gera um código novo e envia em segundo plano (lógica no CodigoLoginService). */
     private void gerarEEnviarCodigo(String email) {
-        Long id = repositorio.pegarId(email);
-        if (id == null) {
-            return;
-        }
-        String primeiroNome = repositorio.consultarNome(email);
-
-        // Invalida só os códigos de login anteriores DESTE usuário
-        codigoTemporarioRepository.excluirCodigosPorFinalidade(id, Codigo.FINALIDADE_LOGIN);
-
-        String codigo = cod.criarCod();
-        codigoTemporarioRepository.inserirCod(codigo, LocalDateTime.now().truncatedTo(ChronoUnit.MICROS),
-                BigInteger.valueOf(id), Codigo.FINALIDADE_LOGIN);
-
-        enviarEmail.enviarEmailAutenticacao(codigo, email, "login", primeiroNome); // @Async
+        codigoLogin.gerarEEnviar(email);
     }
 
     private static String normalizar(String email) {

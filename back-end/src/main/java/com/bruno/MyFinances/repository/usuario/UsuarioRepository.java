@@ -194,6 +194,18 @@ List<Object[]> carregarDadosPessoais(@Param("id") Long id);
         """, nativeQuery = true)
     String buscarGoogleIdPorId(@Param("id") Long id);
 
+    // Login em etapas: conta ATIVA, vinculada ao Google e SEM senha própria?
+    // (Essa conta entra pelo código enviado ao e-mail, sem pedir senha.)
+    @Query(value = """
+        SELECT COUNT(*) > 0
+        FROM usuario
+        WHERE email = :email
+        AND google_id IS NOT NULL
+        AND (senha IS NULL OR senha = '')
+        AND ativo = TRUE
+        """, nativeQuery = true)
+    boolean contaGoogleSemSenha(@Param("email") String email);
+
     // Vincula a conta Google a um usuário que já existia (cadastro LOCAL).
     // Só grava se ainda não houver outro Google ID vinculado.
     @Modifying
