@@ -149,7 +149,9 @@ public class GoogleAuthService {
     // PASSO 2: GOOGLE + SENHA
     // =====================================================
 
-    @Transactional(readOnly = true)
+    // Não é readOnly: com a senha certa, grava a sessão (INSERT em token_login),
+    // e o PostgreSQL recusa gravação numa transação somente leitura.
+    @Transactional
     public LoginGoogleResponse autenticarComSenha(String idToken, String senha) {
 
         GoogleIdToken.Payload dados = validarIdToken(idToken);
