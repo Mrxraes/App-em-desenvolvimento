@@ -1302,6 +1302,23 @@ export default function Login() {
                 }
             );
 
+            // Erro do servidor (500, 429...): mostra o erro em vez de
+            // ficar parado em silêncio. Usa a mensagem do back-end, se houver.
+
+            if (!response.ok) {
+
+                const erro = await response.json().catch(() => null);
+
+                setpassarPag(false);
+
+                setMsg(
+                    erro?.mensagem ||
+                    `Erro no servidor (código ${response.status}). Tente novamente em instantes.`
+                );
+
+                return;
+            }
+
             const resultado = await response.json();
 
             // Se o servidor devolver algo vazio ou nulo,
