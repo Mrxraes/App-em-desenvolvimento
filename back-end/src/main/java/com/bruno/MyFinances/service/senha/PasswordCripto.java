@@ -26,8 +26,12 @@ public class PasswordCripto {
     public boolean macthSenha(String senha, String email) {
         
         boolean senhaMatch = false;
-        String emailExiste = metodos.existeEmail(email);
         String senhaHashBanco =  metodos.consultarSenha(email);
+        // Conta sem senha (criada pelo Google): não há o que comparar.
+        // Sem esta checagem o BCrypt lança "salt cannot be null" (erro 500).
+        if (senha == null || senhaHashBanco == null || senhaHashBanco.isBlank()) {
+            return false;
+        }
         if (BCrypt.checkpw(senha, senhaHashBanco)) {
                 senhaMatch = true;
         }
