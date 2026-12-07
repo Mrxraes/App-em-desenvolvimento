@@ -2,7 +2,12 @@ import { API_BASE_URL as API_URL } from '@/constants/api';
 import { useData } from "@/context/DataContext";
 import { useTheme } from "@/context/ThemeContext";
 import type { Tema } from "@/context/ThemeContext";
-import ChatFinanceiro from "@/components/ChatFinanceiro";
+import BotaoAssistente from "@/components/design/BotaoAssistente";
+import CirculoAnimado from "@/components/design/CirculoAnimado";
+import { usePaleta } from "@/components/design/paleta";
+import { FONTE, LARGURA_CONTEUDO } from "@/components/design/tokens";
+import { useAssistente } from "@/context/AssistenteContext";
+import { useLayout, type TipoLayout } from "@/hooks/use-layout";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import {
@@ -939,7 +944,6 @@ function Mescla({
 }
 
 /* ───────────────────────── ANEL DE LUZ POR CATEGORIAS ───────────────────────── */
-const CirculoAnimado = Animated.createAnimatedComponent(Circle);
 
 /**
  * Gira um elemento do SVG em volta de (cx, cy).
@@ -1463,7 +1467,12 @@ export default function Relatorios() {
     const temaAtivo = validarTema(tema);
 
     const P = useMemo(() => criarPaleta(Colors, temaAtivo), [Colors, temaAtivo]);
-    const styles = useMemo(() => criarEstilos(P), [P]);
+    const { tipo: tipoLayout } = useLayout();
+    const desktop = tipoLayout === "desktop";
+    const celular = tipoLayout === "celular";
+    const styles = useMemo(() => criarEstilos(P, tipoLayout), [P, tipoLayout]);
+    const { abrirAssistente } = useAssistente();
+    const PD = usePaleta(); // paleta da base visual (botão do assistente)
 
     const [fontsLoaded] = useFonts({
         PlusJakartaExtraLight: require("../../assets/fonts/PlusJakartaSans-ExtraLight.ttf"),
@@ -1477,7 +1486,6 @@ export default function Relatorios() {
     //////////////////
 
     const [token, setToken] = useState("");
-    const [chatAberto, setChatAberto] = useState(false);
     const [erro, setErro] = useState("");
     const [carregando, setCarregando] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
@@ -2409,6 +2417,528 @@ export default function Relatorios() {
     // TELA
     //////////////////
 
+    /* ═════════════ PEDAÇOS DA TELA (montados conforme o tamanho) ═════════════ */
+
+    const assistente = (
+        <BotaoAssistente
+            P={PD}
+            pagina="relatorios"
+            onPress={() => abrirAssistente("relatorios")}
+            compacto={celular}
+        />
+    );
+
+    // Período do relatório
+    const seletorPeriodo = (
+        <>
+            <Cartao estilos={styles} style={styles.selectDate}>
+                <View style={styles.dateIcon}>
+                    <Ionicons
+                        name="calendar-outline"
+                        size={18}
+                        color={P.corPeriodo}
+                    />
+                </View>
+
+                <TouchableOpacity
+                    style={styles.dateTextContainer}
+                    onPress={() => setMostrarPicker(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Escolher período: ${formatarData(
+                        dataReferencia
+                    )}`}
+                >
+                    <Text style={styles.dateCaption}>
+                        PERÍODO DO RELATÓRIO
+                    </Text>
+
+                    <Text style={styles.textDate}>
+                        {formatarData(dataReferencia)}
+                    </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                    style={styles.dateNavigationButton}
+                    onPress={() => mudarMes(-1)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Mês anterior"
+                >
+                    <Ionicons
+                        name="chevron-back"
+                        size={19}
+                        color={P.corPeriodo}
+                    />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                    style={[
+                        styles.dateNavigationButton,
+                        !podeAvancarMes &&
+                            styles.dateNavigationDisabled,
+                    ]}
+                    onPress={() => mudarMes(1)}
+                    disabled={!podeAvancarMes}
+                    accessibilityRole="button"
+                    accessibilityLabel="Próximo mês"
+                >
+                    <Ionicons
+                        name="chevron-forward"
+                        size={19}
+                        color={
+                            podeAvancarMes
+                                ? P.corPeriodo
+                                : P.textoFraco
+                        }
+                    />
+                </TouchableOpacity>
+            </Cartao>
+
+            {mostrarPicker && (
+                <SeletorData
+                    value={dataReferencia}
+                    mode="date"
+                    display="default"
+                    themeVariant={P.escuro ? "dark" : "light"}
+                    onChange={selecionarData}
+                    maximumDate={new Date()}
+                />
+            )}
+        </>
+    );
+    // Erro / carregando
+    const avisos = (
+        <>
+            {erro ? (
+                <View style={styles.errorNotice}>
+                    <Ionicons
+                        name="alert-circle-outline"
+                        size={18}
+                        color={P.vermelho}
+                    />
+
+                    <Text style={styles.errorText}>
+                        {erro}
+                    </Text>
+
+                    <TouchableOpacity
+                        onPress={() => {
+                            carregarDashboard();
+                            carregarEvolucao();
+                        }}
+                        accessibilityRole="button"
+                    >
+                        <Text style={styles.retryText}>
+                            Tentar novamente
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+            ) : null}
+
+            {/* CARREGAMENTO */}
+
+            {carregando ? (
+                <View style={styles.loadingNotice}>
+                    <Ionicons
+                        name="sync-outline"
+                        size={15}
+                        color={P.primaria}
+                    />
+
+                    <Text style={styles.loadingText}>
+                        {resumo
+                            ? "Atualizando relatório..."
+                            : "Carregando relatório..."}
+                    </Text>
+                </View>
+            ) : null}
+        </>
+    );
+    // Evolução mensal
+    const cartaoEvolucao = (
+        <>
+            <Cartao estilos={styles} style={styles.sectionCard}>
+                {P.colorido && (
+                    <View style={styles.faixa}>
+                        <Mescla id="faixaEvolucao" cores={P.mesclaEspectro} direcao="horizontal" />
+                    </View>
+                )}
+
+                <View style={styles.insightsCabecalho}>
+                    <View style={styles.insightsIconeTitulo}>
+                        <Ionicons name="stats-chart-outline" size={22} color={P.primaria} />
+                    </View>
+
+                    <View style={styles.sectionTitleTexts}>
+                        <Text style={styles.sectionTitle}>Evolução mensal</Text>
+                        <Text style={styles.sectionSubtitle}>
+                            De janeiro até {formatarData(dataReferencia)}
+                        </Text>
+                    </View>
+                </View>
+
+                {/* Escolha da visão */}
+                <View style={styles.visaoSeletor} accessibilityRole="tablist">
+                    {MODOS_VISAO.map((m) => {
+                        const ativo = m.id === modoVisao;
+                        return (
+                            <TouchableOpacity
+                                key={m.id}
+                                style={[styles.visaoBotao, ativo && styles.visaoBotaoAtivo]}
+                                onPress={() => escolherVisao(m.id)}
+                                accessibilityRole="tab"
+                                accessibilityState={{ selected: ativo }}
+                                accessibilityLabel={`Ver como ${m.rotulo.toLowerCase()}`}
+                            >
+                                <Ionicons
+                                    name={m.icone}
+                                    size={17}
+                                    color={ativo ? P.primaria : P.textoSuave}
+                                />
+                                <Text style={[styles.visaoTexto, ativo && styles.visaoTextoAtivo]}>
+                                    {m.rotulo}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </View>
+
+                {erroEvolucao ? (
+                    <Text style={[styles.errorText, { marginBottom: 12 }]}>{erroEvolucao}</Text>
+                ) : null}
+
+                {semMovimentoNoAno ? (
+                    <View style={styles.estadoContainer}>
+                        <Ionicons name="stats-chart-outline" size={30} color={P.textoSuave} />
+                        <Text style={styles.estadoTitulo}>Sem movimentações em {dataReferencia.getFullYear()}</Text>
+                        <Text style={styles.estadoTexto}>
+                            Registre entradas, gastos ou investimentos para ver a evolução mês a mês.
+                        </Text>
+                    </View>
+                ) : modoVisao === "tabela" ? (
+                    <>
+                        <View style={styles.categoryHeader}>
+                            <Text style={styles.categoryHeaderLabel}>MÊS</Text>
+                            <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>ENTRADAS</Text>
+                            <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>GASTOS</Text>
+                            <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>INVEST.</Text>
+                            <Text style={[styles.categoryHeaderLabel, { textAlign: "right" }]}>SALDO</Text>
+                        </View>
+
+                        {linhasEvolucao.map((linha, i) => (
+                            <View
+                                key={linha.mes}
+                                style={[
+                                    styles.categoryRow,
+                                    i === linhasEvolucao.length - 1 && styles.tabelaLinhaAtual,
+                                ]}
+                            >
+                                <Text style={[styles.categoryLabel, { flex: 1 }]}>{linha.mes}</Text>
+
+                                <Text style={[styles.categoryValue, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarDinheiro(linha.entradas)}
+                                </Text>
+
+                                <Text style={[styles.categoryValue, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarDinheiro(linha.gastos)}
+                                </Text>
+
+                                <Text style={[styles.categoryValue, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                                    {formatarDinheiro(linha.investido)}
+                                </Text>
+
+                                <Text
+                                    style={[styles.categoryValue, { textAlign: "right", color: linha.saldo < 0 ? P.corSaida : P.texto }]}
+                                    numberOfLines={1}
+                                    adjustsFontSizeToFit
+                                >
+                                    {formatarDinheiro(linha.saldo)}
+                                </Text>
+                            </View>
+                        ))}
+
+                        <View style={[styles.categoryRow, styles.tabelaTotal]}>
+                            <Text style={[styles.categoryLabel, styles.tabelaTotalTexto, { flex: 1 }]}>Total</Text>
+
+                            <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
+                                {formatarDinheiro(totalAno.entradas)}
+                            </Text>
+
+                            <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
+                                {formatarDinheiro(totalAno.gastos)}
+                            </Text>
+
+                            <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                                {formatarDinheiro(totalAno.investido)}
+                            </Text>
+
+                            <Text
+                                style={[styles.categoryValue, styles.tabelaTotalTexto, { textAlign: "right", color: totalAno.saldo < 0 ? P.corSaida : P.texto }]}
+                                numberOfLines={1}
+                                adjustsFontSizeToFit
+                            >
+                                {formatarDinheiro(totalAno.saldo)}
+                            </Text>
+                        </View>
+                    </>
+                ) : (
+                    <>
+                        {/* Legenda */}
+                        <View style={styles.legendaLinha}>
+                            {modoVisao === "saldo" ? (
+                                <>
+                                    <View style={styles.legendaItem}>
+                                        <View style={[styles.legendaPonto, { backgroundColor: P.corEntrada }]} />
+                                        <Text style={styles.legendaTexto}>Mês no azul</Text>
+                                    </View>
+                                    <View style={styles.legendaItem}>
+                                        <View style={[styles.legendaPonto, { backgroundColor: P.corSaida }]} />
+                                        <Text style={styles.legendaTexto}>Mês no vermelho</Text>
+                                    </View>
+                                </>
+                            ) : (
+                                <>
+                                    <View style={styles.legendaItem}>
+                                        <View style={[styles.legendaPonto, { backgroundColor: P.corEntrada }]} />
+                                        <Text style={styles.legendaTexto}>Entradas</Text>
+                                    </View>
+                                    <View style={styles.legendaItem}>
+                                        <View style={[styles.legendaPonto, { backgroundColor: P.corSaida }]} />
+                                        <Text style={styles.legendaTexto}>Gastos</Text>
+                                    </View>
+                                    <View style={styles.legendaItem}>
+                                        <View style={[styles.legendaPonto, { backgroundColor: P.cores.violet }]} />
+                                        <Text style={styles.legendaTexto}>Investimentos</Text>
+                                    </View>
+                                </>
+                            )}
+                        </View>
+
+                        <GraficoEvolucao
+                            linhas={linhasEvolucao}
+                            modo={modoVisao}
+                            selecionado={indiceSelecionado}
+                            onSelecionar={setMesSelecionado}
+                            P={P}
+                        />
+
+                        {/* Detalhe do mês tocado */}
+                        {linhaSelecionada ? (
+                            <View style={styles.detalheMes}>
+                                <Text style={styles.detalheTitulo}>{MESES_LONGO[indiceSelecionado]}</Text>
+
+                                <View style={styles.detalheLinha}>
+                                    <View style={styles.detalheItem}>
+                                        <Text style={styles.detalheRotulo}>Entradas</Text>
+                                        <Text style={[styles.detalheValor, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
+                                            {formatarDinheiro(linhaSelecionada.entradas)}
+                                        </Text>
+                                    </View>
+
+                                    <View style={styles.detalheItem}>
+                                        <Text style={styles.detalheRotulo}>Gastos</Text>
+                                        <Text style={[styles.detalheValor, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
+                                            {formatarDinheiro(linhaSelecionada.gastos)}
+                                        </Text>
+                                    </View>
+
+                                    <View style={styles.detalheItem}>
+                                        <Text style={styles.detalheRotulo}>Investido</Text>
+                                        <Text style={[styles.detalheValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
+                                            {formatarDinheiro(linhaSelecionada.investido)}
+                                        </Text>
+                                    </View>
+
+                                    <View style={styles.detalheItem}>
+                                        <Text style={styles.detalheRotulo}>Saldo</Text>
+                                        <Text
+                                            style={[styles.detalheValor, { color: linhaSelecionada.saldo < 0 ? P.corSaida : P.texto }]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                        >
+                                            {formatarDinheiro(linhaSelecionada.saldo)}
+                                        </Text>
+                                    </View>
+                                </View>
+                            </View>
+                        ) : null}
+                    </>
+                )}
+            </Cartao>
+        </>
+    );
+    // Entradas
+    const cartaoEntradas = (
+        <>
+            <Cartao estilos={styles} style={styles.sectionCard}>
+                {P.colorido && (
+                    <View style={styles.faixa}>
+                        <Mescla id="faixaEntradas" cores={P.mesclaEntradas} direcao="horizontal" />
+                    </View>
+                )}
+
+                {renderizarCabecalhoSecao(
+                    "iconeEntradas",
+                    "trending-up",
+                    P.corEntrada,
+                    "Entradas",
+                    "De onde vem seu dinheiro",
+                    String(numero(resumo?.totalEntradas))
+                )}
+
+                {renderizarDistribuicao("ENTRADA")}
+            </Cartao>
+        </>
+    );
+    // Gastos
+    const cartaoGastos = (
+        <>
+            <Cartao estilos={styles} style={styles.sectionCard}>
+                {P.colorido && (
+                    <View style={styles.faixa}>
+                        <Mescla id="faixaSaidas" cores={P.mesclaSaidas} direcao="horizontal" />
+                    </View>
+                )}
+
+                {renderizarCabecalhoSecao(
+                    "iconeSaidas",
+                    "trending-down",
+                    P.corSaida,
+                    "Gastos",
+                    "Para onde vai seu dinheiro",
+                    String(numero(resumo?.totalGastos))
+                )}
+
+                {renderizarDistribuicao("GASTO")}
+            </Cartao>
+        </>
+    );
+    // Investimentos
+    const cartaoInvestimentos = (
+        <>
+            <Cartao estilos={styles} style={styles.sectionCard}>
+                {P.colorido && (
+                    <View style={styles.faixa}>
+                        <Mescla id="faixaInvest" cores={[P.cores.violet, P.cores.cyan, P.cores.pink]} direcao="horizontal" />
+                    </View>
+                )}
+
+                {renderizarCabecalhoSecao(
+                    "iconeInvest",
+                    "rocket-outline",
+                    P.cores.violet,
+                    "Investimentos",
+                    "Onde você aplica e o que mais rende",
+                    String(numero(resumo?.totalInvestido))
+                )}
+
+                {renderizarInvestimentos()}
+            </Cartao>
+        </>
+    );
+    // Insights (última seção)
+    const cartaoInsights = (
+        <>
+            <Cartao estilos={styles} style={styles.sectionCard}>
+                {P.colorido && (
+                    <View style={styles.faixa}>
+                        <Mescla id="faixaInsights" cores={P.mesclaEspectro} direcao="horizontal" />
+                    </View>
+                )}
+
+                <View style={styles.insightsCabecalho}>
+                    <View style={styles.insightsIconeTitulo}>
+                        <Ionicons
+                            name="bulb-outline"
+                            size={22}
+                            color={P.primaria}
+                        />
+                    </View>
+
+                    <View style={styles.sectionTitleTexts}>
+                        <Text style={styles.sectionTitle}>
+                            Insights
+                        </Text>
+
+                        <Text style={styles.sectionSubtitle}>
+                            O que seus números estão dizendo
+                        </Text>
+                    </View>
+                </View>
+
+                {insightsVisiveis.map((insight) => {
+                    const cor = corDoTom(insight.tom);
+                    return (
+                        <View key={insight.id} style={styles.insightCard}>
+                            <View style={[styles.insightIconeCirculo, { backgroundColor: comAlfa(cor, 0.16) }]}>
+                                <Ionicons name={insight.icone} size={20} color={cor} />
+                            </View>
+
+                            <View style={styles.insightTextos}>
+                                <Text style={styles.insightTitulo}>{insight.titulo}</Text>
+                                <Text style={styles.insightTexto}>{insight.texto}</Text>
+                            </View>
+
+                            {insight.destaque ? (
+                                <View style={[styles.insightPill, { backgroundColor: comAlfa(cor, 0.16) }]}>
+                                    <Text
+                                        style={[styles.insightPillTexto, { color: cor }]}
+                                        numberOfLines={1}
+                                        adjustsFontSizeToFit
+                                    >
+                                        {insight.destaque}
+                                    </Text>
+                                </View>
+                            ) : null}
+                        </View>
+                    );
+                })}
+
+                {insights.length > 4 ? (
+                    <TouchableOpacity
+                        style={styles.verMais}
+                        onPress={() => setVerTodosInsights((v) => !v)}
+                        accessibilityRole="button"
+                    >
+                        <Text style={styles.verMaisTexto}>
+                            {verTodosInsights ? "Mostrar menos" : `Ver todos (${insights.length})`}
+                        </Text>
+                        <Ionicons
+                            name={verTodosInsights ? "chevron-up" : "chevron-down"}
+                            size={15}
+                            color={P.primaria}
+                        />
+                    </TouchableOpacity>
+                ) : null}
+
+                {insights.length === 0 && (
+                    <View style={styles.estadoContainer}>
+                        <Ionicons name="cloud-offline" size={32} color={P.textoSuave} />
+
+                        <Text style={styles.estadoTitulo}>
+                            Nenhuma movimentação neste período.
+                        </Text>
+
+                        <Text style={styles.estadoTexto}>
+                            Registre entradas ou saídas para acompanhar sua vida financeira.
+                        </Text>
+                    </View>
+                )}
+            </Cartao>
+        </>
+    );
+
+    const cabecalho = (
+        <View style={styles.topo}>
+            <View style={styles.topoTextos}>
+                <Text style={styles.sobretitulo} numberOfLines={1}>Acompanhe sua vida financeira</Text>
+                <Text style={styles.titulo} numberOfLines={1}>
+                    Relatórios
+                </Text>
+            </View>
+            {desktop && <View style={styles.periodoNoTopo}>{seletorPeriodo}</View>}
+        </View>
+    );
+
     return (
         <View style={styles.container}>
             <FundoBrilho P={P} />
@@ -2417,579 +2947,74 @@ export default function Relatorios() {
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
             >
-                {/* CONSULTOR FINANCEIRO (abre o chat) */}
-
-                <Pressable
-                    style={styles.botaoConsultor}
-                    onPress={() => setChatAberto(true)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Conversar com o consultor financeiro"
-                >
-                    {P.colorido && (
-                        <Mescla
-                            id="botaoConsultor"
-                            cores={[P.cores.violet, P.cores.pink]}
-                            opacidade={0.12}
-                            direcao="horizontal"
-                        />
-                    )}
-                    <View style={styles.botaoConsultorIcone}>
-                        <Ionicons name="sparkles" size={18} color={P.primaria} />
-                    </View>
-                    <Text style={styles.botaoConsultorTexto} numberOfLines={1}>
-                        Converse com seu consultor financeiro
-                    </Text>
-                    <Ionicons name="chevron-forward" size={18} color={P.textoSuave} />
-                </Pressable>
-
-                {/* CABEÇALHO */}
-
-                <View style={styles.topo}>
-                    <View style={styles.topoTextos}>
-                        <Text style={styles.subtituloTopo}>
-                            Acompanhe sua vida financeira
-                        </Text>
-
-                        <Text style={styles.titulo} numberOfLines={1}>
-                            Relatórios
-                        </Text>
-                    </View>
-                </View>
-
-                {/* SELEÇÃO DO PERÍODO */}
-
-                <Cartao estilos={styles} style={styles.selectDate}>
-                    <View style={styles.dateIcon}>
-                        <Ionicons
-                            name="calendar-outline"
-                            size={18}
-                            color={P.corPeriodo}
-                        />
-                    </View>
-
-                    <TouchableOpacity
-                        style={styles.dateTextContainer}
-                        onPress={() => setMostrarPicker(true)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Escolher período: ${formatarData(
-                            dataReferencia
-                        )}`}
-                    >
-                        <Text style={styles.dateCaption}>
-                            PERÍODO DO RELATÓRIO
-                        </Text>
-
-                        <Text style={styles.textDate}>
-                            {formatarData(dataReferencia)}
-                        </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={styles.dateNavigationButton}
-                        onPress={() => mudarMes(-1)}
-                        accessibilityRole="button"
-                        accessibilityLabel="Mês anterior"
-                    >
-                        <Ionicons
-                            name="chevron-back"
-                            size={19}
-                            color={P.corPeriodo}
-                        />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[
-                            styles.dateNavigationButton,
-                            !podeAvancarMes &&
-                                styles.dateNavigationDisabled,
-                        ]}
-                        onPress={() => mudarMes(1)}
-                        disabled={!podeAvancarMes}
-                        accessibilityRole="button"
-                        accessibilityLabel="Próximo mês"
-                    >
-                        <Ionicons
-                            name="chevron-forward"
-                            size={19}
-                            color={
-                                podeAvancarMes
-                                    ? P.corPeriodo
-                                    : P.textoFraco
-                            }
-                        />
-                    </TouchableOpacity>
-                </Cartao>
-
-                {mostrarPicker && (
-                    <SeletorData
-                        value={dataReferencia}
-                        mode="date"
-                        display="default"
-                        themeVariant={P.escuro ? "dark" : "light"}
-                        onChange={selecionarData}
-                        maximumDate={new Date()}
-                    />
+                {desktop ? (
+                    <>
+                        {cabecalho}
+                        {avisos}
+                        {/* Computador: evolução; entradas + gastos lado a lado; investimentos; insights por último */}
+                        {cartaoEvolucao}
+                        <View style={styles.linha}>
+                            <View style={styles.colunaMetade}>{cartaoEntradas}</View>
+                            <View style={styles.colunaMetade}>{cartaoGastos}</View>
+                        </View>
+                        {cartaoInvestimentos}
+                        {cartaoInsights}
+                    </>
+                ) : (
+                    <>
+                        {assistente}
+                        {cabecalho}
+                        {seletorPeriodo}
+                        {avisos}
+                        {cartaoEvolucao}
+                        {tipoLayout === "tablet" ? (
+                            <View style={styles.linha}>
+                                <View style={styles.colunaMetade}>{cartaoEntradas}</View>
+                                <View style={styles.colunaMetade}>{cartaoGastos}</View>
+                            </View>
+                        ) : (
+                            <>
+                                {cartaoEntradas}
+                                {cartaoGastos}
+                            </>
+                        )}
+                        {cartaoInvestimentos}
+                        {cartaoInsights}
+                    </>
                 )}
-
-                {/* ERRO */}
-
-                {erro ? (
-                    <View style={styles.errorNotice}>
-                        <Ionicons
-                            name="alert-circle-outline"
-                            size={18}
-                            color={P.vermelho}
-                        />
-
-                        <Text style={styles.errorText}>
-                            {erro}
-                        </Text>
-
-                        <TouchableOpacity
-                            onPress={() => {
-                                carregarDashboard();
-                                carregarEvolucao();
-                            }}
-                            accessibilityRole="button"
-                        >
-                            <Text style={styles.retryText}>
-                                Tentar novamente
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                ) : null}
-
-                {/* CARREGAMENTO */}
-
-                {carregando ? (
-                    <View style={styles.loadingNotice}>
-                        <Ionicons
-                            name="sync-outline"
-                            size={15}
-                            color={P.primaria}
-                        />
-
-                        <Text style={styles.loadingText}>
-                            {resumo
-                                ? "Atualizando relatório..."
-                                : "Carregando relatório..."}
-                        </Text>
-                    </View>
-                ) : null}
-
-                {/* EVOLUÇÃO MENSAL */}
-
-                <Cartao estilos={styles} style={styles.sectionCard}>
-                    {P.colorido && (
-                        <View style={styles.faixa}>
-                            <Mescla id="faixaEvolucao" cores={P.mesclaEspectro} direcao="horizontal" />
-                        </View>
-                    )}
-
-                    <View style={styles.insightsCabecalho}>
-                        <View style={styles.insightsIconeTitulo}>
-                            <Ionicons name="stats-chart-outline" size={22} color={P.primaria} />
-                        </View>
-
-                        <View style={styles.sectionTitleTexts}>
-                            <Text style={styles.sectionTitle}>Evolução mensal</Text>
-                            <Text style={styles.sectionSubtitle}>
-                                De janeiro até {formatarData(dataReferencia)}
-                            </Text>
-                        </View>
-                    </View>
-
-                    {/* Escolha da visão */}
-                    <View style={styles.visaoSeletor} accessibilityRole="tablist">
-                        {MODOS_VISAO.map((m) => {
-                            const ativo = m.id === modoVisao;
-                            return (
-                                <TouchableOpacity
-                                    key={m.id}
-                                    style={[styles.visaoBotao, ativo && styles.visaoBotaoAtivo]}
-                                    onPress={() => escolherVisao(m.id)}
-                                    accessibilityRole="tab"
-                                    accessibilityState={{ selected: ativo }}
-                                    accessibilityLabel={`Ver como ${m.rotulo.toLowerCase()}`}
-                                >
-                                    <Ionicons
-                                        name={m.icone}
-                                        size={17}
-                                        color={ativo ? P.primaria : P.textoSuave}
-                                    />
-                                    <Text style={[styles.visaoTexto, ativo && styles.visaoTextoAtivo]}>
-                                        {m.rotulo}
-                                    </Text>
-                                </TouchableOpacity>
-                            );
-                        })}
-                    </View>
-
-                    {erroEvolucao ? (
-                        <Text style={[styles.errorText, { marginBottom: 12 }]}>{erroEvolucao}</Text>
-                    ) : null}
-
-                    {semMovimentoNoAno ? (
-                        <View style={styles.estadoContainer}>
-                            <Ionicons name="stats-chart-outline" size={30} color={P.textoSuave} />
-                            <Text style={styles.estadoTitulo}>Sem movimentações em {dataReferencia.getFullYear()}</Text>
-                            <Text style={styles.estadoTexto}>
-                                Registre entradas, gastos ou investimentos para ver a evolução mês a mês.
-                            </Text>
-                        </View>
-                    ) : modoVisao === "tabela" ? (
-                        <>
-                            <View style={styles.categoryHeader}>
-                                <Text style={styles.categoryHeaderLabel}>MÊS</Text>
-                                <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>ENTRADAS</Text>
-                                <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>GASTOS</Text>
-                                <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>INVEST.</Text>
-                                <Text style={[styles.categoryHeaderLabel, { textAlign: "right" }]}>SALDO</Text>
-                            </View>
-
-                            {linhasEvolucao.map((linha, i) => (
-                                <View
-                                    key={linha.mes}
-                                    style={[
-                                        styles.categoryRow,
-                                        i === linhasEvolucao.length - 1 && styles.tabelaLinhaAtual,
-                                    ]}
-                                >
-                                    <Text style={[styles.categoryLabel, { flex: 1 }]}>{linha.mes}</Text>
-
-                                    <Text style={[styles.categoryValue, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
-                                        {formatarDinheiro(linha.entradas)}
-                                    </Text>
-
-                                    <Text style={[styles.categoryValue, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
-                                        {formatarDinheiro(linha.gastos)}
-                                    </Text>
-
-                                    <Text style={[styles.categoryValue, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
-                                        {formatarDinheiro(linha.investido)}
-                                    </Text>
-
-                                    <Text
-                                        style={[styles.categoryValue, { textAlign: "right", color: linha.saldo < 0 ? P.corSaida : P.texto }]}
-                                        numberOfLines={1}
-                                        adjustsFontSizeToFit
-                                    >
-                                        {formatarDinheiro(linha.saldo)}
-                                    </Text>
-                                </View>
-                            ))}
-
-                            <View style={[styles.categoryRow, styles.tabelaTotal]}>
-                                <Text style={[styles.categoryLabel, styles.tabelaTotalTexto, { flex: 1 }]}>Total</Text>
-
-                                <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
-                                    {formatarDinheiro(totalAno.entradas)}
-                                </Text>
-
-                                <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
-                                    {formatarDinheiro(totalAno.gastos)}
-                                </Text>
-
-                                <Text style={[styles.categoryValue, styles.tabelaTotalTexto, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
-                                    {formatarDinheiro(totalAno.investido)}
-                                </Text>
-
-                                <Text
-                                    style={[styles.categoryValue, styles.tabelaTotalTexto, { textAlign: "right", color: totalAno.saldo < 0 ? P.corSaida : P.texto }]}
-                                    numberOfLines={1}
-                                    adjustsFontSizeToFit
-                                >
-                                    {formatarDinheiro(totalAno.saldo)}
-                                </Text>
-                            </View>
-                        </>
-                    ) : (
-                        <>
-                            {/* Legenda */}
-                            <View style={styles.legendaLinha}>
-                                {modoVisao === "saldo" ? (
-                                    <>
-                                        <View style={styles.legendaItem}>
-                                            <View style={[styles.legendaPonto, { backgroundColor: P.corEntrada }]} />
-                                            <Text style={styles.legendaTexto}>Mês no azul</Text>
-                                        </View>
-                                        <View style={styles.legendaItem}>
-                                            <View style={[styles.legendaPonto, { backgroundColor: P.corSaida }]} />
-                                            <Text style={styles.legendaTexto}>Mês no vermelho</Text>
-                                        </View>
-                                    </>
-                                ) : (
-                                    <>
-                                        <View style={styles.legendaItem}>
-                                            <View style={[styles.legendaPonto, { backgroundColor: P.corEntrada }]} />
-                                            <Text style={styles.legendaTexto}>Entradas</Text>
-                                        </View>
-                                        <View style={styles.legendaItem}>
-                                            <View style={[styles.legendaPonto, { backgroundColor: P.corSaida }]} />
-                                            <Text style={styles.legendaTexto}>Gastos</Text>
-                                        </View>
-                                        <View style={styles.legendaItem}>
-                                            <View style={[styles.legendaPonto, { backgroundColor: P.cores.violet }]} />
-                                            <Text style={styles.legendaTexto}>Investimentos</Text>
-                                        </View>
-                                    </>
-                                )}
-                            </View>
-
-                            <GraficoEvolucao
-                                linhas={linhasEvolucao}
-                                modo={modoVisao}
-                                selecionado={indiceSelecionado}
-                                onSelecionar={setMesSelecionado}
-                                P={P}
-                            />
-
-                            {/* Detalhe do mês tocado */}
-                            {linhaSelecionada ? (
-                                <View style={styles.detalheMes}>
-                                    <Text style={styles.detalheTitulo}>{MESES_LONGO[indiceSelecionado]}</Text>
-
-                                    <View style={styles.detalheLinha}>
-                                        <View style={styles.detalheItem}>
-                                            <Text style={styles.detalheRotulo}>Entradas</Text>
-                                            <Text style={[styles.detalheValor, { color: P.corEntrada }]} numberOfLines={1} adjustsFontSizeToFit>
-                                                {formatarDinheiro(linhaSelecionada.entradas)}
-                                            </Text>
-                                        </View>
-
-                                        <View style={styles.detalheItem}>
-                                            <Text style={styles.detalheRotulo}>Gastos</Text>
-                                            <Text style={[styles.detalheValor, { color: P.corSaida }]} numberOfLines={1} adjustsFontSizeToFit>
-                                                {formatarDinheiro(linhaSelecionada.gastos)}
-                                            </Text>
-                                        </View>
-
-                                        <View style={styles.detalheItem}>
-                                            <Text style={styles.detalheRotulo}>Investido</Text>
-                                            <Text style={[styles.detalheValor, { color: P.cores.violet }]} numberOfLines={1} adjustsFontSizeToFit>
-                                                {formatarDinheiro(linhaSelecionada.investido)}
-                                            </Text>
-                                        </View>
-
-                                        <View style={styles.detalheItem}>
-                                            <Text style={styles.detalheRotulo}>Saldo</Text>
-                                            <Text
-                                                style={[styles.detalheValor, { color: linhaSelecionada.saldo < 0 ? P.corSaida : P.texto }]}
-                                                numberOfLines={1}
-                                                adjustsFontSizeToFit
-                                            >
-                                                {formatarDinheiro(linhaSelecionada.saldo)}
-                                            </Text>
-                                        </View>
-                                    </View>
-                                </View>
-                            ) : null}
-                        </>
-                    )}
-                </Cartao>
-
-                {/* ENTRADAS */}
-
-                <Cartao estilos={styles} style={styles.sectionCard}>
-                    {P.colorido && (
-                        <View style={styles.faixa}>
-                            <Mescla id="faixaEntradas" cores={P.mesclaEntradas} direcao="horizontal" />
-                        </View>
-                    )}
-
-                    {renderizarCabecalhoSecao(
-                        "iconeEntradas",
-                        "trending-up",
-                        P.corEntrada,
-                        "Entradas",
-                        "De onde vem seu dinheiro",
-                        String(numero(resumo?.totalEntradas))
-                    )}
-
-                    {renderizarDistribuicao("ENTRADA")}
-                </Cartao>
-
-                {/* GASTOS */}
-
-                <Cartao estilos={styles} style={styles.sectionCard}>
-                    {P.colorido && (
-                        <View style={styles.faixa}>
-                            <Mescla id="faixaSaidas" cores={P.mesclaSaidas} direcao="horizontal" />
-                        </View>
-                    )}
-
-                    {renderizarCabecalhoSecao(
-                        "iconeSaidas",
-                        "trending-down",
-                        P.corSaida,
-                        "Gastos",
-                        "Para onde vai seu dinheiro",
-                        String(numero(resumo?.totalGastos))
-                    )}
-
-                    {renderizarDistribuicao("GASTO")}
-                </Cartao>
-
-                {/* INVESTIMENTOS */}
-
-                <Cartao estilos={styles} style={styles.sectionCard}>
-                    {P.colorido && (
-                        <View style={styles.faixa}>
-                            <Mescla id="faixaInvest" cores={[P.cores.violet, P.cores.cyan, P.cores.pink]} direcao="horizontal" />
-                        </View>
-                    )}
-
-                    {renderizarCabecalhoSecao(
-                        "iconeInvest",
-                        "rocket-outline",
-                        P.cores.violet,
-                        "Investimentos",
-                        "Onde você aplica e o que mais rende",
-                        String(numero(resumo?.totalInvestido))
-                    )}
-
-                    {renderizarInvestimentos()}
-                </Cartao>
-
-                {/* INSIGHTS */}
-
-                <Cartao estilos={styles} style={styles.sectionCard}>
-                    {P.colorido && (
-                        <View style={styles.faixa}>
-                            <Mescla id="faixaInsights" cores={P.mesclaEspectro} direcao="horizontal" />
-                        </View>
-                    )}
-
-                    <View style={styles.insightsCabecalho}>
-                        <View style={styles.insightsIconeTitulo}>
-                            <Ionicons
-                                name="bulb-outline"
-                                size={22}
-                                color={P.primaria}
-                            />
-                        </View>
-
-                        <View style={styles.sectionTitleTexts}>
-                            <Text style={styles.sectionTitle}>
-                                Insights
-                            </Text>
-
-                            <Text style={styles.sectionSubtitle}>
-                                O que seus números estão dizendo
-                            </Text>
-                        </View>
-                    </View>
-
-                    {insightsVisiveis.map((insight) => {
-                        const cor = corDoTom(insight.tom);
-                        return (
-                            <View key={insight.id} style={styles.insightCard}>
-                                <View style={[styles.insightIconeCirculo, { backgroundColor: comAlfa(cor, 0.16) }]}>
-                                    <Ionicons name={insight.icone} size={20} color={cor} />
-                                </View>
-
-                                <View style={styles.insightTextos}>
-                                    <Text style={styles.insightTitulo}>{insight.titulo}</Text>
-                                    <Text style={styles.insightTexto}>{insight.texto}</Text>
-                                </View>
-
-                                {insight.destaque ? (
-                                    <View style={[styles.insightPill, { backgroundColor: comAlfa(cor, 0.16) }]}>
-                                        <Text
-                                            style={[styles.insightPillTexto, { color: cor }]}
-                                            numberOfLines={1}
-                                            adjustsFontSizeToFit
-                                        >
-                                            {insight.destaque}
-                                        </Text>
-                                    </View>
-                                ) : null}
-                            </View>
-                        );
-                    })}
-
-                    {insights.length > 4 ? (
-                        <TouchableOpacity
-                            style={styles.verMais}
-                            onPress={() => setVerTodosInsights((v) => !v)}
-                            accessibilityRole="button"
-                        >
-                            <Text style={styles.verMaisTexto}>
-                                {verTodosInsights ? "Mostrar menos" : `Ver todos (${insights.length})`}
-                            </Text>
-                            <Ionicons
-                                name={verTodosInsights ? "chevron-up" : "chevron-down"}
-                                size={15}
-                                color={P.primaria}
-                            />
-                        </TouchableOpacity>
-                    ) : null}
-
-                    {insights.length === 0 && (
-                        <View style={styles.estadoContainer}>
-                            <Ionicons name="cloud-offline" size={32} color={P.textoSuave} />
-
-                            <Text style={styles.estadoTitulo}>
-                                Nenhuma movimentação neste período.
-                            </Text>
-
-                            <Text style={styles.estadoTexto}>
-                                Registre entradas ou saídas para acompanhar sua vida financeira.
-                            </Text>
-                        </View>
-                    )}
-                </Cartao>
 
                 <Text style={styles.footerNote}>
                     Os valores são referentes ao período selecionado.
                 </Text>
             </ScrollView>
-
-            <ChatFinanceiro
-                visivel={chatAberto}
-                aoFechar={() => setChatAberto(false)}
-                P={P}
-                apiUrl={API_URL}
-                token={token || undefined}
-                dataReferencia={dataReferencia}
-                pagina="relatorios"
-            />
         </View>
     );
 }
 
 /* ───────────────────────── ESTILOS (gerados a partir da paleta do tema) ───────────────────────── */
-function criarEstilos(P: Paleta) {
+function criarEstilos(P: Paleta, tipo: TipoLayout) {
+    const desktop = tipo === "desktop";
+    const celular = tipo === "celular";
+    const vao = desktop ? 20 : 16;
+
     return StyleSheet.create({
         container: { flex: 1, backgroundColor: P.fundoBase },
         loadingScreen: { alignItems: "center", justifyContent: "center" },
         // No computador o conteúdo fica centralizado com largura máxima (no celular não muda nada).
-        scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48, width: "100%", maxWidth: 960, alignSelf: "center" },
+        // Largura máxima por faixa de tela (mesmo ritmo do Início e de Transações).
+        scrollContent: {
+            width: "100%",
+            maxWidth: desktop ? LARGURA_CONTEUDO.desktop : tipo === "tablet" ? LARGURA_CONTEUDO.tablet : undefined,
+            alignSelf: "center",
+            paddingHorizontal: desktop ? 24 : celular ? 18 : 28,
+            paddingTop: desktop ? 28 : celular ? 54 : 40,
+            paddingBottom: 48,
+            gap: vao,
+        },
 
-        /* Botão do consultor financeiro (chat) — igual ao da Home */
-        botaoConsultor: {
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            minHeight: 52,
-            paddingLeft: 8,
-            paddingRight: 16,
-            marginBottom: 22,
-            borderRadius: 26,
-            backgroundColor: P.cartaoFundo,
-            borderWidth: 1,
-            borderColor: P.cartaoBorda,
-            overflow: "hidden",
-        },
-        botaoConsultorIcone: {
-            width: 36,
-            height: 36,
-            borderRadius: 18,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: P.primariaFundo,
-        },
-        botaoConsultorTexto: { flex: 1, fontFamily: "PlusJakartaSemiBold", fontSize: 14, color: P.textoSuave },
+        /* Grade */
+        linha: { flexDirection: "row", alignItems: "stretch", gap: vao },
+        colunaMetade: { flex: 1, minWidth: 0 },
 
         cartao: {
             borderRadius: 28,
@@ -3006,19 +3031,31 @@ function criarEstilos(P: Paleta) {
         faixa: { position: "absolute", top: 0, left: 0, right: 0, height: 3 },
 
         /* Topo */
-        topo: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+        topo: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: celular ? 6 : 0 },
         topoTextos: { flex: 1, minWidth: 0 },
-        subtituloTopo: { fontFamily: "PlusJakartaMedium", fontSize: 14, color: P.textoSuave },
-        titulo: { fontFamily: "PlusJakartaBold", fontSize: 22, color: P.texto, marginTop: 2 },
+        sobretitulo: {
+            fontFamily: FONTE.negrito,
+            fontSize: 11.5,
+            letterSpacing: 0.9,
+            textTransform: "uppercase",
+            color: P.primaria,
+        },
+        titulo: {
+            fontFamily: FONTE.negrito,
+            fontSize: desktop ? 30 : celular ? 22 : 26,
+            letterSpacing: -0.6,
+            color: P.texto,
+            marginTop: 4,
+        },
+        periodoNoTopo: { width: 340 },
 
         /* Período */
         selectDate: {
             flexDirection: "row",
             alignItems: "center",
             gap: 10,
-            marginTop: 24,
             paddingHorizontal: 14,
-            paddingVertical: 12,
+            paddingVertical: desktop ? 8 : 12,
         },
         dateIcon: {
             width: 40,
@@ -3059,7 +3096,6 @@ function criarEstilos(P: Paleta) {
             alignItems: "center",
             gap: 8,
             padding: 14,
-            marginTop: 16,
             borderRadius: 22,
             backgroundColor: P.vermelhoFundo,
         },
@@ -3069,7 +3105,6 @@ function criarEstilos(P: Paleta) {
             flexDirection: "row",
             gap: 8,
             padding: 12,
-            marginTop: 16,
             alignItems: "center",
             justifyContent: "center",
             backgroundColor: P.botaoSuave,
@@ -3078,7 +3113,7 @@ function criarEstilos(P: Paleta) {
         loadingText: { fontFamily: "PlusJakartaMedium", color: P.textoSuave, fontSize: 12 },
 
         /* Seções */
-        sectionCard: { marginTop: 20, padding: 18 },
+        sectionCard: { flexGrow: 1, padding: desktop ? 22 : 18 },
         sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
         sectionTitleGroup: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, minWidth: 0 },
         sectionIcon: {

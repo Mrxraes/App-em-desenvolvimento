@@ -5,7 +5,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient as Degrade } from 'expo-linear-gradient';
 import {
-  ComponentProps,
   ReactNode,
   createContext,
   useCallback,
@@ -38,6 +37,7 @@ import NumeroAnimado from '../../components/NumeroAnimado';
 import IconeCategoria from '../../components/IconeCategoria';
 import BotaoAssistente from '../../components/design/BotaoAssistente';
 import Entrada from '../../components/design/Entrada';
+import CirculoAnimado from '../../components/design/CirculoAnimado';
 import Mescla from '../../components/design/Mescla';
 import { comAlfa, criarPaleta, type Paleta } from '../../components/design/paleta';
 import { FONTE, LARGURA_CONTEUDO } from '../../components/design/tokens';
@@ -263,14 +263,6 @@ function TituloCartao({ titulo, subtitulo, acao }: { titulo: string; subtitulo?:
 }
 
 /* ───────────────────────── ANEL COM PONTO DE LUZ ───────────────────────── */
-/**
- * Na web, o Animated repassa `collapsable={false}` ao componente animado, e o SVG o
- * transforma num atributo HTML inválido (aviso no console). Aqui ele é descartado.
- */
-function CirculoWeb({ collapsable: _ignorado, ...props }: ComponentProps<typeof Circle> & { collapsable?: boolean }) {
-  return <Circle {...props} />;
-}
-const CirculoAnimado = Animated.createAnimatedComponent(Platform.OS === 'web' ? CirculoWeb : Circle);
 
 /**
  * Gira um elemento do SVG em volta de (cx, cy).
