@@ -15,6 +15,7 @@ import {
     Text,
     TextInput,
     TouchableOpacity,
+    useWindowDimensions,
     View,
     ViewStyle,
 } from 'react-native';
@@ -67,12 +68,37 @@ const NOME_TEMA: Record<Tema, string> = {
     colorido: 'Colorido',
 };
 
-/** Recursos exibidos no pop-up "Sobre o MyFinances". */
-const SOBRE_RECURSOS: { icone: keyof typeof Ionicons.glyphMap; titulo: string; texto: string }[] = [
-    { icone: 'trending-up-outline', titulo: 'Entradas', texto: 'Registre salário, extras e rendimentos.' },
-    { icone: 'trending-down-outline', titulo: 'Saídas', texto: 'Separe gastos fixos, variáveis e investimentos.' },
-    { icone: 'stats-chart-outline', titulo: 'Relatórios', texto: 'Veja a evolução mês a mês em tabela ou gráficos.' },
-    { icone: 'bulb-outline', titulo: 'Insights', texto: 'Entenda o que mudou nos seus gastos e no seu saldo.' },
+type ItemSobre = { icone: keyof typeof Ionicons.glyphMap; titulo: string; texto: string };
+
+/** Aba "Visão geral" do pop-up "Sobre o MyFinances": tudo o que o app oferece hoje. */
+const SOBRE_RECURSOS: ItemSobre[] = [
+    { icone: 'home-outline', titulo: 'Painel', texto: 'Saldo do mês, entradas, gastos e investimentos em um só lugar.' },
+    { icone: 'swap-vertical-outline', titulo: 'Transações', texto: 'Histórico completo com filtros por tipo, natureza e categoria. Veja, edite ou exclua cada lançamento.' },
+    { icone: 'trending-up-outline', titulo: 'Entradas', texto: 'Salário, renda extra e rendimentos, separados em fixas e variáveis.' },
+    { icone: 'trending-down-outline', titulo: 'Gastos', texto: 'Despesas fixas e variáveis organizadas por categoria.' },
+    { icone: 'wallet-outline', titulo: 'Investimentos', texto: 'Aportes, rendimentos e projeções da sua carteira. Veja a aba Investimentos.' },
+    { icone: 'stats-chart-outline', titulo: 'Relatórios e insights', texto: 'Evolução mês a mês em tabela ou gráficos, com insights sobre o que mudou.' },
+    { icone: 'chatbubbles-outline', titulo: 'Consultor financeiro', texto: 'Tire dúvidas sobre as suas finanças em uma conversa, direto do painel.' },
+    { icone: 'shield-checkmark-outline', titulo: 'Segurança', texto: 'Entre com e-mail e código de verificação ou com a sua conta Google.' },
+    { icone: 'color-palette-outline', titulo: 'Aparência', texto: 'Escolha entre os temas claro, escuro e colorido.' },
+];
+
+/** Aba "Investimentos": tipos que o MyFinances acompanha (os mesmos da tabela categoria). */
+const SOBRE_TIPOS_INVESTIMENTO: ItemSobre[] = [
+    { icone: 'shield-checkmark-outline', titulo: 'Reserva de Emergência', texto: 'Projeção pelo CDI.' },
+    { icone: 'bar-chart-outline', titulo: 'Renda Fixa', texto: 'CDB, Tesouro e similares. Projeção pelo CDI ou pela taxa que você informar.' },
+    { icone: 'pie-chart-outline', titulo: 'Fundos de Investimento', texto: 'Projeção pelo CDI ou pela taxa que você informar.' },
+    { icone: 'pulse-outline', titulo: 'Renda Variável', texto: 'Ações, FIIs e ETFs. Projeção pela taxa que você informar.' },
+    { icone: 'logo-bitcoin', titulo: 'Criptomoedas', texto: 'Projeção pela taxa que você informar.' },
+    { icone: 'ellipsis-horizontal-circle-outline', titulo: 'Outros investimentos', texto: 'Para o que não se encaixa nos tipos acima.' },
+];
+
+/** Aba "Investimentos": o que dá para fazer com eles. */
+const SOBRE_RECURSOS_INVESTIMENTO: ItemSobre[] = [
+    { icone: 'add-circle-outline', titulo: 'Aportes', texto: 'Registre cada aplicação com valor, data e, se quiser, a taxa e o prazo.' },
+    { icone: 'cash-outline', titulo: 'Rendimentos', texto: 'Lance o que cada investimento rendeu. Ele entra como entrada, ligado ao investimento.' },
+    { icone: 'analytics-outline', titulo: 'Projeções', texto: 'Veja quanto cada aporte deve render, pela taxa dele ou por tipo, em 6, 12 ou 24 meses.' },
+    { icone: 'business-outline', titulo: 'Taxas do Banco Central', texto: 'Selic, CDI, Poupança e IPCA atualizados todo dia, direto da fonte oficial.' },
 ];
 
 /** O que é apagado ao excluir a conta (mostrado no aviso). */
@@ -475,6 +501,8 @@ export default function Configuracoes() {
 
     // Pop-ups informativos.
     const [modalSobre, setModalSobre] = useState(false);
+    const { height: alturaTela } = useWindowDimensions();
+    const [abaSobre, setAbaSobre] = useState<'geral' | 'investimentos'>('geral');
     const [modalSair, setModalSair] = useState(false);
 
     // Mantém a seleção do modal sincronizada com o tema validado.
@@ -715,7 +743,30 @@ export default function Configuracoes() {
         }
     };
 
-    const abrirSobre = () => setModalSobre(true);
+    const abrirSobre = () => {
+        setAbaSobre('geral');
+        setModalSobre(true);
+    };
+
+    /** Uma linha de recurso do pop-up "Sobre" (ícone + título + texto). */
+    const renderItemSobre = (item: ItemSobre, i: number, prefixo: string) => {
+        const cor = P.colorido ? P.mesclaEspectro[i % P.mesclaEspectro.length] : P.primaria;
+        return (
+            <View key={`${prefixo}-${item.titulo}`} style={styles.sobreLinha}>
+                <View style={[styles.sobreIcone, { backgroundColor: comAlfa(cor, 0.14) }]}>
+                    {P.colorido && (
+                        <Mescla id={`sobreIcone-${prefixo}-${i}`} cores={[cor, P.cores.pink]} opacidade={0.22} />
+                    )}
+                    <Ionicons name={item.icone} size={18} color={cor} />
+                </View>
+
+                <View style={styles.sobreTextos}>
+                    <Text style={styles.sobreTitulo}>{item.titulo}</Text>
+                    <Text style={styles.sobreRecursoTexto}>{item.texto}</Text>
+                </View>
+            </View>
+        );
+    };
 
     function irParaConta() {
         router.push('../(dadosSecurity)/DadosPessoais');
@@ -1041,7 +1092,12 @@ export default function Configuracoes() {
                     activeOpacity={1}
                     onPress={() => setModalSobre(false)}
                 >
-                    <TouchableOpacity style={styles.modalCartao} activeOpacity={1}>
+                    {/* View que "segura" o toque: tocar dentro não fecha o pop-up,
+                        e a rolagem do conteúdo continua funcionando. */}
+                    <View
+                        style={[styles.modalCartao, styles.sobreCartao, { maxHeight: Math.round(alturaTela * 0.88) }]}
+                        onStartShouldSetResponder={() => true}
+                    >
                         {P.colorido && (
                             <View style={styles.faixa}>
                                 <Mescla id="faixaSobre" cores={P.mesclaEspectro} direcao="horizontal" />
@@ -1055,42 +1111,87 @@ export default function Configuracoes() {
                         <Text style={styles.modalTitulo}>MyFinances</Text>
                         <Text style={styles.sobreVersao}>Versão 1.0.0</Text>
 
-                        <Text style={styles.sobreTexto}>
-                            O MyFinances é um aplicativo de gerenciamento financeiro pessoal. Registre o
-                            que entra e o que sai, descubra para onde vai o seu dinheiro e acompanhe como
-                            suas finanças evoluem ao longo do ano.
-                        </Text>
-
-                        <View style={styles.sobreLista}>
-                            {SOBRE_RECURSOS.map((recurso, i) => {
-                                const cor = P.colorido ? P.mesclaEspectro[i % P.mesclaEspectro.length] : P.primaria;
+                        {/* ABAS */}
+                        <View style={styles.sobreAbas} accessibilityRole="tablist">
+                            {([
+                                { id: 'geral', rotulo: 'Visão geral', icone: 'apps-outline' },
+                                { id: 'investimentos', rotulo: 'Investimentos', icone: 'wallet-outline' },
+                            ] as const).map((aba) => {
+                                const ativa = abaSobre === aba.id;
                                 return (
-                                    <View key={recurso.titulo} style={styles.sobreLinha}>
-                                        <View style={[styles.sobreIcone, { backgroundColor: comAlfa(cor, 0.14) }]}>
-                                            {P.colorido && (
-                                                <Mescla id={`sobreIcone-${i}`} cores={[cor, P.cores.pink]} opacidade={0.22} />
-                                            )}
-                                            <Ionicons name={recurso.icone} size={18} color={cor} />
-                                        </View>
-
-                                        <View style={styles.sobreTextos}>
-                                            <Text style={styles.sobreTitulo}>{recurso.titulo}</Text>
-                                            <Text style={styles.sobreRecursoTexto}>{recurso.texto}</Text>
-                                        </View>
-                                    </View>
+                                    <TouchableOpacity
+                                        key={aba.id}
+                                        style={[styles.sobreAba, ativa && styles.sobreAbaAtiva]}
+                                        activeOpacity={0.7}
+                                        onPress={() => setAbaSobre(aba.id)}
+                                        accessibilityRole="tab"
+                                        accessibilityState={{ selected: ativa }}
+                                    >
+                                        <Ionicons
+                                            name={aba.icone}
+                                            size={15}
+                                            color={ativa ? textoSobre(P.primaria) : P.textoSuave}
+                                        />
+                                        <Text style={[styles.sobreAbaTexto, ativa && styles.sobreAbaTextoAtivo]}>
+                                            {aba.rotulo}
+                                        </Text>
+                                    </TouchableOpacity>
                                 );
                             })}
                         </View>
 
+                        {/* CONTEÚDO (rola quando não cabe na tela) */}
+                        <ScrollView
+                            style={styles.sobreRolagem}
+                            contentContainerStyle={styles.sobreRolagemConteudo}
+                            showsVerticalScrollIndicator={false}
+                        >
+                            {abaSobre === 'geral' ? (
+                                <>
+                                    <Text style={styles.sobreTexto}>
+                                        O MyFinances é um aplicativo de gerenciamento financeiro pessoal. Registre o
+                                        que entra, o que sai e o que você investe, descubra para onde vai o seu
+                                        dinheiro e acompanhe como suas finanças evoluem ao longo do ano.
+                                    </Text>
+
+                                    <View style={styles.sobreLista}>
+                                        {SOBRE_RECURSOS.map((item, i) => renderItemSobre(item, i, 'geral'))}
+                                    </View>
+                                </>
+                            ) : (
+                                <>
+                                    <Text style={styles.sobreTexto}>
+                                        Acompanhe a sua carteira: quanto você já aplicou, quanto rendeu e quanto
+                                        cada aporte deve render daqui para frente.
+                                    </Text>
+
+                                    <Text style={styles.sobreSubtitulo}>Tipos que você pode acompanhar</Text>
+                                    <View style={styles.sobreLista}>
+                                        {SOBRE_TIPOS_INVESTIMENTO.map((item, i) => renderItemSobre(item, i, 'tipo'))}
+                                    </View>
+
+                                    <Text style={styles.sobreSubtitulo}>O que dá para fazer</Text>
+                                    <View style={styles.sobreLista}>
+                                        {SOBRE_RECURSOS_INVESTIMENTO.map((item, i) => renderItemSobre(item, i + 2, 'recurso'))}
+                                    </View>
+
+                                    <Text style={styles.sobreAviso}>
+                                        As projeções são estimativas e não garantem rentabilidade futura.
+                                    </Text>
+                                </>
+                            )}
+                        </ScrollView>
+
+                        {/* Botão sempre visível, fora da rolagem */}
                         <TouchableOpacity
-                            style={[styles.botaoConfirmar, styles.botaoUnico]}
+                            style={[styles.botaoConfirmar, styles.botaoUnico, styles.sobreBotao]}
                             activeOpacity={0.7}
                             onPress={() => setModalSobre(false)}
                             accessibilityRole="button"
                         >
                             <Text style={styles.textoBotaoConfirmar}>Entendi</Text>
                         </TouchableOpacity>
-                    </TouchableOpacity>
+                    </View>
                 </TouchableOpacity>
             </Modal>
 
@@ -1761,5 +1862,48 @@ function criarEstilos(P: Paleta) {
         sobreTextos: { flex: 1, minWidth: 0 },
         sobreTitulo: { fontFamily: 'PlusJakartaBold', fontSize: 13, color: P.texto },
         sobreRecursoTexto: { fontFamily: 'PlusJakartaMedium', fontSize: 11, lineHeight: 16, color: P.textoSuave, marginTop: 1 },
+
+        // Pop-up "Sobre": a altura máxima vem da tela (no JSX); o conteúdo rola por dentro
+        sobreCartao: { paddingBottom: 18 },
+        sobreAbas: {
+            flexDirection: 'row',
+            gap: 6,
+            width: '100%',
+            padding: 4,
+            marginTop: 16,
+            borderRadius: 22,
+            borderWidth: 1,
+            borderColor: P.cartaoBorda,
+            backgroundColor: P.botaoSuave,
+        },
+        sobreAba: {
+            flex: 1,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            height: 38,
+            borderRadius: 18,
+        },
+        sobreAbaAtiva: { backgroundColor: P.primaria },
+        sobreAbaTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 13, color: P.textoSuave },
+        sobreAbaTextoAtivo: { fontFamily: 'PlusJakartaBold', color: textoSobre(P.primaria) },
+        sobreRolagem: { width: '100%', flexGrow: 0, flexShrink: 1 },
+        sobreRolagemConteudo: { paddingBottom: 4 },
+        sobreSubtitulo: {
+            fontFamily: 'PlusJakartaBold',
+            fontSize: 13,
+            color: P.texto,
+            marginBottom: 10,
+        },
+        sobreAviso: {
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 11,
+            lineHeight: 16,
+            color: P.textoFraco,
+            textAlign: 'center',
+            marginBottom: 4,
+        },
+        sobreBotao: { marginTop: 14 },
     });
 }
