@@ -9,7 +9,7 @@
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>com.bruno</groupId>
-	<artifactId>MyFinances</artifactId>
+	<artifactId>Saldin</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name/>
 	<description/>
