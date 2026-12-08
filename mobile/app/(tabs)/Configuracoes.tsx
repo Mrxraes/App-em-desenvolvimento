@@ -21,7 +21,12 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 
+import BotaoAssistente from '@/components/design/BotaoAssistente';
+import { usePaleta } from '@/components/design/paleta';
+import { FONTE, LARGURA_CONTEUDO } from '@/components/design/tokens';
+import { useAssistente } from '@/context/AssistenteContext';
 import { useSessao } from '@/context/SessaoContext';
+import { useLayout, type TipoLayout } from '@/hooks/use-layout';
 import {
     confirmarExclusaoConta,
     consultarStatusSenha,
@@ -470,7 +475,12 @@ export default function Configuracoes() {
     const carregando = contextoTema.carregando;
 
     const P = useMemo(() => criarPaleta(Colors, tema), [Colors, tema]);
-    const styles = useMemo(() => criarEstilos(P), [P]);
+    const { tipo: tipoLayout } = useLayout();
+    const desktop = tipoLayout === 'desktop';
+    const celular = tipoLayout === 'celular';
+    const styles = useMemo(() => criarEstilos(P, tipoLayout), [P, tipoLayout]);
+    const { abrirAssistente } = useAssistente();
+    const PD = usePaleta(); // paleta da base visual (botão do assistente)
 
     // Cores de cada pré-visualização do pop-up (cada opção mostra a própria paleta).
     const previas = useMemo(
@@ -783,6 +793,204 @@ export default function Configuracoes() {
     // TELA
     //////////////////
 
+    // Botão do assistente (no computador ele fica na barra superior)
+    const assistente = (
+        <BotaoAssistente
+            P={PD}
+            pagina="configuracoes"
+            onPress={() => abrirAssistente('configuracoes')}
+            compacto={celular}
+        />
+    );
+
+    const cabecalho = (
+        <View style={styles.topo}>
+            {celular && (
+                <TouchableOpacity
+                    style={styles.botaoVoltar}
+                    onPress={() => router.back()}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Voltar"
+                >
+                    <Ionicons name="arrow-back" size={21} color={P.texto} />
+                </TouchableOpacity>
+            )}
+
+            <View style={styles.topoTextos}>
+                <Text style={styles.sobretitulo} numberOfLines={1}>
+                    Personalize sua experiência
+                </Text>
+                <Text style={styles.titulo} numberOfLines={1}>
+                    Configurações
+                </Text>
+            </View>
+        </View>
+    );
+
+    // Minha conta
+    const blocoConta = (
+        <View style={styles.secao}>
+            <Text style={styles.tituloSecao}>Conta</Text>
+
+            <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={irParaConta}
+                accessibilityRole="button"
+                accessibilityLabel="Minha conta"
+            >
+                <Cartao estilos={styles} style={styles.contaCartao}>
+                    {P.colorido && (
+                        <View style={styles.faixa}>
+                            <Mescla id="faixaConta" cores={P.mesclaEspectro} direcao="horizontal" />
+                        </View>
+                    )}
+    
+                    <View style={[styles.avatar, { backgroundColor: comAlfa(corConta, 0.14) }]}>
+                        {P.colorido && <Mescla id="avatarConta" cores={[corConta, P.cores.pink]} opacidade={0.22} />}
+                        <Ionicons name="person" size={26} color={corConta} />
+                    </View>
+    
+                    <View style={styles.contaTextos}>
+                        <Text style={styles.contaTitulo}>Minha conta</Text>
+                        <Text style={styles.contaDescricao}>
+                            Gerencie seus dados e sua segurança.
+                        </Text>
+                    </View>
+    
+                    <View style={styles.contaSeta}>
+                        <Ionicons name="chevron-forward" size={19} color={corConta} />
+                    </View>
+                </Cartao>
+            </TouchableOpacity>
+        </View>
+    );
+
+    // Segurança — somente contas criadas pelo Google
+    const blocoSeguranca = contaGoogle ? (
+        <View style={styles.secao}>
+            <Text style={styles.tituloSecao}>Segurança</Text>
+
+            <Cartao estilos={styles} style={styles.listaCartao}>
+                {statusSenha?.possuiSenha ? (
+                    <ItemConfiguracao
+                        id="senhaConta"
+                        icone="shield-checkmark-outline"
+                        cor={corSeguranca}
+                        titulo="Senha da conta"
+                        descricao="Ao entrar com o Google, sua senha também é pedida."
+                        valor="Ativa"
+                        ultimo
+                        P={P}
+                        estilos={styles}
+                    />
+                ) : (
+                    <ItemConfiguracao
+                        id="definirSenha"
+                        icone="key-outline"
+                        cor={corSeguranca}
+                        titulo="Definir senha"
+                        descricao="Opcional. Proteja seu login Google com uma senha."
+                        valor="Opcional"
+                        onPress={abrirDefinirSenha}
+                        ultimo
+                        P={P}
+                        estilos={styles}
+                    />
+                )}
+            </Cartao>
+        </View>
+    ) : null;
+
+    const blocoPreferencias = (
+        <View style={styles.secao}>
+            <Text style={styles.tituloSecao}>Preferências</Text>
+
+            <Cartao estilos={styles} style={styles.listaCartao}>
+                <ItemConfiguracao
+                    id="aparencia"
+                    icone="color-palette-outline"
+                    cor={corAparencia}
+                    titulo="Aparência"
+                    descricao="Tema do aplicativo."
+                    valor={NOME_TEMA[tema]}
+                    onPress={abrirAparencia}
+                    ultimo
+                    P={P}
+                    estilos={styles}
+                />
+            </Cartao>
+        </View>
+    );
+
+    const blocoSobre = (
+        <View style={styles.secao}>
+            <Text style={styles.tituloSecao}>Sobre</Text>
+
+            <Cartao estilos={styles} style={styles.listaCartao}>
+                <ItemConfiguracao
+                    id="sobre"
+                    icone="information-circle-outline"
+                    cor={corSobre}
+                    titulo="Sobre o MyFinances"
+                    descricao="Informações sobre o aplicativo."
+                    onPress={abrirSobre}
+                    P={P}
+                    estilos={styles}
+                />
+
+                <ItemConfiguracao
+                    id="versao"
+                    icone="code-slash-outline"
+                    cor={corVersao}
+                    titulo="Versão do aplicativo"
+                    descricao="MyFinances"
+                    valor="1.0.0"
+                    ultimo
+                    P={P}
+                    estilos={styles}
+                />
+            </Cartao>
+        </View>
+    );
+
+    // Sair e excluir conta
+    const blocoSaida = (
+        <View>
+            <TouchableOpacity
+                style={styles.botaoSair}
+                onPress={abrirSair}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Sair da conta"
+            >
+                <Ionicons name="log-out-outline" size={21} color={P.vermelho} />
+                <Text style={styles.textoBotaoSair}>Sair da conta</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.sairDescricao}>
+                Encerra sua sessão neste aparelho. Seus dados continuam salvos na sua conta.
+            </Text>
+
+            {/* EXCLUIR MINHA CONTA — cor neutra para não confundir com "Sair" */}
+
+            <TouchableOpacity
+                style={styles.botaoExcluir}
+                onPress={abrirExcluir}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Excluir minha conta"
+            >
+                <Ionicons name="trash-outline" size={20} color={P.textoSuave} />
+                <Text style={styles.textoBotaoExcluir}>Excluir minha conta</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.sairDescricao}>
+                Apaga definitivamente sua conta e todos os seus dados. Pediremos uma confirmação por e-mail.
+            </Text>
+        </View>
+    );
+
     return (
         <View style={styles.container}>
             <FundoBrilho P={P} />
@@ -791,181 +999,33 @@ export default function Configuracoes() {
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
             >
-                {/* CABEÇALHO */}
-
-                <View style={styles.topo}>
-                    <TouchableOpacity
-                        style={styles.botaoVoltar}
-                        onPress={() => router.back()}
-                        activeOpacity={0.7}
-                        accessibilityRole="button"
-                        accessibilityLabel="Voltar"
-                    >
-                        <Ionicons name="arrow-back" size={21} color={P.texto} />
-                    </TouchableOpacity>
-
-                    <View style={styles.topoTextos}>
-                        <Text style={styles.subtituloTopo}>
-                            Personalize sua experiência
-                        </Text>
-
-                        <Text style={styles.titulo} numberOfLines={1}>
-                            Configurações
-                        </Text>
-                    </View>
-                </View>
-
-                {/* MINHA CONTA */}
-
-                <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={irParaConta}
-                    accessibilityRole="button"
-                    accessibilityLabel="Minha conta"
-                >
-                    <Cartao estilos={styles} style={styles.contaCartao}>
-                        {P.colorido && (
-                            <View style={styles.faixa}>
-                                <Mescla id="faixaConta" cores={P.mesclaEspectro} direcao="horizontal" />
-                            </View>
-                        )}
-
-                        <View style={[styles.avatar, { backgroundColor: comAlfa(corConta, 0.14) }]}>
-                            {P.colorido && <Mescla id="avatarConta" cores={[corConta, P.cores.pink]} opacidade={0.22} />}
-                            <Ionicons name="person" size={26} color={corConta} />
-                        </View>
-
-                        <View style={styles.contaTextos}>
-                            <Text style={styles.contaTitulo}>Minha conta</Text>
-                            <Text style={styles.contaDescricao}>
-                                Gerencie seus dados e sua segurança.
-                            </Text>
-                        </View>
-
-                        <View style={styles.contaSeta}>
-                            <Ionicons name="chevron-forward" size={19} color={corConta} />
-                        </View>
-                    </Cartao>
-                </TouchableOpacity>
-
-                {/* SEGURANÇA — somente contas criadas pelo Google */}
-
-                {contaGoogle && (
+                {desktop ? (
                     <>
-                        <Text style={styles.tituloSecao}>Segurança</Text>
-
-                        <Cartao estilos={styles} style={styles.listaCartao}>
-                            {statusSenha?.possuiSenha ? (
-                                <ItemConfiguracao
-                                    id="senhaConta"
-                                    icone="shield-checkmark-outline"
-                                    cor={corSeguranca}
-                                    titulo="Senha da conta"
-                                    descricao="Ao entrar com o Google, sua senha também é pedida."
-                                    valor="Ativa"
-                                    ultimo
-                                    P={P}
-                                    estilos={styles}
-                                />
-                            ) : (
-                                <ItemConfiguracao
-                                    id="definirSenha"
-                                    icone="key-outline"
-                                    cor={corSeguranca}
-                                    titulo="Definir senha"
-                                    descricao="Opcional. Proteja seu login Google com uma senha."
-                                    valor="Opcional"
-                                    onPress={abrirDefinirSenha}
-                                    ultimo
-                                    P={P}
-                                    estilos={styles}
-                                />
-                            )}
-                        </Cartao>
+                        {cabecalho}
+                        {/* Computador: conta e preferências à esquerda; sobre e saída à direita */}
+                        <View style={styles.linha}>
+                            <View style={styles.colunaMetade}>
+                                {blocoConta}
+                                {blocoSeguranca}
+                                {blocoPreferencias}
+                            </View>
+                            <View style={styles.colunaMetade}>
+                                {blocoSobre}
+                                {blocoSaida}
+                            </View>
+                        </View>
+                    </>
+                ) : (
+                    <>
+                        {assistente}
+                        {cabecalho}
+                        {blocoConta}
+                        {blocoSeguranca}
+                        {blocoPreferencias}
+                        {blocoSobre}
+                        {blocoSaida}
                     </>
                 )}
-
-                {/* PREFERÊNCIAS */}
-
-                <Text style={styles.tituloSecao}>Preferências</Text>
-
-                <Cartao estilos={styles} style={styles.listaCartao}>
-                    <ItemConfiguracao
-                        id="aparencia"
-                        icone="color-palette-outline"
-                        cor={corAparencia}
-                        titulo="Aparência"
-                        descricao="Tema do aplicativo."
-                        valor={NOME_TEMA[tema]}
-                        onPress={abrirAparencia}
-                        ultimo
-                        P={P}
-                        estilos={styles}
-                    />
-                </Cartao>
-
-                {/* SOBRE */}
-
-                <Text style={styles.tituloSecao}>Sobre</Text>
-
-                <Cartao estilos={styles} style={styles.listaCartao}>
-                    <ItemConfiguracao
-                        id="sobre"
-                        icone="information-circle-outline"
-                        cor={corSobre}
-                        titulo="Sobre o MyFinances"
-                        descricao="Informações sobre o aplicativo."
-                        onPress={abrirSobre}
-                        P={P}
-                        estilos={styles}
-                    />
-
-                    <ItemConfiguracao
-                        id="versao"
-                        icone="code-slash-outline"
-                        cor={corVersao}
-                        titulo="Versão do aplicativo"
-                        descricao="MyFinances"
-                        valor="1.0.0"
-                        ultimo
-                        P={P}
-                        estilos={styles}
-                    />
-                </Cartao>
-
-                {/* SAIR DA CONTA */}
-
-                <TouchableOpacity
-                    style={styles.botaoSair}
-                    onPress={abrirSair}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel="Sair da conta"
-                >
-                    <Ionicons name="log-out-outline" size={21} color={P.vermelho} />
-                    <Text style={styles.textoBotaoSair}>Sair da conta</Text>
-                </TouchableOpacity>
-
-                <Text style={styles.sairDescricao}>
-                    Encerra sua sessão neste aparelho. Seus dados continuam salvos na sua conta.
-                </Text>
-
-                {/* EXCLUIR MINHA CONTA — cor neutra para não confundir com "Sair" */}
-
-                <TouchableOpacity
-                    style={styles.botaoExcluir}
-                    onPress={abrirExcluir}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel="Excluir minha conta"
-                >
-                    <Ionicons name="trash-outline" size={20} color={P.textoSuave} />
-                    <Text style={styles.textoBotaoExcluir}>Excluir minha conta</Text>
-                </TouchableOpacity>
-
-                <Text style={styles.sairDescricao}>
-                    Apaga definitivamente sua conta e todos os seus dados. Pediremos uma confirmação por e-mail.
-                </Text>
 
                 <Text style={styles.rodape}>MyFinances</Text>
             </ScrollView>
@@ -1501,11 +1561,28 @@ export default function Configuracoes() {
 }
 
 /* ───────────────────────── ESTILOS (gerados a partir da paleta do tema) ───────────────────────── */
-function criarEstilos(P: Paleta) {
+function criarEstilos(P: Paleta, tipo: TipoLayout) {
+    const desktop = tipo === 'desktop';
+    const celular = tipo === 'celular';
+    const vao = desktop ? 20 : 16;
+
     return StyleSheet.create({
         container: { flex: 1, backgroundColor: P.fundoBase },
-        // No computador o conteúdo fica centralizado com largura máxima (no celular não muda nada).
-    scrollContent: { paddingHorizontal: 22, paddingTop: 58, paddingBottom: 48, width: '100%', maxWidth: 960, alignSelf: 'center' },
+        // Largura máxima por faixa de tela (mesmo ritmo das outras abas).
+        scrollContent: {
+            width: '100%',
+            maxWidth: desktop ? LARGURA_CONTEUDO.desktop : tipo === 'tablet' ? LARGURA_CONTEUDO.tablet : undefined,
+            alignSelf: 'center',
+            paddingHorizontal: desktop ? 24 : celular ? 18 : 28,
+            paddingTop: desktop ? 28 : celular ? 54 : 40,
+            paddingBottom: 48,
+            gap: vao,
+        },
+
+        /* Grade */
+        linha: { flexDirection: 'row', alignItems: 'flex-start', gap: vao },
+        colunaMetade: { flex: 1, minWidth: 0, gap: vao },
+        secao: { gap: 12 },
 
         cartao: {
             borderRadius: 28,
@@ -1522,7 +1599,7 @@ function criarEstilos(P: Paleta) {
         faixa: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
 
         /* Topo */
-        topo: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+        topo: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: celular ? 6 : 0 },
         botaoVoltar: {
             width: 44,
             height: 44,
@@ -1534,16 +1611,27 @@ function criarEstilos(P: Paleta) {
             borderColor: P.cartaoBorda,
         },
         topoTextos: { flex: 1, minWidth: 0 },
-        subtituloTopo: { fontFamily: 'PlusJakartaMedium', fontSize: 14, color: P.textoSuave },
-        titulo: { fontFamily: 'PlusJakartaBold', fontSize: 22, color: P.texto, marginTop: 2 },
+        sobretitulo: {
+            fontFamily: FONTE.negrito,
+            fontSize: 11.5,
+            letterSpacing: 0.9,
+            textTransform: 'uppercase',
+            color: P.primaria,
+        },
+        titulo: {
+            fontFamily: FONTE.negrito,
+            fontSize: desktop ? 30 : celular ? 22 : 26,
+            letterSpacing: -0.6,
+            color: P.texto,
+            marginTop: 4,
+        },
 
         /* Minha conta */
         contaCartao: {
             flexDirection: 'row',
             alignItems: 'center',
             gap: 14,
-            marginTop: 28,
-            padding: 18,
+            padding: desktop ? 22 : 18,
         },
         avatar: {
             width: 54,
@@ -1570,8 +1658,7 @@ function criarEstilos(P: Paleta) {
             fontFamily: 'PlusJakartaBold',
             fontSize: 18,
             color: P.texto,
-            marginTop: 32,
-            marginBottom: 12,
+            marginTop: 4,
         },
         listaCartao: { paddingHorizontal: 18, paddingVertical: 4 },
 
@@ -1612,7 +1699,6 @@ function criarEstilos(P: Paleta) {
             justifyContent: 'center',
             gap: 10,
             minHeight: 56,
-            marginTop: 32,
             borderRadius: 28,
             borderWidth: 1,
             borderColor: comAlfa(P.vermelho, 0.5),
@@ -1625,7 +1711,7 @@ function criarEstilos(P: Paleta) {
             fontSize: 11,
             color: P.textoFraco,
             textAlign: 'center',
-            marginTop: 22,
+            marginTop: 8,
         },
 
         /* Pop-up de aparência */

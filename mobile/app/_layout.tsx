@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Stack, router, useRootNavigationState, useSegments } from 'expo-router';
+import { useFonts } from 'expo-font';
 
 import { ThemeProvider, useTheme } from '@/context/ThemeContext';
 import { SessaoProvider, useSessao } from '@/context/SessaoContext';
@@ -66,7 +67,22 @@ function GuardaRotas() {
 // LAYOUT RAIZ
 // ============================================================
 
+// Fontes do app carregadas uma vez só, na raiz: assim toda tela (inclusive as
+// abertas direto pela URL) já nasce com a Plus Jakarta Sans.
+const FONTES = {
+    PlusJakartaExtraLight: require('../assets/fonts/PlusJakartaSans-ExtraLight.ttf'),
+    PlusJakartaMedium: require('../assets/fonts/PlusJakartaSans-Medium.ttf'),
+    PlusJakartaBold: require('../assets/fonts/PlusJakartaSans-Bold.ttf'),
+    PlusJakartaSemiBold: require('../assets/fonts/PlusJakartaSans-SemiBold.ttf'),
+    PlusJakartaExtraLignItalic: require('../assets/fonts/PlusJakartaSans-ExtraLightItalic.ttf'),
+};
+
 export default function RootLayout() {
+    const [fontesCarregadas, erroFontes] = useFonts(FONTES);
+
+    // Se a fonte falhar, segue com a fonte do sistema em vez de travar o app.
+    if (!fontesCarregadas && !erroFontes) return null;
+
     return (
         <ThemeProvider>
             <SessaoProvider>

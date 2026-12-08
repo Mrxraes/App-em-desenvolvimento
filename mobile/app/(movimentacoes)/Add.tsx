@@ -31,6 +31,8 @@ import {
 import type { Tema } from "@/context/ThemeContext";
 import { useSessao } from "@/context/SessaoContext";
 import IconeCategoria from "@/components/IconeCategoria";
+import { FONTE } from "@/components/design/tokens";
+import { useLayout, type TipoLayout } from "@/hooks/use-layout";
 import {
     carregarCategorias,
     categoriasDoGrupo,
@@ -364,9 +366,12 @@ function AddContent() {
         [Colors, tema]
     );
 
+    const { tipo: tipoLayout } = useLayout();
+    const desktop = tipoLayout === "desktop";
+
     const estilos = useMemo(
-        () => criarStyles(P),
-        [P]
+        () => criarStyles(P, tipoLayout),
+        [P, tipoLayout]
     );
 
     // =====================================================
@@ -885,6 +890,551 @@ function AddContent() {
     // INTERFACE
     // =====================================================
 
+    const cabecalho = (
+        <View style={estilos.header}>
+            <TouchableOpacity
+                style={estilos.backButton}
+                onPress={backDash}
+                accessibilityRole="button"
+                accessibilityLabel="Voltar"
+            >
+                <Ionicons name="arrow-back" size={22} color={P.texto} />
+            </TouchableOpacity>
+
+            <View style={estilos.headerText}>
+                <Text style={estilos.sobretitulo} numberOfLines={1}>
+                    Novo lançamento
+                </Text>
+
+                <Text style={estilos.title}>
+                    {ehInvestimento
+                        ? "Adicionar investimento"
+                        : ehDespesa
+                            ? "Adicionar gasto"
+                            : "Adicionar entrada"
+                    }
+                </Text>
+
+                <Text style={estilos.subtitle}>
+                    Informe os dados para registrar
+                    {ehInvestimento
+                        ? " seu investimento."
+                        : ehDespesa
+                            ? " seu gasto."
+                            : " sua entrada."
+                    }
+                </Text>
+            </View>
+        </View>
+    );
+
+    // DESPESA / RECEITA / INVESTIMENTO
+    const cartaoTipo = (
+        <Cartao estilos={estilos} style={estilos.secao}>
+
+            <Text style={estilos.label}>
+                Lançamento
+            </Text>
+
+            <View style={estilos.typeContainer}>
+
+                {([
+                    { valor: "DESPESA", rotulo: "Despesa", icone: "arrow-down", cor: P.vermelho, fundo: P.vermelhoFundo },
+                    { valor: "RECEITA", rotulo: "Receita", icone: "arrow-up", cor: P.verde, fundo: P.verdeFundo },
+                    { valor: "INVESTIMENTO", rotulo: "Investimento", icone: "rocket-outline", cor: P.cores.violet, fundo: comAlfa(P.cores.violet, 0.14) },
+                ] as const).map((opcao) => {
+
+                    const ativo = tipoLancamento === opcao.valor;
+
+                    return (
+                        <TouchableOpacity
+                            key={opcao.valor}
+                            style={[
+                                estilos.typeButton,
+                                ativo && { backgroundColor: opcao.fundo, borderColor: opcao.cor },
+                            ]}
+                            onPress={() => alterarTipoLancamento(opcao.valor)}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected: ativo }}
+                        >
+
+                            <Ionicons
+                                name={opcao.icone}
+                                size={20}
+                                color={ativo ? opcao.cor : P.textoSuave}
+                            />
+
+                            <Text
+                                style={[estilos.typeText, ativo && { color: opcao.cor }]}
+                                numberOfLines={1}
+                            >
+                                {opcao.rotulo}
+                            </Text>
+
+                        </TouchableOpacity>
+                    );
+
+                })}
+
+            </View>
+
+        </Cartao>
+    );
+
+    const cartaoNome = (
+        <Cartao estilos={estilos} style={estilos.secao}>
+
+            <Text style={estilos.label}>
+                {ehInvestimento ? "Qual investimento?" : "Nome"}
+            </Text>
+
+            <View style={estilos.inputWrapper}>
+
+                <Ionicons
+                    name="pricetag-outline"
+                    size={21}
+                    color={P.textoSuave}
+                />
+
+                <TextInput
+                    style={estilos.input}
+                    placeholder={
+                        ehInvestimento
+                            ? "Ex.: CDB Banco X, Tesouro Selic..."
+                            : ehDespesa
+                                ? "Ex.: Supermercado, Conta de luz..."
+                                : "Ex.: Salário, Freelance..."
+                    }
+                    placeholderTextColor={P.textoSuave}
+                    value={nome}
+                    onChangeText={setNome}
+                />
+
+            </View>
+
+            {mostrarMsgNome && mensagemErro(msgNome)}
+
+        </Cartao>
+    );
+
+    const cartaoData = (
+        <Cartao estilos={estilos} style={estilos.secao}>
+
+            <Text style={estilos.label}>
+                Data
+            </Text>
+
+            <TouchableOpacity
+                style={estilos.inputWrapper}
+                onPress={() => setMostrarDatePicker(true)}
+            >
+
+                <Ionicons
+                    name="calendar-outline"
+                    size={21}
+                    color={P.textoSuave}
+                />
+
+                <Text style={estilos.dateText}>
+                    {formatarData(data)}
+                </Text>
+
+                <Ionicons
+                    name="chevron-down"
+                    size={18}
+                    color={P.textoSuave}
+                />
+
+            </TouchableOpacity>
+
+            {mostrarDatePicker && (
+
+                <SeletorData
+                    value={data}
+                    mode="date"
+                    display={
+                        Platform.OS === "ios"
+                            ? "spinner"
+                            : "default"
+                    }
+                    themeVariant={
+                        P.escuro
+                            ? "dark"
+                            : "light"
+                    }
+                    onChange={alterarData}
+                />
+
+            )}
+
+        </Cartao>
+    );
+
+    // CLASSIFICAÇÃO: natureza → categoria
+    const cartaoClassificacao = (
+        <Cartao estilos={estilos} style={estilos.secao}>
+
+            <Text style={estilos.label}>
+                {ehInvestimento ? "Tipo de investimento" : "Classificação"}
+            </Text>
+
+            {erroCategorias ? (
+
+                <View style={estilos.erroCategorias}>
+                    <Text style={estilos.errorText}>
+                        Não foi possível carregar as categorias.
+                    </Text>
+                    <TouchableOpacity
+                        onPress={() => setTentativaCategorias((n) => n + 1)}
+                        accessibilityRole="button"
+                    >
+                        <Text style={[estilos.linkTexto, { color: P.primaria }]}>Tentar de novo</Text>
+                    </TouchableOpacity>
+                </View>
+
+            ) : !arvore ? (
+
+                <ActivityIndicator color={P.textoSuave} style={{ marginVertical: 12 }} />
+
+            ) : (
+                <>
+                    {/* Fixa / Variável (com o ícone do grupo) */}
+                    {!ehInvestimento && (
+                        <View style={estilos.naturezaContainer}>
+                            {naturezas.map((n) => {
+                                const cor = corDoGrupo(movimento, n.valor, P.cores);
+                                const grupo = grupoDe(arvore, movimento, n.valor);
+                                const ativa = natureza === n.valor;
+
+                                return (
+                                    <TouchableOpacity
+                                        key={n.valor}
+                                        style={[
+                                            estilos.naturezaButton,
+                                            ativa && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) },
+                                        ]}
+                                        onPress={() => escolherNatureza(n.valor)}
+                                        accessibilityRole="radio"
+                                        accessibilityState={{ selected: ativa }}
+                                    >
+                                        <Ionicons
+                                            name={grupo?.icone ?? iconeDoGrupo(movimento, n.valor)}
+                                            size={19}
+                                            color={ativa ? cor : P.textoSuave}
+                                        />
+                                        <Text style={[estilos.naturezaTexto, ativa && { color: cor }]}>
+                                            {n.rotulo}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                    )}
+
+                    {!ehInvestimento && !natureza ? (
+                        <Text style={estilos.ajudaTexto}>
+                            {ehDespesa
+                                ? "Fixo: se repete todo mês (aluguel, escola). Variável: muda de mês a mês (mercado, lazer)."
+                                : "Fixa: entra todo mês (salário, aposentadoria). Variável: entra de vez em quando (vendas, prêmios)."}
+                        </Text>
+                    ) : (
+                        gradeCategorias(categoriasVisiveis, categoria, escolherCategoria, "cat")
+                    )}
+
+                    {/* Rendimento: qual investimento rendeu (opcional) */}
+                    {ehRendimento && (
+                        <View style={estilos.subSecao}>
+                            <Text style={estilos.label}>
+                                Qual investimento rendeu? (opcional)
+                            </Text>
+                            {gradeCategorias(
+                                categoriasInvestimento,
+                                categoriaInvestimento,
+                                (codigo) => setCategoriaInvestimento(categoriaInvestimento === codigo ? "" : codigo),
+                                "inv"
+                            )}
+                            {avisoOpcional(
+                                "Informar qual investimento rendeu permite ao MyFinances mostrar qual dos seus investimentos rende mais e analisar melhor as suas finanças."
+                            )}
+                        </View>
+                    )}
+                </>
+            )}
+
+            {!!msgCategoria && mensagemErro(msgCategoria)}
+
+        </Cartao>
+    );
+
+    const cartaoValor = (
+        <Cartao estilos={estilos} style={estilos.secao}>
+
+            <Text style={estilos.label}>
+                Valor
+            </Text>
+
+            <View style={estilos.inputWrapper}>
+
+                <Ionicons
+                    name="cash-outline"
+                    size={21}
+                    color={P.textoSuave}
+                />
+
+                <TextInput
+                    style={estilos.input}
+                    placeholder="Ex.: 50,00"
+                    placeholderTextColor={P.textoSuave}
+                    value={valor}
+                    onChangeText={setValor}
+                    keyboardType="decimal-pad"
+                />
+
+            </View>
+
+            {mostrarMsgValor && mensagemErro(msgValor)}
+
+        </Cartao>
+    );
+
+    // INVESTIMENTO: rendimento e prazo (opcionais)
+    const cartaoInvestimento = ehInvestimento ? (
+        <Cartao estilos={estilos} style={estilos.secao}>
+
+            <Text style={estilos.label}>
+                Rendimento e prazo (opcional)
+            </Text>
+
+            {avisoOpcional(
+                "Se você informar quanto esse investimento rende e por quanto tempo vai deixá-lo aplicado, o MyFinances projeta seus ganhos e faz uma análise mais completa para ajudar nas suas finanças."
+            )}
+
+            {/* Taxa de referência do tipo escolhido (Banco Central) */}
+            {!!categoria && (
+                referenciaEscolhida ? (
+                    <View style={estilos.referenciaBox}>
+                        <View style={estilos.referenciaTextos}>
+                            <Text style={estilos.referenciaTitulo}>Taxa de referência</Text>
+                            <Text style={estilos.referenciaTexto}>{referenciaEscolhida.descricao}</Text>
+                        </View>
+                        <TouchableOpacity
+                            style={[estilos.referenciaBotao, { borderColor: P.cores.violet }]}
+                            onPress={usarTaxaReferencia}
+                            accessibilityRole="button"
+                            accessibilityLabel="Usar a taxa de referência"
+                        >
+                            <Text style={[estilos.referenciaBotaoTexto, { color: P.cores.violet }]}>Usar essa taxa</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : (
+                    <Text style={estilos.ajudaTexto}>
+                        Esse tipo de investimento não tem uma taxa previsível. Informe quanto você espera
+                        que ele renda para ver a projeção.
+                    </Text>
+                )
+            )}
+
+            <Text style={[estilos.label, estilos.labelInterno]}>
+                Quanto rende?
+            </Text>
+
+            <View style={estilos.linhaTaxa}>
+
+                <View style={[estilos.inputWrapper, estilos.taxaWrapper]}>
+                    <Ionicons name="trending-up-outline" size={21} color={P.textoSuave} />
+                    <TextInput
+                        style={estilos.input}
+                        placeholder="Ex.: 12"
+                        placeholderTextColor={P.textoSuave}
+                        value={taxa}
+                        onChangeText={setTaxa}
+                        keyboardType="decimal-pad"
+                        accessibilityLabel="Taxa de rendimento em porcentagem"
+                    />
+                    <Text style={estilos.sufixo}>%</Text>
+                </View>
+
+                <View style={estilos.periodoContainer}>
+                    {([
+                        { valor: "MES", rotulo: "ao mês" },
+                        { valor: "ANO", rotulo: "ao ano" },
+                    ] as const).map((p) => {
+                        const ativo = periodoTaxa === p.valor;
+                        return (
+                            <TouchableOpacity
+                                key={p.valor}
+                                style={[
+                                    estilos.periodoButton,
+                                    ativo && { backgroundColor: comAlfa(P.cores.violet, 0.16), borderColor: P.cores.violet },
+                                ]}
+                                onPress={() => setPeriodoTaxa(p.valor)}
+                                accessibilityRole="radio"
+                                accessibilityState={{ selected: ativo }}
+                            >
+                                <Text style={[estilos.periodoTexto, ativo && { color: P.cores.violet }]}>
+                                    {p.rotulo}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </View>
+
+            </View>
+
+            <Text style={[estilos.label, estilos.labelInterno]}>
+                Por quanto tempo vai deixar aplicado?
+            </Text>
+
+            <View style={estilos.inputWrapper}>
+                <Ionicons name="hourglass-outline" size={21} color={P.textoSuave} />
+                <TextInput
+                    style={estilos.input}
+                    placeholder="Ex.: 12"
+                    placeholderTextColor={P.textoSuave}
+                    value={prazo}
+                    onChangeText={(t) => setPrazo(t.replace(/\D/g, ""))}
+                    keyboardType="number-pad"
+                    accessibilityLabel="Prazo em meses"
+                />
+                <Text style={estilos.sufixo}>meses</Text>
+            </View>
+
+            {!!msgTaxa && mensagemErro(msgTaxa)}
+
+            {/* Prévia da projeção */}
+            {simulacaoAtual?.projecao ? (
+                <View style={[estilos.projecaoBox, estilos.previaBox, { borderColor: comAlfa(P.cores.violet, 0.4) }]}>
+                    <Text style={estilos.projecaoTitulo}>
+                        Prévia: em {simulacaoAtual.projecao.prazoMeses} {simulacaoAtual.projecao.prazoMeses === 1 ? "mês" : "meses"}
+                    </Text>
+                    <Text style={[estilos.projecaoValor, { color: P.cores.violet }]}>
+                        {formatarDinheiro(Number(simulacaoAtual.projecao.valorFinal))}
+                    </Text>
+                    <Text style={estilos.projecaoTexto}>
+                        Rendimento estimado de {formatarDinheiro(Number(simulacaoAtual.projecao.rendimento))}
+                        {simulacaoAtual.origem === "REFERENCIA" ? " (pela taxa de referência)" : ""}.
+                    </Text>
+                </View>
+            ) : null}
+
+        </Cartao>
+    ) : null;
+
+    const cartaoObservacao = (
+        <Cartao estilos={estilos} style={estilos.secao}>
+
+            <Text style={estilos.label}>
+                Observação
+            </Text>
+
+            <View
+                style={[
+                    estilos.inputWrapper,
+                    estilos.observacaoWrapper
+                ]}
+            >
+
+                <Ionicons
+                    name="document-text-outline"
+                    size={21}
+                    color={P.textoSuave}
+                />
+
+                <TextInput
+                    style={[
+                        estilos.input,
+                        estilos.observacaoInput
+                    ]}
+                    placeholder="Adicione uma observação (opcional)..."
+                    placeholderTextColor={P.textoSuave}
+                    value={observacao}
+                    onChangeText={setObservacao}
+                    multiline
+                    textAlignVertical="top"
+                />
+
+            </View>
+
+            {mostrarMsgObservacao && mensagemErro(msgObservacao)}
+
+        </Cartao>
+    );
+
+    const botaoSalvar = (
+        <>
+            {!!msgGeral && mensagemErro(msgGeral)}
+
+            <TouchableOpacity
+                style={[estilos.saveButton, salvando && { opacity: 0.7 }]}
+                onPress={salvar}
+                disabled={salvando}
+                accessibilityRole="button"
+                accessibilityLabel="Salvar"
+                accessibilityState={{ busy: salvando }}
+            >
+
+                {P.colorido && (
+                    <Mescla
+                        id="botaoSalvarAdd"
+                        cores={[P.primaria, P.cores.pink]}
+                    />
+                )}
+
+                {salvando ? (
+                    <ActivityIndicator color={P.textoSobrePrimaria} />
+                ) : (
+                    <Text style={estilos.saveButtonText}>
+                        Salvar
+                    </Text>
+                )}
+
+            </TouchableOpacity>
+        </>
+    );
+
+    // RESUMO (só no computador): mostra o lançamento enquanto ele é preenchido.
+    const valorResumo = lerNumero(valor);
+    const categoriaResumo = categoriasVisiveis.find((c) => c.codigo === categoria)?.nome;
+    const corTipo = ehInvestimento ? P.cores.violet : ehDespesa ? P.vermelho : P.verde;
+    const linhasResumo: { rotulo: string; valor: string }[] = [
+        { rotulo: ehInvestimento ? "Investimento" : "Nome", valor: nome.trim() || "—" },
+        { rotulo: "Data", valor: formatarData(data) },
+        { rotulo: ehInvestimento ? "Tipo" : "Categoria", valor: categoriaResumo ?? "—" },
+        { rotulo: "Observação", valor: observacao.trim() ? "Preenchida" : "—" },
+    ];
+
+    const cartaoResumo = (
+        <Cartao estilos={estilos} style={estilos.resumo}>
+            <Text style={estilos.label}>Resumo</Text>
+
+            <View style={estilos.resumoTopo}>
+                <View style={[estilos.resumoIcone, { backgroundColor: comAlfa(corTipo, 0.14) }]}>
+                    <Ionicons
+                        name={ehInvestimento ? "rocket-outline" : ehDespesa ? "arrow-down" : "arrow-up"}
+                        size={20}
+                        color={corTipo}
+                    />
+                </View>
+                <Text style={[estilos.resumoTipo, { color: corTipo }]}>
+                    {ehInvestimento ? "Investimento" : ehDespesa ? "Despesa" : "Receita"}
+                </Text>
+            </View>
+
+            <Text style={estilos.resumoValor} numberOfLines={1} adjustsFontSizeToFit>
+                {formatarDinheiro(valorResumo !== null && valorResumo > 0 ? valorResumo : 0)}
+            </Text>
+
+            <View style={estilos.resumoLinhas}>
+                {linhasResumo.map((linha) => (
+                    <View key={linha.rotulo} style={estilos.resumoLinha}>
+                        <Text style={estilos.resumoRotulo}>{linha.rotulo}</Text>
+                        <Text style={estilos.resumoTexto} numberOfLines={1}>{linha.valor}</Text>
+                    </View>
+                ))}
+            </View>
+        </Cartao>
+    );
+
     return (
 
         <KeyboardAvoidingView
@@ -903,512 +1453,41 @@ function AddContent() {
                     keyboardShouldPersistTaps="handled"
                 >
 
-                    {/* CABEÇALHO */}
-
-                    <View style={estilos.header}>
-
-                        <TouchableOpacity
-                            style={estilos.backButton}
-                            onPress={backDash}
-                            accessibilityRole="button"
-                            accessibilityLabel="Voltar"
-                        >
-
-                            <Ionicons
-                                name="arrow-back"
-                                size={22}
-                                color={P.texto}
-                            />
-
-                        </TouchableOpacity>
-
-                        <View style={estilos.headerText}>
-
-                            <Text style={estilos.title}>
-                                {ehInvestimento
-                                    ? "Adicionar investimento"
-                                    : ehDespesa
-                                        ? "Adicionar gasto"
-                                        : "Adicionar entrada"
-                                }
-                            </Text>
-
-                            <Text style={estilos.subtitle}>
-                                Informe os dados para registrar
-                                {ehInvestimento
-                                    ? " seu investimento."
-                                    : ehDespesa
-                                        ? " seu gasto."
-                                        : " sua entrada."
-                                }
-                            </Text>
-
-                        </View>
-
-                    </View>
-
-                    {/* DESPESA / RECEITA / INVESTIMENTO */}
-
-                    <Cartao estilos={estilos} style={estilos.secao}>
-
-                        <Text style={estilos.label}>
-                            Lançamento
-                        </Text>
-
-                        <View style={estilos.typeContainer}>
-
-                            {([
-                                { valor: "DESPESA", rotulo: "Despesa", icone: "arrow-down", cor: P.vermelho, fundo: P.vermelhoFundo },
-                                { valor: "RECEITA", rotulo: "Receita", icone: "arrow-up", cor: P.verde, fundo: P.verdeFundo },
-                                { valor: "INVESTIMENTO", rotulo: "Investimento", icone: "rocket-outline", cor: P.cores.violet, fundo: comAlfa(P.cores.violet, 0.14) },
-                            ] as const).map((opcao) => {
-
-                                const ativo = tipoLancamento === opcao.valor;
-
-                                return (
-                                    <TouchableOpacity
-                                        key={opcao.valor}
-                                        style={[
-                                            estilos.typeButton,
-                                            ativo && { backgroundColor: opcao.fundo, borderColor: opcao.cor },
-                                        ]}
-                                        onPress={() => alterarTipoLancamento(opcao.valor)}
-                                        accessibilityRole="radio"
-                                        accessibilityState={{ selected: ativo }}
-                                    >
-
-                                        <Ionicons
-                                            name={opcao.icone}
-                                            size={20}
-                                            color={ativo ? opcao.cor : P.textoSuave}
-                                        />
-
-                                        <Text
-                                            style={[estilos.typeText, ativo && { color: opcao.cor }]}
-                                            numberOfLines={1}
-                                        >
-                                            {opcao.rotulo}
-                                        </Text>
-
-                                    </TouchableOpacity>
-                                );
-
-                            })}
-
-                        </View>
-
-                    </Cartao>
-
-                    {/* NOME */}
-
-                    <Cartao estilos={estilos} style={estilos.secao}>
-
-                        <Text style={estilos.label}>
-                            {ehInvestimento ? "Qual investimento?" : "Nome"}
-                        </Text>
-
-                        <View style={estilos.inputWrapper}>
-
-                            <Ionicons
-                                name="pricetag-outline"
-                                size={21}
-                                color={P.textoSuave}
-                            />
-
-                            <TextInput
-                                style={estilos.input}
-                                placeholder={
-                                    ehInvestimento
-                                        ? "Ex.: CDB Banco X, Tesouro Selic..."
-                                        : ehDespesa
-                                            ? "Ex.: Supermercado, Conta de luz..."
-                                            : "Ex.: Salário, Freelance..."
-                                }
-                                placeholderTextColor={P.textoSuave}
-                                value={nome}
-                                onChangeText={setNome}
-                            />
-
-                        </View>
-
-                        {mostrarMsgNome && mensagemErro(msgNome)}
-
-                    </Cartao>
-
-                    {/* DATA */}
-
-                    <Cartao estilos={estilos} style={estilos.secao}>
-
-                        <Text style={estilos.label}>
-                            Data
-                        </Text>
-
-                        <TouchableOpacity
-                            style={estilos.inputWrapper}
-                            onPress={() => setMostrarDatePicker(true)}
-                        >
-
-                            <Ionicons
-                                name="calendar-outline"
-                                size={21}
-                                color={P.textoSuave}
-                            />
-
-                            <Text style={estilos.dateText}>
-                                {formatarData(data)}
-                            </Text>
-
-                            <Ionicons
-                                name="chevron-down"
-                                size={18}
-                                color={P.textoSuave}
-                            />
-
-                        </TouchableOpacity>
-
-                        {mostrarDatePicker && (
-
-                            <SeletorData
-                                value={data}
-                                mode="date"
-                                display={
-                                    Platform.OS === "ios"
-                                        ? "spinner"
-                                        : "default"
-                                }
-                                themeVariant={
-                                    P.escuro
-                                        ? "dark"
-                                        : "light"
-                                }
-                                onChange={alterarData}
-                            />
-
-                        )}
-
-                    </Cartao>
-
-                    {/* CLASSIFICAÇÃO: natureza → categoria */}
-
-                    <Cartao estilos={estilos} style={estilos.secao}>
-
-                        <Text style={estilos.label}>
-                            {ehInvestimento ? "Tipo de investimento" : "Classificação"}
-                        </Text>
-
-                        {erroCategorias ? (
-
-                            <View style={estilos.erroCategorias}>
-                                <Text style={estilos.errorText}>
-                                    Não foi possível carregar as categorias.
-                                </Text>
-                                <TouchableOpacity
-                                    onPress={() => setTentativaCategorias((n) => n + 1)}
-                                    accessibilityRole="button"
-                                >
-                                    <Text style={[estilos.linkTexto, { color: P.primaria }]}>Tentar de novo</Text>
-                                </TouchableOpacity>
-                            </View>
-
-                        ) : !arvore ? (
-
-                            <ActivityIndicator color={P.textoSuave} style={{ marginVertical: 12 }} />
-
-                        ) : (
-                            <>
-                                {/* Fixa / Variável (com o ícone do grupo) */}
-                                {!ehInvestimento && (
-                                    <View style={estilos.naturezaContainer}>
-                                        {naturezas.map((n) => {
-                                            const cor = corDoGrupo(movimento, n.valor, P.cores);
-                                            const grupo = grupoDe(arvore, movimento, n.valor);
-                                            const ativa = natureza === n.valor;
-
-                                            return (
-                                                <TouchableOpacity
-                                                    key={n.valor}
-                                                    style={[
-                                                        estilos.naturezaButton,
-                                                        ativa && { borderColor: cor, backgroundColor: comAlfa(cor, 0.14) },
-                                                    ]}
-                                                    onPress={() => escolherNatureza(n.valor)}
-                                                    accessibilityRole="radio"
-                                                    accessibilityState={{ selected: ativa }}
-                                                >
-                                                    <Ionicons
-                                                        name={grupo?.icone ?? iconeDoGrupo(movimento, n.valor)}
-                                                        size={19}
-                                                        color={ativa ? cor : P.textoSuave}
-                                                    />
-                                                    <Text style={[estilos.naturezaTexto, ativa && { color: cor }]}>
-                                                        {n.rotulo}
-                                                    </Text>
-                                                </TouchableOpacity>
-                                            );
-                                        })}
+                    {desktop ? (
+                        <>
+                            {cabecalho}
+                            {/* Computador: formulário à esquerda; resumo e "Salvar" à direita */}
+                            <View style={estilos.linha}>
+                                <View style={estilos.colunaFormulario}>
+                                    {cartaoTipo}
+                                    {cartaoNome}
+                                    <View style={estilos.linha}>
+                                        <View style={estilos.colunaMetade}>{cartaoValor}</View>
+                                        <View style={estilos.colunaMetade}>{cartaoData}</View>
                                     </View>
-                                )}
-
-                                {!ehInvestimento && !natureza ? (
-                                    <Text style={estilos.ajudaTexto}>
-                                        {ehDespesa
-                                            ? "Fixo: se repete todo mês (aluguel, escola). Variável: muda de mês a mês (mercado, lazer)."
-                                            : "Fixa: entra todo mês (salário, aposentadoria). Variável: entra de vez em quando (vendas, prêmios)."}
-                                    </Text>
-                                ) : (
-                                    gradeCategorias(categoriasVisiveis, categoria, escolherCategoria, "cat")
-                                )}
-
-                                {/* Rendimento: qual investimento rendeu (opcional) */}
-                                {ehRendimento && (
-                                    <View style={estilos.subSecao}>
-                                        <Text style={estilos.label}>
-                                            Qual investimento rendeu? (opcional)
-                                        </Text>
-                                        {gradeCategorias(
-                                            categoriasInvestimento,
-                                            categoriaInvestimento,
-                                            (codigo) => setCategoriaInvestimento(categoriaInvestimento === codigo ? "" : codigo),
-                                            "inv"
-                                        )}
-                                        {avisoOpcional(
-                                            "Informar qual investimento rendeu permite ao MyFinances mostrar qual dos seus investimentos rende mais e analisar melhor as suas finanças."
-                                        )}
-                                    </View>
-                                )}
-                            </>
-                        )}
-
-                        {!!msgCategoria && mensagemErro(msgCategoria)}
-
-                    </Cartao>
-
-                    {/* VALOR */}
-
-                    <Cartao estilos={estilos} style={estilos.secao}>
-
-                        <Text style={estilos.label}>
-                            Valor
-                        </Text>
-
-                        <View style={estilos.inputWrapper}>
-
-                            <Ionicons
-                                name="cash-outline"
-                                size={21}
-                                color={P.textoSuave}
-                            />
-
-                            <TextInput
-                                style={estilos.input}
-                                placeholder="Ex.: 50,00"
-                                placeholderTextColor={P.textoSuave}
-                                value={valor}
-                                onChangeText={setValor}
-                                keyboardType="decimal-pad"
-                            />
-
-                        </View>
-
-                        {mostrarMsgValor && mensagemErro(msgValor)}
-
-                    </Cartao>
-
-                    {/* INVESTIMENTO: RENDIMENTO E PRAZO (opcionais) */}
-
-                    {ehInvestimento && (
-
-                        <Cartao estilos={estilos} style={estilos.secao}>
-
-                            <Text style={estilos.label}>
-                                Rendimento e prazo (opcional)
-                            </Text>
-
-                            {avisoOpcional(
-                                "Se você informar quanto esse investimento rende e por quanto tempo vai deixá-lo aplicado, o MyFinances projeta seus ganhos e faz uma análise mais completa para ajudar nas suas finanças."
-                            )}
-
-                            {/* Taxa de referência do tipo escolhido (Banco Central) */}
-                            {!!categoria && (
-                                referenciaEscolhida ? (
-                                    <View style={estilos.referenciaBox}>
-                                        <View style={estilos.referenciaTextos}>
-                                            <Text style={estilos.referenciaTitulo}>Taxa de referência</Text>
-                                            <Text style={estilos.referenciaTexto}>{referenciaEscolhida.descricao}</Text>
-                                        </View>
-                                        <TouchableOpacity
-                                            style={[estilos.referenciaBotao, { borderColor: P.cores.violet }]}
-                                            onPress={usarTaxaReferencia}
-                                            accessibilityRole="button"
-                                            accessibilityLabel="Usar a taxa de referência"
-                                        >
-                                            <Text style={[estilos.referenciaBotaoTexto, { color: P.cores.violet }]}>Usar essa taxa</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                ) : (
-                                    <Text style={estilos.ajudaTexto}>
-                                        Esse tipo de investimento não tem uma taxa previsível. Informe quanto você espera
-                                        que ele renda para ver a projeção.
-                                    </Text>
-                                )
-                            )}
-
-                            <Text style={[estilos.label, estilos.labelInterno]}>
-                                Quanto rende?
-                            </Text>
-
-                            <View style={estilos.linhaTaxa}>
-
-                                <View style={[estilos.inputWrapper, estilos.taxaWrapper]}>
-                                    <Ionicons name="trending-up-outline" size={21} color={P.textoSuave} />
-                                    <TextInput
-                                        style={estilos.input}
-                                        placeholder="Ex.: 12"
-                                        placeholderTextColor={P.textoSuave}
-                                        value={taxa}
-                                        onChangeText={setTaxa}
-                                        keyboardType="decimal-pad"
-                                        accessibilityLabel="Taxa de rendimento em porcentagem"
-                                    />
-                                    <Text style={estilos.sufixo}>%</Text>
+                                    {cartaoClassificacao}
+                                    {cartaoInvestimento}
+                                    {cartaoObservacao}
                                 </View>
-
-                                <View style={estilos.periodoContainer}>
-                                    {([
-                                        { valor: "MES", rotulo: "ao mês" },
-                                        { valor: "ANO", rotulo: "ao ano" },
-                                    ] as const).map((p) => {
-                                        const ativo = periodoTaxa === p.valor;
-                                        return (
-                                            <TouchableOpacity
-                                                key={p.valor}
-                                                style={[
-                                                    estilos.periodoButton,
-                                                    ativo && { backgroundColor: comAlfa(P.cores.violet, 0.16), borderColor: P.cores.violet },
-                                                ]}
-                                                onPress={() => setPeriodoTaxa(p.valor)}
-                                                accessibilityRole="radio"
-                                                accessibilityState={{ selected: ativo }}
-                                            >
-                                                <Text style={[estilos.periodoTexto, ativo && { color: P.cores.violet }]}>
-                                                    {p.rotulo}
-                                                </Text>
-                                            </TouchableOpacity>
-                                        );
-                                    })}
+                                <View style={estilos.colunaResumo}>
+                                    {cartaoResumo}
+                                    {botaoSalvar}
                                 </View>
-
                             </View>
-
-                            <Text style={[estilos.label, estilos.labelInterno]}>
-                                Por quanto tempo vai deixar aplicado?
-                            </Text>
-
-                            <View style={estilos.inputWrapper}>
-                                <Ionicons name="hourglass-outline" size={21} color={P.textoSuave} />
-                                <TextInput
-                                    style={estilos.input}
-                                    placeholder="Ex.: 12"
-                                    placeholderTextColor={P.textoSuave}
-                                    value={prazo}
-                                    onChangeText={(t) => setPrazo(t.replace(/\D/g, ""))}
-                                    keyboardType="number-pad"
-                                    accessibilityLabel="Prazo em meses"
-                                />
-                                <Text style={estilos.sufixo}>meses</Text>
-                            </View>
-
-                            {!!msgTaxa && mensagemErro(msgTaxa)}
-
-                            {/* Prévia da projeção */}
-                            {simulacaoAtual?.projecao ? (
-                                <View style={[estilos.projecaoBox, estilos.previaBox, { borderColor: comAlfa(P.cores.violet, 0.4) }]}>
-                                    <Text style={estilos.projecaoTitulo}>
-                                        Prévia: em {simulacaoAtual.projecao.prazoMeses} {simulacaoAtual.projecao.prazoMeses === 1 ? "mês" : "meses"}
-                                    </Text>
-                                    <Text style={[estilos.projecaoValor, { color: P.cores.violet }]}>
-                                        {formatarDinheiro(Number(simulacaoAtual.projecao.valorFinal))}
-                                    </Text>
-                                    <Text style={estilos.projecaoTexto}>
-                                        Rendimento estimado de {formatarDinheiro(Number(simulacaoAtual.projecao.rendimento))}
-                                        {simulacaoAtual.origem === "REFERENCIA" ? " (pela taxa de referência)" : ""}.
-                                    </Text>
-                                </View>
-                            ) : null}
-
-                        </Cartao>
-
+                        </>
+                    ) : (
+                        <>
+                            {cabecalho}
+                            {cartaoTipo}
+                            {cartaoNome}
+                            {cartaoData}
+                            {cartaoClassificacao}
+                            {cartaoValor}
+                            {cartaoInvestimento}
+                            {cartaoObservacao}
+                            {botaoSalvar}
+                        </>
                     )}
-
-                    {/* OBSERVAÇÃO */}
-
-                    <Cartao estilos={estilos} style={estilos.secao}>
-
-                        <Text style={estilos.label}>
-                            Observação
-                        </Text>
-
-                        <View
-                            style={[
-                                estilos.inputWrapper,
-                                estilos.observacaoWrapper
-                            ]}
-                        >
-
-                            <Ionicons
-                                name="document-text-outline"
-                                size={21}
-                                color={P.textoSuave}
-                            />
-
-                            <TextInput
-                                style={[
-                                    estilos.input,
-                                    estilos.observacaoInput
-                                ]}
-                                placeholder="Adicione uma observação (opcional)..."
-                                placeholderTextColor={P.textoSuave}
-                                value={observacao}
-                                onChangeText={setObservacao}
-                                multiline
-                                textAlignVertical="top"
-                            />
-
-                        </View>
-
-                        {mostrarMsgObservacao && mensagemErro(msgObservacao)}
-
-                    </Cartao>
-
-                    {/* SALVAR */}
-
-                    {!!msgGeral && mensagemErro(msgGeral)}
-
-                    <TouchableOpacity
-                        style={[estilos.saveButton, salvando && { opacity: 0.7 }]}
-                        onPress={salvar}
-                        disabled={salvando}
-                        accessibilityRole="button"
-                        accessibilityLabel="Salvar"
-                        accessibilityState={{ busy: salvando }}
-                    >
-
-                        {P.colorido && (
-                            <Mescla
-                                id="botaoSalvarAdd"
-                                cores={[P.primaria, P.cores.pink]}
-                            />
-                        )}
-
-                        {salvando ? (
-                            <ActivityIndicator color={P.textoSobrePrimaria} />
-                        ) : (
-                            <Text style={estilos.saveButtonText}>
-                                Salvar
-                            </Text>
-                        )}
-
-                    </TouchableOpacity>
 
                 </ScrollView>
 
@@ -1505,7 +1584,11 @@ export default function Add() {
 // ESTILOS (gerados a partir da paleta do tema)
 // =====================================================
 
-const criarStyles = (P: Paleta) => StyleSheet.create({
+const criarStyles = (P: Paleta, tipo: TipoLayout) => {
+    const desktop = tipo === "desktop";
+    const celular = tipo === "celular";
+
+    return StyleSheet.create({
 
     // ESTRUTURA PRINCIPAL
 
@@ -1524,14 +1607,41 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
     },
 
     content: {
-        paddingHorizontal: 22,
-        paddingTop: 58,
+        paddingHorizontal: desktop ? 24 : celular ? 18 : 28,
+        paddingTop: desktop ? 36 : celular ? 54 : 40,
         paddingBottom: 48,
-        // No computador o formulário fica centralizado e estreito.
+        // Celular e tablet: formulário centralizado e estreito. Computador: formulário + resumo.
         width: "100%",
-        maxWidth: 640,
+        maxWidth: desktop ? 1080 : 640,
         alignSelf: "center",
+        gap: 14,
     },
+
+    // GRADE (computador)
+
+    linha: { flexDirection: "row", alignItems: "flex-start", gap: 16 },
+    colunaFormulario: { flex: 7, minWidth: 0, gap: 14 },
+    colunaResumo: { flex: 4, minWidth: 0, gap: 14 },
+    colunaMetade: { flex: 1, minWidth: 0 },
+
+    // RESUMO (computador)
+
+    resumo: { padding: 22 },
+    resumoTopo: { flexDirection: "row", alignItems: "center", gap: 10 },
+    resumoIcone: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
+    resumoTipo: { fontFamily: FONTE.negrito, fontSize: 14 },
+    resumoValor: { fontFamily: FONTE.negrito, fontSize: 32, letterSpacing: -0.8, color: P.texto, marginTop: 14 },
+    resumoLinhas: { marginTop: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: P.cartaoBorda },
+    resumoLinha: {
+        flexDirection: "row",
+        justifyContent: "space-between",
+        gap: 12,
+        paddingVertical: 11,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: P.cartaoBorda,
+    },
+    resumoRotulo: { fontFamily: FONTE.regular, fontSize: 13, color: P.textoSuave },
+    resumoTexto: { flexShrink: 1, fontFamily: FONTE.semi, fontSize: 13, color: P.texto, textAlign: "right" },
 
     // CARTÃO (mesma receita da Home)
 
@@ -1549,7 +1659,6 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
     secao: {
         paddingHorizontal: 18,
         paddingVertical: 16,
-        marginBottom: 14,
     },
 
     // POP-UP
@@ -1623,7 +1732,7 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
         flexDirection: "row",
         alignItems: "center",
         gap: 14,
-        marginBottom: 28,
+        marginBottom: 14,
     },
 
     backButton: {
@@ -1642,10 +1751,20 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
         minWidth: 0,
     },
 
+    sobretitulo: {
+        fontFamily: FONTE.negrito,
+        fontSize: 11.5,
+        letterSpacing: 0.9,
+        textTransform: "uppercase",
+        color: P.primaria,
+    },
+
     title: {
-        fontFamily: "PlusJakartaBold",
-        fontSize: 24,
+        fontFamily: FONTE.negrito,
+        fontSize: desktop ? 30 : celular ? 22 : 26,
+        letterSpacing: -0.6,
         color: P.texto,
+        marginTop: 4,
     },
 
     subtitle: {
@@ -2070,3 +2189,4 @@ const criarStyles = (P: Paleta) => StyleSheet.create({
     },
 
 });
+};

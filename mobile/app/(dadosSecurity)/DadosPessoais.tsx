@@ -26,6 +26,8 @@ import * as Armazenamento from "@/services/armazenamento";
 
 import { useTheme } from "@/context/ThemeContext";
 import { useSessao } from "@/context/SessaoContext";
+import { FONTE } from "@/components/design/tokens";
+import { useLayout, type TipoLayout } from "@/hooks/use-layout";
 import type { Tema } from "@/context/ThemeContext";
 
 
@@ -313,6 +315,52 @@ function Mescla({ id, cores }: { id: string; cores: string[] }) {
 // COMPONENTE
 // ============================================================
 
+/** Ícone de cada campo da conta. */
+const ICONE_CAMPO: Record<string, keyof typeof Ionicons.glyphMap> = {
+    nome: "person-outline",
+    sobrenome: "people-outline",
+    email: "mail-outline",
+    dataNascimento: "calendar-outline",
+    salario: "wallet-outline",
+};
+
+/**
+ * Valor como o usuário lê (só exibição): data em dd/mm/aaaa e salário em reais.
+ * A edição continua usando o valor original, então nada muda no que vai ao servidor.
+ */
+function valorParaExibir(campo: { tipo: string; valor: string }): string {
+    const valor = (campo.valor ?? "").trim();
+    if (!valor) return "";
+
+    if (campo.tipo === "data") {
+        const partes = /^(\d{4})-(\d{2})-(\d{2})/.exec(valor);
+        return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : valor;
+    }
+
+    if (campo.tipo === "salario") {
+        const numero = Number(valor.replace(",", "."));
+        return Number.isFinite(numero)
+            ? numero.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+            : valor;
+    }
+
+    return valor;
+}
+
+/** Máscara enquanto digita a data: só números, barras automáticas (dd/mm/aaaa). */
+function mascararData(texto: string): string {
+    const numeros = texto.replace(/\D/g, "").slice(0, 8);
+    if (numeros.length <= 2) return numeros;
+    if (numeros.length <= 4) return `${numeros.slice(0, 2)}/${numeros.slice(2)}`;
+    return `${numeros.slice(0, 2)}/${numeros.slice(2, 4)}/${numeros.slice(4)}`;
+}
+
+/** "dd/mm/aaaa" → "aaaa-mm-dd" (formato que o servidor espera). Devolve null se não estiver completo. */
+function dataBrParaIso(texto: string): string | null {
+    const partes = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto.trim());
+    return partes ? `${partes[3]}-${partes[2]}-${partes[1]}` : null;
+}
+
 export default function DadosPessoais() {
 
     const { sair } = useSessao();
@@ -332,7 +380,9 @@ export default function DadosPessoais() {
     } = useTheme();
 
     const P = useMemo(() => criarPaleta(Colors, tema), [Colors, tema]);
-    const estilos = useMemo(() => criarEstilos(P), [P]);
+    const { tipo: tipoLayout } = useLayout();
+    const desktop = tipoLayout === "desktop";
+    const estilos = useMemo(() => criarEstilos(P, tipoLayout), [P, tipoLayout]);
 
     // Cor legível para textos/indicadores sobre botões da cor primária.
     const corSobrePrimaria = textoSobre(P.primaria);
@@ -670,7 +720,8 @@ export default function DadosPessoais() {
     const abrirEdicao = (campo: CampoPessoal) => {
 
         setCampoSelecionado(campo);
-        setNovoValor(campo.valor);
+        // A data é editada como o usuário lê (dd/mm/aaaa); na hora de enviar vira aaaa-mm-dd.
+        setNovoValor(campo.tipo === "data" ? valorParaExibir(campo) : campo.valor);
         setMensagem("");
         setModalEdicao(true);
 
@@ -679,6 +730,12 @@ export default function DadosPessoais() {
     //////////////////
     // VALIDAR VALOR
     //////////////////
+
+    /** Valor no formato que o servidor espera (a data volta para aaaa-mm-dd). */
+    const valorParaEnviar = (): string =>
+        campoSelecionado?.tipo === "data"
+            ? dataBrParaIso(novoValor) ?? novoValor.trim()
+            : novoValor.trim();
 
     const validarNovoValor = (): boolean => {
 
@@ -700,16 +757,19 @@ export default function DadosPessoais() {
 
         if (campoSelecionado?.tipo === "data") {
 
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(novoValor.trim())) {
-                setMensagem("Informe a data no formato AAAA-MM-DD.");
+            const dataIso = dataBrParaIso(novoValor);
+
+            if (!dataIso) {
+                setMensagem("Informe a data no formato DD/MM/AAAA.");
                 return false;
             }
 
-            const data = new Date(`${novoValor}T00:00:00`);
+            // Em UTC, para o fuso horário não trocar o dia na conferência.
+            const data = new Date(`${dataIso}T00:00:00Z`);
 
             if (
                 Number.isNaN(data.getTime()) ||
-                data.toISOString().slice(0, 10) !== novoValor
+                data.toISOString().slice(0, 10) !== dataIso
             ) {
                 setMensagem("Informe uma data válida.");
                 return false;
@@ -728,7 +788,7 @@ export default function DadosPessoais() {
 
         }
 
-        if (novoValor.trim() === campoSelecionado?.valor) {
+        if (valorParaEnviar() === campoSelecionado?.valor) {
             setMensagem("O novo valor é igual ao valor atual.");
             return false;
         }
@@ -809,7 +869,7 @@ export default function DadosPessoais() {
                 "/atualizarDados",
                 {
                     campo: campoSelecionado.chave,
-                    novoValor: novoValor.trim(),
+                    novoValor: valorParaEnviar(),
                     codigo: codigoValidado ?? null,
                 }
             );
@@ -916,6 +976,10 @@ export default function DadosPessoais() {
 
         <View key={campo.chave} style={estilos.cardCampo}>
 
+            <View style={estilos.campoIcone}>
+                <Ionicons name={ICONE_CAMPO[campo.chave] ?? "ellipse-outline"} size={19} color={P.primaria} />
+            </View>
+
             <View style={estilos.campoInformacoes}>
 
                 <Text style={estilos.campoTitulo}>
@@ -923,7 +987,7 @@ export default function DadosPessoais() {
                 </Text>
 
                 <Text style={estilos.campoValor}>
-                    {campo.valor || "Não informado"}
+                    {valorParaExibir(campo) || "Não informado"}
                 </Text>
 
                 {campo.protegido && (
@@ -944,6 +1008,8 @@ export default function DadosPessoais() {
             <TouchableOpacity
                 style={estilos.botaoEditar}
                 onPress={() => abrirEdicao(campo)}
+                accessibilityRole="button"
+                accessibilityLabel={`Editar ${campo.titulo}`}
             >
                 <Ionicons
                     name="create-outline"
@@ -987,6 +1053,8 @@ export default function DadosPessoais() {
                     <TouchableOpacity
                         style={estilos.backButton}
                         onPress={() => router.back()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Voltar"
                     >
                         <Ionicons
                             name="arrow-back"
@@ -996,6 +1064,10 @@ export default function DadosPessoais() {
                     </TouchableOpacity>
 
                     <View style={estilos.headerTitles}>
+                        <Text style={estilos.sobretitulo} numberOfLines={1}>
+                            Minha conta
+                        </Text>
+
                         <Text style={estilos.headerTextTitle}>
                             Dados pessoais
                         </Text>
@@ -1007,88 +1079,193 @@ export default function DadosPessoais() {
 
                 </View>
 
-                <View style={estilos.infoContainer}>
+                {desktop ? (
+                    // Computador: dados da conta à esquerda; aviso e segurança à direita
+                    <View style={estilos.linha}>
+                        <View style={estilos.colunaPrincipal}>
+                        <Text style={estilos.sectionTitle}>
+                            Informações da conta
+                        </Text>
 
-                    {P.colorido && (
-                        <View style={estilos.faixa}>
-                            <Mescla id="faixaDadosPessoais" cores={P.mesclaEspectro} />
+                        {carregando ? (
+
+                            <ActivityIndicator
+                                size="large"
+                                color={P.primaria}
+                                style={{ marginTop: 30 }}
+                            />
+
+                        ) : (
+
+                            campos.map(renderCampo)
+
+                        )}
+
+                        {!!erro && (
+                            <Text style={estilos.erroTexto}>
+                                {erro}
+                            </Text>
+                        )}
                         </View>
-                    )}
-
-                    <Ionicons
-                        name="information-circle-outline"
-                        size={22}
-                        color={P.primaria}
-                    />
-
-                    <Text style={estilos.infoTexto}>
-                        Para proteger sua conta, alterações em informações
-                        importantes exigem uma confirmação enviada ao seu
-                        e-mail cadastrado.
-                    </Text>
-
-                </View>
-
-                <Text style={estilos.sectionTitle}>
-                    Informações da conta
-                </Text>
-
-                {carregando ? (
-
-                    <ActivityIndicator
-                        size="large"
-                        color={P.primaria}
-                        style={{ marginTop: 30 }}
-                    />
-
-                ) : (
-
-                    campos.map(renderCampo)
-
-                )}
-
-                {!!erro && (
-                    <Text style={estilos.erroTexto}>
-                        {erro}
-                    </Text>
-                )}
-
-                <Text style={estilos.sectionTitle}>
-                    Segurança
-                </Text>
-
-                <TouchableOpacity
-                    style={estilos.cardCampo}
-                    onPress={() => {
-                        setMensagem("");
-                        setSenhaAtual("");
-                        setNovaSenha("");
-                        setConfirmarSenha("");
-                        setModalSenha(true);
-                    }}
-                >
-
-                    <View style={estilos.campoInformacoes}>
-                        <Text style={estilos.campoTitulo}>
-                            Senha
+                        <View style={estilos.colunaLateral}>
+                        <Text style={estilos.sectionTitle}>
+                            Segurança
                         </Text>
 
-                        <Text style={estilos.campoValor}>
-                            ••••••••••••
-                        </Text>
+                        <TouchableOpacity
+                            style={estilos.cardCampo}
+                            accessibilityRole="button"
+                            accessibilityLabel="Alterar senha"
+                            onPress={() => {
+                                setMensagem("");
+                                setSenhaAtual("");
+                                setNovaSenha("");
+                                setConfirmarSenha("");
+                                setModalSenha(true);
+                            }}
+                        >
 
-                        <Text style={estilos.protecaoTexto}>
-                            Altere sua senha de acesso.
-                        </Text>
+                            <View style={estilos.campoIcone}>
+                                <Ionicons name="lock-closed-outline" size={19} color={P.primaria} />
+                            </View>
+
+                            <View style={estilos.campoInformacoes}>
+                                <Text style={estilos.campoTitulo}>
+                                    Senha
+                                </Text>
+
+                                <Text style={estilos.campoValor}>
+                                    ••••••••••••
+                                </Text>
+
+                                <Text style={estilos.protecaoTexto}>
+                                    Altere sua senha de acesso.
+                                </Text>
+                            </View>
+
+                            <Ionicons
+                                name="chevron-forward"
+                                size={20}
+                                color={P.textoSuave}
+                            />
+
+                        </TouchableOpacity>
+
+                        <View style={[estilos.infoContainer, estilos.infoLateral]}>
+
+                            {P.colorido && (
+                                <View style={estilos.faixa}>
+                                    <Mescla id="faixaDadosPessoais" cores={P.mesclaEspectro} />
+                                </View>
+                            )}
+
+                            <Ionicons
+                                name="information-circle-outline"
+                                size={22}
+                                color={P.primaria}
+                            />
+
+                            <Text style={estilos.infoTexto}>
+                                Para proteger sua conta, alterações em informações
+                                importantes exigem uma confirmação enviada ao seu
+                                e-mail cadastrado.
+                            </Text>
+
+                        </View>
+                        </View>
                     </View>
+                ) : (
+                    <>
+                        <View style={estilos.infoContainer}>
 
-                    <Ionicons
-                        name="chevron-forward"
-                        size={20}
-                        color={P.textoSuave}
-                    />
+                            {P.colorido && (
+                                <View style={estilos.faixa}>
+                                    <Mescla id="faixaDadosPessoais" cores={P.mesclaEspectro} />
+                                </View>
+                            )}
 
-                </TouchableOpacity>
+                            <Ionicons
+                                name="information-circle-outline"
+                                size={22}
+                                color={P.primaria}
+                            />
+
+                            <Text style={estilos.infoTexto}>
+                                Para proteger sua conta, alterações em informações
+                                importantes exigem uma confirmação enviada ao seu
+                                e-mail cadastrado.
+                            </Text>
+
+                        </View>
+
+                        <Text style={estilos.sectionTitle}>
+                            Informações da conta
+                        </Text>
+
+                        {carregando ? (
+
+                            <ActivityIndicator
+                                size="large"
+                                color={P.primaria}
+                                style={{ marginTop: 30 }}
+                            />
+
+                        ) : (
+
+                            campos.map(renderCampo)
+
+                        )}
+
+                        {!!erro && (
+                            <Text style={estilos.erroTexto}>
+                                {erro}
+                            </Text>
+                        )}
+
+                        <Text style={estilos.sectionTitle}>
+                            Segurança
+                        </Text>
+
+                        <TouchableOpacity
+                            style={estilos.cardCampo}
+                            accessibilityRole="button"
+                            accessibilityLabel="Alterar senha"
+                            onPress={() => {
+                                setMensagem("");
+                                setSenhaAtual("");
+                                setNovaSenha("");
+                                setConfirmarSenha("");
+                                setModalSenha(true);
+                            }}
+                        >
+
+                            <View style={estilos.campoIcone}>
+                                <Ionicons name="lock-closed-outline" size={19} color={P.primaria} />
+                            </View>
+
+                            <View style={estilos.campoInformacoes}>
+                                <Text style={estilos.campoTitulo}>
+                                    Senha
+                                </Text>
+
+                                <Text style={estilos.campoValor}>
+                                    ••••••••••••
+                                </Text>
+
+                                <Text style={estilos.protecaoTexto}>
+                                    Altere sua senha de acesso.
+                                </Text>
+                            </View>
+
+                            <Ionicons
+                                name="chevron-forward"
+                                size={20}
+                                color={P.textoSuave}
+                            />
+
+                        </TouchableOpacity>
+                    </>
+                )}
 
             </ScrollView>
 
@@ -1133,7 +1310,7 @@ export default function DadosPessoais() {
 
                             <View style={estilos.valorAtual}>
                                 <Text style={estilos.valorAtualTexto}>
-                                    {campoSelecionado?.valor || "Não informado"}
+                                    {(campoSelecionado && valorParaExibir(campoSelecionado)) || "Não informado"}
                                 </Text>
                             </View>
 
@@ -1144,13 +1321,18 @@ export default function DadosPessoais() {
                             <TextInput
                                 style={estilos.input}
                                 value={novoValor}
-                                onChangeText={setNovoValor}
-                                placeholder="Digite o novo valor"
+                                onChangeText={(texto) =>
+                                    setNovoValor(campoSelecionado?.tipo === "data" ? mascararData(texto) : texto)
+                                }
+                                placeholder={campoSelecionado?.tipo === "data" ? "DD/MM/AAAA" : "Digite o novo valor"}
                                 placeholderTextColor={P.textoFraco}
+                                maxLength={campoSelecionado?.tipo === "data" ? 10 : undefined}
                                 keyboardType={
                                     campoSelecionado?.tipo === "salario"
                                         ? "decimal-pad"
-                                        : "default"
+                                        : campoSelecionado?.tipo === "data"
+                                            ? "number-pad"
+                                            : "default"
                                 }
                                 autoCapitalize={
                                     campoSelecionado?.tipo === "email"
@@ -1217,7 +1399,7 @@ export default function DadosPessoais() {
 
                         <View style={estilos.valorAtual}>
                             <Text style={estilos.valorAtualTexto}>
-                                {campoSelecionado?.valor}
+                                {campoSelecionado ? valorParaExibir(campoSelecionado) : ""}
                             </Text>
                         </View>
 
@@ -1626,7 +1808,10 @@ export default function DadosPessoais() {
 // ESTILOS (gerados a partir da paleta do tema)
 // ============================================================
 
-function criarEstilos(P: Paleta) {
+function criarEstilos(P: Paleta, tipo: TipoLayout) {
+    const desktop = tipo === "desktop";
+    const celular = tipo === "celular";
+
     return StyleSheet.create({
 
         // ====================================================
@@ -1636,19 +1821,22 @@ function criarEstilos(P: Paleta) {
         container: {
             flex: 1,
             backgroundColor: P.fundoBase,
-            paddingTop: 25,
         },
 
         scrollContent: {
             flexGrow: 1,
-            paddingHorizontal: 18,
-            paddingTop: 18,
-            paddingBottom: 32,
-            // No computador o conteúdo fica centralizado com largura confortável.
+            paddingHorizontal: desktop ? 24 : celular ? 18 : 28,
+            paddingTop: desktop ? 36 : celular ? 54 : 40,
+            paddingBottom: 40,
+            // Celular e tablet: uma coluna confortável. Computador: duas colunas.
             width: "100%",
-            maxWidth: 720,
+            maxWidth: desktop ? 1080 : 720,
             alignSelf: "center",
         },
+
+        linha: { flexDirection: "row", alignItems: "flex-start", gap: 20 },
+        colunaPrincipal: { flex: 7, minWidth: 0 },
+        colunaLateral: { flex: 5, minWidth: 0 },
 
         /* Faixa colorida fina (só no tema colorido) */
         faixa: { position: "absolute", top: 0, left: 0, right: 0, height: 3 },
@@ -1661,7 +1849,7 @@ function criarEstilos(P: Paleta) {
         headerTop: {
             flexDirection: "row",
             alignItems: "center",
-            marginBottom: 20,
+            marginBottom: desktop ? 28 : 22,
             gap: 12,
         },
 
@@ -1680,11 +1868,20 @@ function criarEstilos(P: Paleta) {
             flex: 1,
         },
 
+        sobretitulo: {
+            fontFamily: FONTE.negrito,
+            fontSize: 11.5,
+            letterSpacing: 0.9,
+            textTransform: "uppercase",
+            color: P.primaria,
+        },
+
         headerTextTitle: {
-            fontFamily: "PlusJakartaBold",
+            fontFamily: FONTE.negrito,
             color: P.texto,
-            fontSize: 24,
-            letterSpacing: -0.5,
+            fontSize: desktop ? 30 : celular ? 22 : 26,
+            letterSpacing: -0.6,
+            marginTop: 4,
         },
 
         headerTextSubTitle: {
@@ -1711,6 +1908,8 @@ function criarEstilos(P: Paleta) {
             marginBottom: 25,
             overflow: "hidden",
         },
+
+        infoLateral: { marginTop: 9, marginBottom: 0 },
 
         infoTexto: {
             flex: 1,
@@ -1748,8 +1947,19 @@ function criarEstilos(P: Paleta) {
                 : { shadowColor: "#000000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 }),
         },
 
+        campoIcone: {
+            width: 40,
+            height: 40,
+            borderRadius: 20,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: P.primariaFundo,
+            marginRight: 14,
+        },
+
         campoInformacoes: {
             flex: 1,
+            minWidth: 0,
         },
 
         campoTitulo: {
