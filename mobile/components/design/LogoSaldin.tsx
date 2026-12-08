@@ -3,10 +3,11 @@
 // projeto; os PNGs são as mesmas artes sem o fundo, para funcionar no tema claro e no escuro).
 //
 // - <SimboloSaldin />  só o cifrão
-// - <LogoSaldin />     cifrão + SALDIN + PERSONAL (preferido); comLinha={false} tira o PERSONAL
+// - <LogoSaldin />     cifrão + SALDIN + PERSONAL (preferido); comLinha={false} tira o PERSONAL;
+//                       colorido={true} usa o cifrão colorido (tema colorido)
 //
 // `fundoEscuro` escolhe a versão com o nome branco (fundo escuro) ou escuro (fundo claro).
-// O cifrão é azul nas duas versões.
+// O cifrão é azul nos temas claro e escuro, e colorido no tema colorido.
 import { Image } from 'react-native';
 
 export const NOME_APP = 'Saldin';
@@ -19,16 +20,22 @@ export const CORES_SALDIN = {
   tinta: '#0F172A',
 } as const;
 
-const LOGO = {
+type Arte = { fonte: number; proporcao: number };
+type Versao = { claro: Arte; escuro: Arte };
+
+const LOGO: Record<'personal' | 'semPersonal' | 'colorido', Versao> = {
   personal: {
-    claro: require('@/assets/brand/saldin-logo-fundo-claro.png'),
-    escuro: require('@/assets/brand/saldin-logo-fundo-escuro.png'),
-    proporcao: 982 / 256,
+    claro: { fonte: require('@/assets/brand/saldin-logo-fundo-claro.png'), proporcao: 982 / 256 },
+    escuro: { fonte: require('@/assets/brand/saldin-logo-fundo-escuro.png'), proporcao: 982 / 256 },
   },
   semPersonal: {
-    claro: require('@/assets/brand/saldin-logo-sem-personal-fundo-claro.png'),
-    escuro: require('@/assets/brand/saldin-logo-sem-personal-fundo-escuro.png'),
-    proporcao: 1196 / 298,
+    claro: { fonte: require('@/assets/brand/saldin-logo-sem-personal-fundo-claro.png'), proporcao: 1196 / 298 },
+    escuro: { fonte: require('@/assets/brand/saldin-logo-sem-personal-fundo-escuro.png'), proporcao: 1196 / 298 },
+  },
+  // Tema colorido: cifrão com as cores do espectro. No fundo escuro mantém o brilho em volta.
+  colorido: {
+    claro: { fonte: require('@/assets/brand/saldin-logo-colorido-fundo-claro.png'), proporcao: 980 / 255 },
+    escuro: { fonte: require('@/assets/brand/saldin-logo-colorido-fundo-escuro.png'), proporcao: 1044 / 319 },
   },
 };
 
@@ -63,14 +70,17 @@ type PropsLogo = {
   fundoEscuro?: boolean;
   /** Mostra a linha PERSONAL embaixo de SALDIN (padrão: sim). */
   comLinha?: boolean;
+  /** Tema colorido: usa a versão com o cifrão colorido (só existe com PERSONAL). */
+  colorido?: boolean;
 };
 
 /** Logo horizontal: cifrão + SALDIN (+ PERSONAL). */
-export function LogoSaldin({ altura = 36, fundoEscuro = false, comLinha = true }: PropsLogo) {
-  const arte = comLinha ? LOGO.personal : LOGO.semPersonal;
+export function LogoSaldin({ altura = 36, fundoEscuro = false, comLinha = true, colorido = false }: PropsLogo) {
+  const versao = !comLinha ? LOGO.semPersonal : colorido ? LOGO.colorido : LOGO.personal;
+  const arte = fundoEscuro ? versao.escuro : versao.claro;
   return (
     <Image
-      source={fundoEscuro ? arte.escuro : arte.claro}
+      source={arte.fonte}
       style={{ width: altura * arte.proporcao, height: altura }}
       resizeMode="contain"
       accessibilityLabel={comLinha ? NOME_COMPLETO_APP : NOME_APP}
