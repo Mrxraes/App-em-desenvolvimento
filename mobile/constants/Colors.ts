@@ -1,48 +1,48 @@
 export const LightColors = {
-    primary: '#7C3AED',        // Roxo vibrante inspirado no gradiente/destaques
-    primaryDark: '#5B21B6',    // Roxo mais fechado para hover/estados ativos
-    background: '#F5F3FF',     // Fundo claro com toque lavanda suave
-    surface: '#FFFFFF',        // Cards e superfícies principais
-    text: '#1A132F',           // Texto escuro com leve matiz roxo
-    textSecondary: '#6B6385',  // Texto secundário/legendas
-    border: '#DDD6FE',         // Bordas sutis em tom lavanda
-    success: '#16A34A',        // Confirmação (ex: Training completed)
-    error: '#DC2626',          // Alerta/erro
-    warning: '#FBBF24',        // Atenção (ex.: 70% do orçamento usado): amarelo suave e luminoso
+    primary: '#2563EB',        // Azul elétrico principal
+    primaryDark: '#1D4ED8',    // Azul mais profundo
+    background: '#F4F7FF',     // Fundo azul muito suave
+    surface: '#FFFFFF',        // Cards e superfícies
+    text: '#101828',           // Texto principal
+    textSecondary: '#64748B',  // Texto secundário
+    border: '#DCE5F5',         // Bordas azuladas sutis
+    success: '#16A34A',        // Verde para resultados positivos
+    error: '#DC2626',          // Vermelho para erros
+    warning: '#FBBF24',        // Amarelo para atenção
 };
 
 export const DarkColors = {
-    primary: '#8B5CF6',        // Roxo luminoso para contraste em fundo escuro
-    primaryDark: '#4C1D95',    // Roxo escuro profundo
-    background: '#0D0916',     // Fundo escuro próximo ao preto/roxo das telas
-    surface: '#191329',        // Superfície dos cards e listas escuras
-    text: '#F5F3FF',           // Texto claro principal
-    textSecondary: '#A59EC4',  // Texto secundário acinzentado/lavanda
-    border: '#2E2447',         // Bordas discretas no modo escuro
-    success: '#22C55E',        // Verde legível sobre fundo escuro
-    error: '#EF4444',          // Vermelho legível sobre fundo escuro
-    warning: '#FBBF24',        // Atenção: amarelo suave e luminoso sobre fundo escuro
+    primary: '#3B82F6',        // Azul elétrico luminoso
+    primaryDark: '#1D4ED8',    // Azul profundo
+    background: '#080D1A',     // Azul-marinho quase preto
+    surface: '#111B2E',        // Superfícies escuras
+    text: '#F8FAFC',           // Texto principal
+    textSecondary: '#94A3B8',  // Texto secundário
+    border: '#26364F',         // Bordas azuladas
+    success: '#22C55E',        // Verde para resultados positivos
+    error: '#EF4444',          // Vermelho para erros
+    warning: '#FBBF24',        // Amarelo para atenção
 };
 
 export const RainbowColors = {
-    primary: '#7C3AED',        // Roxo vibrante como âncora principal
-    primaryDark: '#5B21B6',    // Roxo fechado para estados ativos/hover
-    background: '#F8F7FC',     // Fundo claro neutro-suave para não brigar com as cores
-    surface: '#FFFFFF',        // Base limpa para destacar elementos coloridos
-    text: '#161326',           // Texto escuro de alto contraste
-    textSecondary: '#5E567A',  // Texto secundário equilibrado
-    border: '#E5E0F5',         // Borda suave e discreta
+    primary: '#2563EB',        // Azul elétrico principal
+    primaryDark: '#1D4ED8',    // Azul profundo
+    background: '#F7F9FC',     // Fundo claro neutro
+    surface: '#FFFFFF',        // Superfícies
+    text: '#101828',           // Texto principal
+    textSecondary: '#64748B',  // Texto secundário
+    border: '#DFE6F1',         // Bordas suaves
 
-    // Cores vibrantes harmônicas (espectro colorido controlado)
-    violet: '#8B5CF6',         // Roxo/Violeta
-    cyan: '#06B6D4',           // Ciano vivo
-    emerald: '#10B981',        // Verde esmeralda
-    amber: '#F59E0B',          // Amarelo/Âmbar vibrante
-    coral: '#F43F5E',          // Rosa-coral energético
-    pink: '#EC4899',           // Magenta/Rosa vivo
+    // Cores vibrantes para categorias e indicadores
+    violet: '#8B5CF6',
+    cyan: '#06B6D4',
+    emerald: '#10B981',
+    amber: '#F59E0B',
+    coral: '#F43F5E',
+    pink: '#EC4899',
 
     // Feedback semântico
-    success: '#16A34A',        // Confirmação clara
-    error: '#DC2626',          // Alerta/erro claro
-    warning: '#FBBF24',        // Atenção: amarelo suave e luminoso
+    success: '#16A34A',
+    error: '#DC2626',
+    warning: '#FBBF24',
 };

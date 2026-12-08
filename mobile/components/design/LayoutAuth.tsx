@@ -48,7 +48,7 @@ function Marca({ P, compacta = false }: { P: Paleta; compacta?: boolean }) {
 
   return (
     <View style={[estilos.marca, compacta && estilos.marcaCompacta]} accessibilityRole="header">
-      <LogoSaldin altura={compacta ? 34 : 44} fundoEscuro={P.escuro} />
+      <LogoSaldin altura={compacta ? 46 : 60} fundoEscuro={P.escuro} />
     </View>
   );
 }

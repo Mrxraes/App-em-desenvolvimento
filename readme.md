@@ -1,8 +1,8 @@
-<p align="center"><img src="mobile/assets/brand/saldin-horizontal.svg" alt="Saldin Personal" width="320"></p>
+<p align="center"><img src="mobile/assets/brand/saldin-logo-fundo-claro.png" alt="Saldin Personal" width="320"></p>
 
 # Saldin Personal
 
-> Antes chamado **MyFinances**. A identidade visual (símbolo, logos, ícones e guia de construção) está em [mobile/assets/brand/](mobile/assets/brand/).
+> Antes chamado **MyFinances**. A identidade visual (cifrão, logos com e sem PERSONAL e as artes originais) está em [mobile/assets/brand/](mobile/assets/brand/).
 
 Aplicativo de **gestão financeira pessoal** com back-end em **Java + Spring Boot** e app mobile em **React Native (Expo)**.
 O usuário registra entradas e saídas, acompanha o saldo do mês, analisa relatórios com gráficos e insights e conversa com um **consultor de educação financeira** dentro do próprio app.
