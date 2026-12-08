@@ -27,6 +27,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 
 import IlustracaoAuth from '@/components/IlustracaoAuth';
 import { useTheme } from '@/context/ThemeContext';
+import LayoutAuth from '@/components/design/LayoutAuth';
 import type { Tema } from '@/context/ThemeContext';
 
 
@@ -499,6 +500,8 @@ export default function RedefinirSenha() {
                 contentContainerStyle={estilos.scrollContent}
             >
 
+                <LayoutAuth>
+
                 {/* ==================================================
                     CARD PRINCIPAL
                 ================================================== */}
@@ -824,6 +827,8 @@ export default function RedefinirSenha() {
 
                 </View>
 
+
+                </LayoutAuth>
             </ScrollView>
 
         </View>

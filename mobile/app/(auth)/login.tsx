@@ -33,6 +33,7 @@ import { useFonts } from '@expo-google-fonts/poppins';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { useTheme } from '@/context/ThemeContext';
+import LayoutAuth from "@/components/design/LayoutAuth";
 import type { Tema } from '@/context/ThemeContext';
 import { useSessao } from '@/context/SessaoContext';
 import { loginGoogle, loginGoogleSenha, obterIdTokenGoogle } from '@/services/googleAuth';
@@ -1697,6 +1698,8 @@ export default function Login() {
                 contentContainerStyle={estilos.scrollContent}
             >
 
+                <LayoutAuth>
+
                 {/* ==================================================
                     POPUP
                 ================================================== */}
@@ -1775,14 +1778,16 @@ export default function Login() {
                     )}
 
                     {/* ==================================================
-                        CABEÇALHO: FOGUETE ATRÁS DO TÍTULO
-                        O foguete ocupa o palco inteiro (camada de fundo);
-                        título e subtítulo vêm depois e ficam por cima.
+                        CABEÇALHO: FOGUETE ACIMA DO TÍTULO
+                        O foguete tem o próprio palco; título e subtítulo vêm
+                        logo abaixo, sem o foguete passar por cima do texto.
                     ================================================== */}
 
-                    <View style={[estilos.cabecalho, { height: medidas.palco }]}>
+                    <View style={estilos.cabecalho}>
 
-                        <FogueteAnimado P={P} m={medidas} />
+                        <View style={[estilos.palcoFoguete, { height: medidas.palco }]}>
+                            <FogueteAnimado P={P} m={medidas} />
+                        </View>
 
                         <Text style={estilos.title}>
                             Bem-vindo!
@@ -1843,6 +1848,8 @@ export default function Login() {
                         {etapa === 'senha' && (
                         <Animated.View
                             style={{
+                                // Largura total: o pai alinha à esquerda e, sem isso, o campo encolhia.
+                                width: '100%',
                                 opacity: animSenha,
                                 transform: [{
                                     translateY: animSenha.interpolate({
@@ -2092,6 +2099,8 @@ export default function Login() {
 
                 </View>
 
+                </LayoutAuth>
+
             </ScrollView>
 
             {/* ==================================================
@@ -2267,6 +2276,11 @@ function criarEstilos(P: Paleta) {
             width: '100%',
             alignItems: 'center',
             justifyContent: 'center',
+        },
+
+        palcoFoguete: {
+            width: '100%',
+            marginBottom: 6,
         },
 
         // ====================================================

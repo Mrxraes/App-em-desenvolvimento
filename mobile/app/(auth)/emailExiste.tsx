@@ -27,6 +27,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import IlustracaoAuth from '@/components/IlustracaoAuth';
 import { useTheme } from '@/context/ThemeContext';
+import LayoutAuth from '@/components/design/LayoutAuth';
 import type { Tema } from '@/context/ThemeContext';
 
 
@@ -523,6 +524,8 @@ export default function VerificacaoEmail() {
                 contentContainerStyle={estilos.scrollContent}
             >
 
+                <LayoutAuth>
+
                 {/* ==================================================
                     CARD PRINCIPAL
                 ================================================== */}
@@ -536,21 +539,7 @@ export default function VerificacaoEmail() {
                     )}
 
 
-                    {/* ==================================================
-                        LOGO
-                    ================================================== */}
-
-                    <View style={estilos.containerLogo}>
-
-                        <Text style={estilos.logo}>
-                            My
-                            <Text style={estilos.logoAzul}>
-                                Finances
-                            </Text>
-                        </Text>
-
-                    </View>
-
+                    {/* A marca do app fica fora do cartão (LayoutAuth). */}
 
                     {/* ==================================================
                         IMAGEM
@@ -734,6 +723,8 @@ export default function VerificacaoEmail() {
 
                 </Cartao>
 
+
+                </LayoutAuth>
             </ScrollView>
 
         </View>
@@ -792,27 +783,6 @@ function criarEstilos(P: Paleta) {
             maxWidth: 400,
             padding: 24,
             alignItems: 'center',
-        },
-
-
-        // ====================================================
-        // LOGO
-        // ====================================================
-
-        containerLogo: {
-            alignItems: 'center',
-        },
-
-        logo: {
-            fontFamily: 'PlusJakartaBold',
-            color: P.texto,
-            fontSize: 18,
-        },
-
-        logoAzul: {
-            fontFamily: 'PlusJakartaBold',
-            color: P.primaria,
-            fontSize: 18,
         },
 
 

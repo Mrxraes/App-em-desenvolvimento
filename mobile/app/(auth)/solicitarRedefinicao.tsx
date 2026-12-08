@@ -27,6 +27,7 @@ import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 
 import { useTheme } from '@/context/ThemeContext';
+import LayoutAuth from '@/components/design/LayoutAuth';
 import type { Tema } from '@/context/ThemeContext';
 
 
@@ -503,6 +504,8 @@ export default function SolicitarRedefinicao() {
                     contentContainerStyle={estilos.scrollContent}
                 >
 
+                    <LayoutAuth>
+
                     {/* ==================================================
                         CARD PRINCIPAL
                     ================================================== */}
@@ -673,6 +676,8 @@ export default function SolicitarRedefinicao() {
 
                     </Cartao>
 
+
+                    </LayoutAuth>
                 </ScrollView>
 
             </KeyboardAvoidingView>

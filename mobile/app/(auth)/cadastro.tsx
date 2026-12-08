@@ -30,6 +30,7 @@ import { router } from 'expo-router';
 import { useFonts } from '@expo-google-fonts/poppins';
 
 import { useTheme } from '@/context/ThemeContext';
+import LayoutAuth from '@/components/design/LayoutAuth';
 import type { Tema } from '@/context/ThemeContext';
 
 
@@ -723,6 +724,8 @@ export default function Cadastro() {
                     contentContainerStyle={estilos.scrollContent}
                 >
 
+                    <LayoutAuth>
+
                     {/* ==================================================
                         CARD PRINCIPAL
                     ================================================== */}
@@ -978,6 +981,8 @@ export default function Cadastro() {
 
                     </Cartao>
 
+
+                    </LayoutAuth>
                 </ScrollView>
 
             </KeyboardAvoidingView>

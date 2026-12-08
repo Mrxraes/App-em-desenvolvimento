@@ -29,6 +29,7 @@ import * as Armazenamento from '@/services/armazenamento';
 
 import IlustracaoAuth from '@/components/IlustracaoAuth';
 import { useTheme } from '@/context/ThemeContext';
+import LayoutAuth from '@/components/design/LayoutAuth';
 import { useSessao } from '@/context/SessaoContext';
 import type { Tema } from '@/context/ThemeContext';
 
@@ -644,6 +645,8 @@ export default function verificacaoEmail() {
                 contentContainerStyle={estilos.scrollContent}
             >
 
+                <LayoutAuth>
+
                 {/* ==================================================
                     POP-UP DE REENVIO
                 ================================================== */}
@@ -1035,6 +1038,8 @@ export default function verificacaoEmail() {
 
                 </Cartao>
 
+
+                </LayoutAuth>
             </ScrollView>
 
         </View>
