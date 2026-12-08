@@ -1,5 +1,5 @@
 // =====================================================================
-// MyFinances — teste de CARGA e de ESTRESSE com k6
+// Saldin — teste de CARGA e de ESTRESSE com k6
 //
 // Cada usuário virtual (VU) imita uma pessoa usando o app:
 //   Início → Transações → Relatórios, com pausas entre as telas,
@@ -159,7 +159,7 @@ function textoResumo(dados) {
     const d = m.http_req_duration ? m.http_req_duration.values : {};
     const linha = (rotulo, valor) => `  ${rotulo.padEnd(28)} ${valor}\n`;
     const ms = (v) => (v === undefined ? '-' : `${v.toFixed(1)} ms`);
-    let s = `\n===== MyFinances — teste de ${TIPO.toUpperCase()} =====\n`;
+    let s = `\n===== Saldin — teste de ${TIPO.toUpperCase()} =====\n`;
     s += linha('Requisições', m.http_reqs ? `${m.http_reqs.values.count} (${m.http_reqs.values.rate.toFixed(1)}/s)` : '-');
     s += linha('Usuários virtuais (máx.)', m.vus_max ? m.vus_max.values.max : '-');
     s += linha('Tempo médio', ms(d.avg));

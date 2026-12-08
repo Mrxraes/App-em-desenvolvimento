@@ -1480,7 +1480,7 @@ export default function Transacoes() {
                             titulo={movimento.origemTaxa === "REFERENCIA" ? "Rendimento estimado" : "Rendimento informado"}
                             valor={movimento.taxaPercentual
                                 ? `${movimento.taxaPercentual.replace(".", ",")}% ${movimento.periodoTaxa === "MES" ? "ao mês" : "ao ano"}${movimento.prazoMeses ? ` por ${movimento.prazoMeses} meses` : ""}${movimento.origemTaxa === "REFERENCIA" ? " (taxa de referência do Banco Central — informe a sua para mais precisão)" : ""}`
-                                : "Não informado — informe na próxima vez para o MyFinances projetar seus ganhos"}
+                                : "Não informado — informe na próxima vez para o Saldin projetar seus ganhos"}
                         />
                     )}
                     <LinhaDetalhe P={P} estilos={estilos} icone="calendar-outline" titulo="Data" valor={formatarData(movimento.dataRegistro)} />
@@ -1997,7 +1997,7 @@ export default function Transacoes() {
                 <Text style={estilos.investAjuda}>
                     Registre seus aportes em Investimentos e, quando um investimento render, lance uma
                     Receita em “Rendimentos de Investimentos” dizendo qual investimento rendeu. Assim o
-                    MyFinances mostra qual dos seus investimentos rende mais.
+                    Saldin mostra qual dos seus investimentos rende mais.
                 </Text>
             ) : (
                 desempenho.map((d) => {

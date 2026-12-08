@@ -3,7 +3,7 @@
 // ============================================================
 //
 // Cada plataforma guarda dados de um jeito diferente, então primeiro
-// identificamos onde o MyFinances está rodando e escolhemos o meio certo:
+// identificamos onde o Saldin está rodando e escolhemos o meio certo:
 //
 // - Celular (Android / iOS) → expo-secure-store, o cofre seguro do aparelho
 //   (Keystore no Android, Keychain no iOS). É o comportamento que já existia.

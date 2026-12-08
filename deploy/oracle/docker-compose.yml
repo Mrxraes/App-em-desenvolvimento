@@ -1,5 +1,5 @@
 # =====================================================================
-# MyFinances — PRODUÇÃO na Oracle Cloud (VM Always Free, Ampere A1 / ARM)
+# Saldin — PRODUÇÃO na Oracle Cloud (VM Always Free, Ampere A1 / ARM)
 #
 #   Internet ──HTTPS:443──▶ Caddy ──▶ backend1 | backend2 | backend3 ──▶ Neon (PostgreSQL)
 #                                              └──────────────▶ Redis (nesta VM)

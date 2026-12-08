@@ -1,5 +1,5 @@
 # =====================================================================
-# MyFinances — back-end na Render (plano grátis), criado por "Blueprint".
+# Saldin — back-end na Render (plano grátis), criado por "Blueprint".
 #
 #   App/Site ──HTTPS──▶ Render (myfinances-api) ──▶ Neon (PostgreSQL)
 #                                  └──────────────▶ Key Value (Redis, rede interna)

@@ -1,4 +1,4 @@
-# Deploy do MyFinances (gratuito)
+# Deploy do Saldin (gratuito)
 
 | Parte | Onde | Por quê |
 |---|---|---|

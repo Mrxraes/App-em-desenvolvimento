@@ -2128,7 +2128,7 @@ export default function Login() {
                         </Text>
 
                         <Text style={estilos.modalTexto}>
-                            Sua conta Google está protegida com uma senha do MyFinances. Digite-a para concluir o login.
+                            Sua conta Google está protegida com uma senha do Saldin. Digite-a para concluir o login.
                         </Text>
 
                         <View style={[estilos.inputBloco, estilos.modalInput]}>

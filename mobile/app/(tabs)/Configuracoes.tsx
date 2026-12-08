@@ -26,6 +26,7 @@ import { usePaleta } from '@/components/design/paleta';
 import { FONTE, LARGURA_CONTEUDO } from '@/components/design/tokens';
 import { useAssistente } from '@/context/AssistenteContext';
 import { useSessao } from '@/context/SessaoContext';
+import { LogoSaldin, NOME_COMPLETO_APP } from '@/components/design/LogoSaldin';
 import { useLayout, type TipoLayout } from '@/hooks/use-layout';
 import {
     confirmarExclusaoConta,
@@ -75,7 +76,7 @@ const NOME_TEMA: Record<Tema, string> = {
 
 type ItemSobre = { icone: keyof typeof Ionicons.glyphMap; titulo: string; texto: string };
 
-/** Aba "Visão geral" do pop-up "Sobre o MyFinances": tudo o que o app oferece hoje. */
+/** Aba "Visão geral" do pop-up "Sobre o Saldin": tudo o que o app oferece hoje. */
 const SOBRE_RECURSOS: ItemSobre[] = [
     { icone: 'home-outline', titulo: 'Painel', texto: 'Saldo do mês, entradas, gastos e investimentos em um só lugar.' },
     { icone: 'swap-vertical-outline', titulo: 'Transações', texto: 'Histórico completo com filtros por tipo, natureza e categoria. Veja, edite ou exclua cada lançamento.' },
@@ -88,7 +89,7 @@ const SOBRE_RECURSOS: ItemSobre[] = [
     { icone: 'color-palette-outline', titulo: 'Aparência', texto: 'Escolha entre os temas claro, escuro e colorido.' },
 ];
 
-/** Aba "Investimentos": tipos que o MyFinances acompanha (os mesmos da tabela categoria). */
+/** Aba "Investimentos": tipos que o Saldin acompanha (os mesmos da tabela categoria). */
 const SOBRE_TIPOS_INVESTIMENTO: ItemSobre[] = [
     { icone: 'shield-checkmark-outline', titulo: 'Reserva de Emergência', texto: 'Projeção pelo CDI.' },
     { icone: 'bar-chart-outline', titulo: 'Renda Fixa', texto: 'CDB, Tesouro e similares. Projeção pelo CDI ou pela taxa que você informar.' },
@@ -932,7 +933,7 @@ export default function Configuracoes() {
                     id="sobre"
                     icone="information-circle-outline"
                     cor={corSobre}
-                    titulo="Sobre o MyFinances"
+                    titulo="Sobre o Saldin"
                     descricao="Informações sobre o aplicativo."
                     onPress={abrirSobre}
                     P={P}
@@ -944,7 +945,7 @@ export default function Configuracoes() {
                     icone="code-slash-outline"
                     cor={corVersao}
                     titulo="Versão do aplicativo"
-                    descricao="MyFinances"
+                    descricao={NOME_COMPLETO_APP}
                     valor="1.0.0"
                     ultimo
                     P={P}
@@ -1027,7 +1028,7 @@ export default function Configuracoes() {
                     </>
                 )}
 
-                <Text style={styles.rodape}>MyFinances</Text>
+                <Text style={styles.rodape}>{NOME_COMPLETO_APP}</Text>
             </ScrollView>
 
             {/* POP-UP DE APARÊNCIA */}
@@ -1164,11 +1165,9 @@ export default function Configuracoes() {
                             </View>
                         )}
 
-                        <View style={styles.modalIcone}>
-                            <Ionicons name="wallet-outline" size={24} color={P.primaria} />
+                        <View style={styles.sobreLogo}>
+                            <LogoSaldin altura={64} fundoEscuro={P.escuro} />
                         </View>
-
-                        <Text style={styles.modalTitulo}>MyFinances</Text>
                         <Text style={styles.sobreVersao}>Versão 1.0.0</Text>
 
                         {/* ABAS */}
@@ -1211,7 +1210,7 @@ export default function Configuracoes() {
                             {abaSobre === 'geral' ? (
                                 <>
                                     <Text style={styles.sobreTexto}>
-                                        O MyFinances é um aplicativo de gerenciamento financeiro pessoal. Registre o
+                                        O Saldin é um aplicativo de gerenciamento financeiro pessoal. Registre o
                                         que entra, o que sai e o que você investe, descubra para onde vai o seu
                                         dinheiro e acompanhe como suas finanças evoluem ao longo do ano.
                                     </Text>
@@ -1476,7 +1475,7 @@ export default function Configuracoes() {
                         <Text style={styles.modalTitulo}>Definir senha</Text>
                         <Text style={styles.modalDescricao}>
                             Isso é opcional. Com uma senha, todo login com o Google também pedirá a sua
-                            senha do MyFinances, como uma segunda verificação. Se preferir não definir,
+                            senha do Saldin, como uma segunda verificação. Se preferir não definir,
                             você continua entrando normalmente só com o Google.
                         </Text>
 
@@ -1742,6 +1741,7 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
             backgroundColor: P.primariaFundo,
             marginBottom: 14,
         },
+        sobreLogo: { marginBottom: 6 },
         modalTitulo: { fontFamily: 'PlusJakartaBold', fontSize: 19, color: P.texto },
         modalDescricao: {
             fontFamily: 'PlusJakartaMedium',
@@ -1917,7 +1917,7 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
         },
         excluirErro: { marginTop: 6 },
 
-        /* Sobre o MyFinances */
+        /* Sobre o Saldin */
         sobreVersao: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave, marginTop: 4 },
         sobreTexto: {
             fontFamily: 'PlusJakartaMedium',

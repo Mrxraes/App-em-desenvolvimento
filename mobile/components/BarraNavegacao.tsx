@@ -12,6 +12,7 @@ import { Animated, Easing, Modal, Pressable, StyleSheet, Text, View } from 'reac
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import BotaoAssistente from '@/components/design/BotaoAssistente';
+import { LogoSaldin, NOME_APP } from '@/components/design/LogoSaldin';
 import { usePaleta } from '@/components/design/paleta';
 import { ALTURA_BARRA_SUPERIOR, LARGURA_CONTEUDO } from '@/components/design/tokens';
 import { useAssistente } from '@/context/AssistenteContext';
@@ -353,12 +354,9 @@ function BarraSuperior({
           }}
           style={estilos.marca}
           accessibilityRole="button"
-          accessibilityLabel="MyFinances, ir para o Início"
+          accessibilityLabel={`${NOME_APP}, ir para o Início`}
         >
-          <LinearGradient colors={gradiente} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={estilos.marcaIcone}>
-            <Ionicons name="wallet" size={18} color="#FFFFFF" />
-          </LinearGradient>
-          <Text style={estilos.marcaNome}>MyFinances</Text>
+          <LogoSaldin altura={38} fundoEscuro={P.escuro} />
         </Pressable>
 
         {/* Abas */}
@@ -501,8 +499,6 @@ function criarEstilosSuperior(Colors: ReturnType<typeof useTheme>['Colors'], esc
 
     /* Marca */
     marca: { flexDirection: 'row', alignItems: 'center', gap: 10, marginRight: 6 },
-    marcaIcone: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-    marcaNome: { fontFamily: 'PlusJakartaBold', fontSize: 17, color: Colors.text, letterSpacing: -0.3 },
 
     /* Abas */
     abas: {

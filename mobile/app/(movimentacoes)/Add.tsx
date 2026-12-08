@@ -1215,7 +1215,7 @@ function AddContent() {
                                 "inv"
                             )}
                             {avisoOpcional(
-                                "Informar qual investimento rendeu permite ao MyFinances mostrar qual dos seus investimentos rende mais e analisar melhor as suas finanças."
+                                "Informar qual investimento rendeu permite ao Saldin mostrar qual dos seus investimentos rende mais e analisar melhor as suas finanças."
                             )}
                         </View>
                     )}
@@ -1267,7 +1267,7 @@ function AddContent() {
             </Text>
 
             {avisoOpcional(
-                "Se você informar quanto esse investimento rende e por quanto tempo vai deixá-lo aplicado, o MyFinances projeta seus ganhos e faz uma análise mais completa para ajudar nas suas finanças."
+                "Se você informar quanto esse investimento rende e por quanto tempo vai deixá-lo aplicado, o Saldin projeta seus ganhos e faz uma análise mais completa para ajudar nas suas finanças."
             )}
 
             {/* Taxa de referência do tipo escolhido (Banco Central) */}

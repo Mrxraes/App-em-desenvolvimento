@@ -1,6 +1,6 @@
-# MyFinances — Mapa do sistema
+# Saldin — Mapa do sistema
 
-Visão completa do MyFinances, da tela do app até o banco de dados: tecnologias, caminhos de cada requisição, processos principais, validações e limitações conhecidas.
+Visão completa do Saldin (Saldin Personal, antes MyFinances), da tela do app até o banco de dados: tecnologias, caminhos de cada requisição, processos principais, validações e limitações conhecidas.
 
 > Os diagramas usam **Mermaid** e aparecem desenhados no GitHub e no VS Code (com a extensão *Markdown Preview Mermaid Support*).
 
@@ -23,7 +23,7 @@ Visão completa do MyFinances, da tela do app até o banco de dados: tecnologias
 
 ```mermaid
 mindmap
-  root((MyFinances))
+  root((Saldin))
     Front-end
       Expo + React Native + TypeScript
       Expo Router: rotas por arquivo
@@ -153,7 +153,7 @@ flowchart TB
 ### Organização do back-end
 
 ```
-com.bruno.MyFinances
+com.bruno.saldin
 ├── config/          CORS, cache, limite de requisições, @Async, agendamentos, destino do link
 ├── controller/      autenticacao · cadastro · senha · usuario · movimentacoes · entrada · saida
 │                    investimento · relatorio · chat

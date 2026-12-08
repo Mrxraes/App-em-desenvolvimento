@@ -1,4 +1,4 @@
-# MyFinances — porta de entrada em produção (Caddy)
+# Saldin — porta de entrada em produção (Caddy)
 # - HTTPS automático: o Caddy pede e renova o certificado do Let's Encrypt para {$DOMINIO}.
 # - Balanceia entre os 3 backends e tenta outro se um falhar.
 # - Só repassa a API; o /actuator (health checks) não sai da VM.

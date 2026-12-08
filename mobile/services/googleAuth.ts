@@ -114,7 +114,7 @@ export async function obterIdTokenGoogle(): Promise<ResultadoGoogle> {
 
         const idToken = resposta.data.idToken;
 
-        // Encerra a sessão local do Google: o MyFinances usa o próprio token de login,
+        // Encerra a sessão local do Google: o Saldin usa o próprio token de login,
         // e assim a escolha de conta aparece de novo no próximo login.
         await GoogleSignin.signOut().catch(() => {});
 

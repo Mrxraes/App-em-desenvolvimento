@@ -2,16 +2,16 @@
 // LAYOUT DAS TELAS DE ACESSO (login, cadastro, recuperação de senha...)
 // ============================================================
 //
-// No computador: painel da marca à esquerda (o que o MyFinances faz) e o
+// No computador: painel da marca à esquerda (o que o Saldin faz) e o
 // formulário da tela à direita, em vez de um cartão solto no meio da página.
 // No celular e no tablet: só o formulário, como antes.
 
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
 import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { LogoSaldin } from '@/components/design/LogoSaldin';
 import { comAlfa, usePaleta, type Paleta } from '@/components/design/paleta';
 import { FONTE } from '@/components/design/tokens';
 import { useLayout } from '@/hooks/use-layout';
@@ -42,22 +42,13 @@ const RECURSOS: Recurso[] = [
   },
 ];
 
-/** Ícone + nome do app (o mesmo da barra superior). */
+/** Logo do Saldin Personal (o mesmo da barra superior). */
 function Marca({ P, compacta = false }: { P: Paleta; compacta?: boolean }) {
   const estilos = useMemo(() => criarEstilos(P), [P]);
-  const gradiente: [string, string] = P.colorido ? [P.cores.violet, P.cores.pink] : [P.primaria, P.destaque[0]];
 
   return (
     <View style={[estilos.marca, compacta && estilos.marcaCompacta]} accessibilityRole="header">
-      <LinearGradient
-        colors={gradiente}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[estilos.marcaIcone, compacta && estilos.marcaIconeCompacto]}
-      >
-        <Ionicons name="wallet" size={compacta ? 17 : 20} color="#FFFFFF" />
-      </LinearGradient>
-      <Text style={[estilos.marcaNome, compacta && estilos.marcaNomeCompacto]}>MyFinances</Text>
+      <LogoSaldin altura={compacta ? 46 : 58} fundoEscuro={P.escuro} />
     </View>
   );
 }
@@ -132,12 +123,8 @@ function criarEstilos(P: Paleta) {
     colunaFormulario: { width: 420, alignItems: 'center' },
 
     painel: { flex: 1, minWidth: 0 },
-    marca: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    marcaIcone: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-    marcaNome: { fontFamily: FONTE.negrito, fontSize: 20, color: P.texto, letterSpacing: -0.4 },
-    marcaCompacta: { gap: 10, marginBottom: 20, alignSelf: 'center' },
-    marcaIconeCompacto: { width: 34, height: 34, borderRadius: 11 },
-    marcaNomeCompacto: { fontSize: 18 },
+    marca: { flexDirection: 'row', alignItems: 'center' },
+    marcaCompacta: { marginBottom: 20, alignSelf: 'center' },
 
     sobretitulo: {
       fontFamily: FONTE.negrito,

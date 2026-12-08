@@ -1,5 +1,5 @@
 # =====================================================================
-# MyFinances — PRODUÇÃO no Google Cloud (VM e2-micro, free tier: 1 GB de RAM)
+# Saldin — PRODUÇÃO no Google Cloud (VM e2-micro, free tier: 1 GB de RAM)
 #
 #   Internet ──HTTPS:443──▶ Caddy ──▶ backend ──▶ Neon (PostgreSQL)
 #                                        └─────▶ Redis (nesta VM)

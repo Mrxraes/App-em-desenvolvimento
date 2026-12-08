@@ -1,4 +1,4 @@
-# MyFinances agent guidance
+# Saldin (antes MyFinances) agent guidance
 
 ## Project shape
 
@@ -10,7 +10,7 @@
 ## Backend
 
 - Use Java 21, Spring Boot 3.5, Maven, Spring Data JPA, SQL Server, validation, Spring Security crypto, and Spring Mail.
-- Controllers are under `back-end/src/main/java/com/bruno/MyFinances/Controller`; business logic is in `service`; entities are in `models`; repositories are in `repository`; request/response types are in `dto`.
+- Controllers are under `back-end/src/main/java/com/bruno/saldin/Controller`; business logic is in `service`; entities are in `models`; repositories are in `repository`; request/response types are in `dto`.
 - Follow the existing constructor-injection and DTO response patterns. Check existing controller and service code before introducing a new abstraction.
 - Run from PowerShell in `back-end/`:
   - `./mvnw.cmd clean test` for tests

@@ -1,4 +1,4 @@
-# MyFinances — porta de entrada em produção (Caddy) — Google Cloud e2-micro
+# Saldin — porta de entrada em produção (Caddy) — Google Cloud e2-micro
 # - HTTPS automático: o Caddy pede e renova o certificado do Let's Encrypt para {$DOMINIO}.
 # - Repassa a API para o único backend; o /actuator (health checks) não sai da VM.
 

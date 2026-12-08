@@ -1,4 +1,8 @@
-# MyFinances
+<p align="center"><img src="mobile/assets/brand/saldin-horizontal.svg" alt="Saldin Personal" width="320"></p>
+
+# Saldin Personal
+
+> Antes chamado **MyFinances**. A identidade visual (símbolo, logos, ícones e guia de construção) está em [mobile/assets/brand/](mobile/assets/brand/).
 
 Aplicativo de **gestão financeira pessoal** com back-end em **Java + Spring Boot** e app mobile em **React Native (Expo)**.
 O usuário registra entradas e saídas, acompanha o saldo do mês, analisa relatórios com gráficos e insights e conversa com um **consultor de educação financeira** dentro do próprio app.
@@ -98,7 +102,7 @@ MyFinances/
 ├── back-end/                     # API REST em Spring Boot
 │   ├── Dockerfile
 │   ├── database/postgres/        # Scripts SQL (000 a 004), rodados em ordem
-│   └── src/main/java/com/bruno/MyFinances/
+│   └── src/main/java/com/bruno/saldin/
 │       ├── config/               # CORS, cache, limite de requisições, tarefas agendadas
 │       ├── controller/           # Endpoints, por assunto (autenticacao, senha, usuario...)
 │       ├── service/              # Regras de negócio, mesmas pastas + seguranca, cache, email

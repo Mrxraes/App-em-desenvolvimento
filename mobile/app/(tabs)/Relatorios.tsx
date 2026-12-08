@@ -766,7 +766,7 @@ function gerarInsights(p: EntradaInsights): Insight[] {
             icone: "sparkles-outline",
             tom: "neutro",
             titulo: "Descubra qual investimento rende mais",
-            texto: "Quando um investimento render, lance uma Receita em “Rendimentos de Investimentos” dizendo qual rendeu. O MyFinances compara para você.",
+            texto: "Quando um investimento render, lance uma Receita em “Rendimentos de Investimentos” dizendo qual rendeu. O Saldin compara para você.",
         });
     }
 
@@ -2192,7 +2192,7 @@ export default function Relatorios() {
                                     ) : (
                                         <Text style={styles.investAporteTexto}>
                                             Sem taxa para projetar. Ao registrar um aporte, informe quanto ele rende e por quanto
-                                            tempo vai ficar aplicado para o MyFinances mostrar a projeção.
+                                            tempo vai ficar aplicado para o Saldin mostrar a projeção.
                                         </Text>
                                     )}
                                 </View>
@@ -2304,7 +2304,7 @@ export default function Relatorios() {
                     <Ionicons name="rocket-outline" size={30} color={P.textoSuave} />
                     <Text style={styles.estadoTitulo}>Nenhum investimento ainda</Text>
                     <Text style={styles.estadoTexto}>
-                        Registre seus aportes em Investimentos. Informando quanto rendem e por quanto tempo, o MyFinances
+                        Registre seus aportes em Investimentos. Informando quanto rendem e por quanto tempo, o Saldin
                         projeta seus ganhos e mostra qual investimento rende mais.
                     </Text>
                 </View>
@@ -2394,7 +2394,7 @@ export default function Relatorios() {
                         <Ionicons name="sparkles-outline" size={17} color={P.cores.violet} />
                         <Text style={styles.dicaTexto}>
                             Quando um investimento render, lance uma Receita em “Rendimentos de Investimentos” e diga qual
-                            investimento rendeu. Assim o MyFinances analisa a sua principal fonte de rendimento.
+                            investimento rendeu. Assim o Saldin analisa a sua principal fonte de rendimento.
                         </Text>
                     </View>
                 )}
