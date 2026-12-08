@@ -76,4 +76,16 @@ public SaidaResponse comPorcentagemGastos(String porcentagemGastos) {
 public String getPorcentagemGastos() {
     return porcentagemGastos;
 }
+
+// A PAGAR: despesas futuras do mês (de amanhã até o fim do mês). Não fazem parte dos gastos.
+private String valorAPagar = "0";
+
+public SaidaResponse comValorAPagar(String valorAPagar) {
+    this.valorAPagar = valorAPagar;
+    return this;
+}
+
+public String getValorAPagar() {
+    return valorAPagar;
+}
 }

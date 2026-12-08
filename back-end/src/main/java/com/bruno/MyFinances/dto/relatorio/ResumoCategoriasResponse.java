@@ -95,4 +95,14 @@ public class ResumoCategoriasResponse {
     public List<ItemCategoria> getCategorias() { return categorias; }
     public List<Desempenho> getDesempenhoMes() { return desempenhoMes; }
     public List<Desempenho> getDesempenhoTotal() { return desempenhoTotal; }
+
+    // A PAGAR: despesas futuras do mês (de amanhã até o fim). Não fazem parte de totalGastos.
+    private BigDecimal totalAPagar = BigDecimal.ZERO;
+
+    public ResumoCategoriasResponse comTotalAPagar(BigDecimal totalAPagar) {
+        this.totalAPagar = totalAPagar == null ? BigDecimal.ZERO : totalAPagar;
+        return this;
+    }
+
+    public BigDecimal getTotalAPagar() { return totalAPagar; }
 }

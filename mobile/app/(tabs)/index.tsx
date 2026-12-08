@@ -41,6 +41,7 @@ import CirculoAnimado from '../../components/design/CirculoAnimado';
 import Mescla from '../../components/design/Mescla';
 import { comAlfa, criarPaleta, type Paleta } from '../../components/design/paleta';
 import { FONTE, LARGURA_CONTEUDO } from '../../components/design/tokens';
+import { corAPagar, ICONE_A_PAGAR, ROTULO_A_PAGAR } from '../../components/design/aPagar';
 import { useLayout, type TipoLayout } from '../../hooks/use-layout';
 import { corDoGrupo, iconeDoGrupo, type NomeIcone } from '../../services/categorias';
 import { infoDispositivo } from '../../services/dispositivo';
@@ -67,6 +68,8 @@ type ResumoFinanceiro = {
   valorTotalGastos?: string | number | null;
   valorTotalInvestido?: string | number | null;
   porcentagemGastos?: string | number | null;
+  // Somente em /dadosSaida: despesas futuras do mês (calculadas no back-end)
+  valorAPagar?: string | number | null;
 };
 
 /** Cor do ícone de cada movimentação. No tema colorido cada categoria ganha uma cor do espectro. */
@@ -431,6 +434,7 @@ export default function HomeScreen() {
   const [porcentagemSaidaMonth, setPorcentagemSaidaMonth] = useState('0');
   const [gastosValorTotal, setGastosValorTotal] = useState('0');
   const [investidoValorTotal, setInvestidoValorTotal] = useState('0');
+  const [aPagarValorTotal, setAPagarValorTotal] = useState('0');
   const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
   const [mostrarPicker, setMostrarPicker] = useState(false);
   const [ocultarValores, setOcultarValores] = useState(false);
@@ -460,6 +464,8 @@ export default function HomeScreen() {
   // Investimento não é gasto: os dois aparecem separados.
   const gastos = Number(gastosValorTotal) || 0;
   const investido = Number(investidoValorTotal) || 0;
+  // A pagar: despesas futuras do mês. Não entram em "gastos" nem no saldo (o back-end já separa).
+  const aPagar = Number(aPagarValorTotal) || 0;
   const saldoAtual = entradas - saidas;
   const saldoPositivo = saldoAtual >= 0;
 
@@ -522,6 +528,7 @@ export default function HomeScreen() {
       setSaidasValorTotal(String(resSaidas.valorTotal ?? 0));
       setGastosValorTotal(String(resSaidas.valorTotalGastos ?? resSaidas.valorTotal ?? 0));
       setInvestidoValorTotal(String(resSaidas.valorTotalInvestido ?? 0));
+      setAPagarValorTotal(String(resSaidas.valorAPagar ?? 0));
       setPorcentagemSaidaMonth(String(resSaidas.porcentagemGastos ?? resSaidas.porcentagemDiferenca ?? 0));
       setMovimentacoes(Array.isArray(movimentos) ? movimentos : []);
     } catch (error) {
@@ -708,6 +715,62 @@ export default function HomeScreen() {
     );
   };
 
+  // A pagar (logo abaixo de Gastos). O cartão de saldo é sempre escuro: usa o tom claro do laranja.
+  const corAPagarSaldo = corAPagar(true);
+  const valorAPagar = (
+    <NumeroAnimado valor={aPagar} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+  );
+  const indicadorAPagar = celular ? (
+    // Celular: uma linha própria, logo abaixo da linha de Gastos
+    <View style={[styles.estatLinha, styles.estatLinhaDivisor]}>
+      <View style={styles.estatLinhaEsquerda}>
+        <Ionicons name={ICONE_A_PAGAR} size={14} color={corAPagarSaldo} />
+        <Text style={[styles.estatRotulo, { color: corAPagarSaldo }]} numberOfLines={1}>{ROTULO_A_PAGAR}</Text>
+        <Text style={styles.aPagarDica} numberOfLines={1}>até o fim do mês</Text>
+      </View>
+      <Text style={[styles.estatLinhaValor, { color: corAPagarSaldo }]} numberOfLines={1} adjustsFontSizeToFit>
+        {valorAPagar}
+      </Text>
+    </View>
+  ) : (
+    // Tablet e computador: embaixo do valor de Gastos, na mesma coluna
+    <View style={styles.aPagarColuna}>
+      <Ionicons name={ICONE_A_PAGAR} size={13} color={corAPagarSaldo} />
+      <Text style={[styles.aPagarColunaTexto, { color: corAPagarSaldo }]} numberOfLines={1}>
+        {ROTULO_A_PAGAR} {valorAPagar}
+      </Text>
+    </View>
+  );
+
+  // Como fica o saldo depois de pagar o que está "A pagar" (só aparece se houver pendências)
+  const saldoAposPendencias = saldoAtual - aPagar;
+  const mostrarAposPendencias = !semDados && aPagar > 0;
+  const valorSaldo = (
+    <>
+      <Text style={styles.saldoValor} numberOfLines={1} adjustsFontSizeToFit>
+        <NumeroAnimado valor={saldoAtual} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+      </Text>
+      <Text style={styles.saldoLegenda}>Entradas menos gastos e investimentos do mês</Text>
+    </>
+  );
+  const blocoAposPendencias = (
+    <View style={styles.aposPendencias}>
+      <View style={styles.aposPendenciasRotuloLinha}>
+        <Ionicons name={ICONE_A_PAGAR} size={13} color={corAPagarSaldo} />
+        <Text style={styles.aposPendenciasRotulo} numberOfLines={1}>
+          {celular ? 'Após pendências' : 'Após pagar pendências'}
+        </Text>
+      </View>
+      <Text
+        style={[styles.aposPendenciasValor, saldoAposPendencias < 0 && { color: D.vermelho }]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
+        <NumeroAnimado valor={saldoAposPendencias} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+      </Text>
+    </View>
+  );
+
   const cartaoSaldo = (
     <View style={styles.saldo}>
       <Degrade colors={P.destaque} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
@@ -747,14 +810,34 @@ export default function HomeScreen() {
         )}
       </View>
 
-      <Text style={styles.saldoValor} numberOfLines={1} adjustsFontSizeToFit>
-        <NumeroAnimado valor={saldoAtual} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
-      </Text>
-      <Text style={styles.saldoLegenda}>Entradas menos gastos e investimentos do mês</Text>
+      {celular ? (
+        <>
+          {valorSaldo}
+          {mostrarAposPendencias && blocoAposPendencias}
+        </>
+      ) : (
+        // Tablet e computador: saldo à esquerda, "após pagar pendências" no canto direito
+        <View style={styles.saldoLinhaValor}>
+          <View style={styles.saldoColunaValor}>{valorSaldo}</View>
+          {mostrarAposPendencias && blocoAposPendencias}
+        </View>
+      )}
 
       <View style={styles.estats}>
         {estatistica('Entradas', entradas, chipVariacao(porcentagemEntradaMonth, 'entrada'))}
-        {estatistica('Gastos', gastos, chipVariacao(porcentagemSaidaMonth, 'saida'))}
+        {estatistica(
+          'Gastos',
+          gastos,
+          celular ? (
+            chipVariacao(porcentagemSaidaMonth, 'saida')
+          ) : (
+            <>
+              {chipVariacao(porcentagemSaidaMonth, 'saida')}
+              {indicadorAPagar}
+            </>
+          ),
+        )}
+        {celular && indicadorAPagar}
         {estatistica(
           'Investido',
           investido,
@@ -1118,6 +1201,38 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
       maxWidth: '100%',
     },
     saldoLegenda: { fontFamily: FONTE.regular, fontSize: 12.5, color: D.suave, marginTop: 4 },
+    saldoLinhaValor: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 },
+    saldoColunaValor: { flex: 1, minWidth: 0 },
+    // Celular: linha compacta abaixo do saldo · tablet/computador: bloco no canto direito
+    aposPendencias: celular
+      ? {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          marginTop: 12,
+          paddingVertical: 8,
+          paddingHorizontal: 12,
+          borderRadius: 12,
+          backgroundColor: 'rgba(255,255,255,0.10)',
+        }
+      : {
+          alignItems: 'flex-end',
+          paddingVertical: 10,
+          paddingHorizontal: 14,
+          borderRadius: 14,
+          backgroundColor: 'rgba(255,255,255,0.10)',
+          maxWidth: '45%',
+        },
+    aposPendenciasRotuloLinha: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
+    aposPendenciasRotulo: { fontFamily: FONTE.semi, fontSize: 12, color: D.suave, flexShrink: 1 },
+    aposPendenciasValor: {
+      fontFamily: FONTE.negrito,
+      fontSize: celular ? 15 : 20,
+      color: D.texto,
+      marginTop: celular ? 0 : 4,
+      flexShrink: 0,
+    },
 
     estats: {
       flexDirection: celular ? 'column' : 'row',
@@ -1153,6 +1268,10 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
       backgroundColor: D.fundoSuave,
     },
     chipTexto: { fontFamily: FONTE.negrito, fontSize: 11 },
+    /* A pagar */
+    aPagarDica: { fontFamily: FONTE.regular, fontSize: 11, color: D.suave, flexShrink: 1 },
+    aPagarColuna: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 },
+    aPagarColunaTexto: { fontFamily: FONTE.negrito, fontSize: 12, flexShrink: 1 },
     saldoRodape: { fontFamily: FONTE.regular, fontSize: 11.5, color: D.suave, marginTop: 14 },
 
     /* Anel */

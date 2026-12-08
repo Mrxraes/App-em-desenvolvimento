@@ -15,6 +15,7 @@ import com.bruno.MyFinances.repository.categoria.CategoriaRepository;
 import com.bruno.MyFinances.repository.entrada.EntradaRepository;
 import com.bruno.MyFinances.repository.investimento.InvestimentoRepository;
 import com.bruno.MyFinances.repository.saida.SaidaRepository;
+import com.bruno.MyFinances.service.saida.ServiceAPagar;
 import com.bruno.MyFinances.service.autenticacao.Token;
 import com.bruno.MyFinances.service.cache.CacheUsuarioService;
 import com.bruno.MyFinances.service.comum.Periodo;
@@ -34,6 +35,7 @@ public class ResumoCategoriaService {
     private final TokenLoginRepository tokenLoginRepository;
     private final Token tokenService;
     private final CacheUsuarioService cacheUsuario;
+    private final ServiceAPagar serviceAPagar;
 
     public ResumoCategoriaService(CategoriaRepository categoriaRepository,
                                   EntradaRepository entradaRepository,
@@ -41,7 +43,9 @@ public class ResumoCategoriaService {
                                   InvestimentoRepository investimentoRepository,
                                   TokenLoginRepository tokenLoginRepository,
                                   Token tokenService,
-                                  CacheUsuarioService cacheUsuario) {
+                                  CacheUsuarioService cacheUsuario,
+                                  ServiceAPagar serviceAPagar) {
+        this.serviceAPagar = serviceAPagar;
         this.cacheUsuario = cacheUsuario;
         this.categoriaRepository = categoriaRepository;
         this.entradaRepository = entradaRepository;
@@ -88,7 +92,7 @@ public class ResumoCategoriaService {
                 entradas, gastos, investido, saldo, categorias,
                 desempenho(id, mes),
                 desempenho(id, acumulado)
-        );
+        ).comTotalAPagar(serviceAPagar.totalDoMes(id, data));
     }
 
     private List<ResumoCategoriasResponse.Desempenho> desempenho(Long id, Periodo periodo) {

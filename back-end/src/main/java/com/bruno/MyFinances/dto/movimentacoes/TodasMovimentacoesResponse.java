@@ -1,5 +1,7 @@
 package com.bruno.MyFinances.dto.movimentacoes;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 public class TodasMovimentacoesResponse {
 
     private Long id;
@@ -112,4 +114,15 @@ public class TodasMovimentacoesResponse {
     }
 
     public String getOrigemTaxa() { return origemTaxa; }
+
+    // A PAGAR: despesa com data futura (definido no back-end pelo ServiceAPagar)
+    private boolean aPagar;
+
+    public TodasMovimentacoesResponse comAPagar(boolean aPagar) {
+        this.aPagar = aPagar;
+        return this;
+    }
+
+    @JsonProperty("aPagar")
+    public boolean isAPagar() { return aPagar; }
 }

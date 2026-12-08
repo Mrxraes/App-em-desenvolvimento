@@ -52,6 +52,9 @@ public class SaidaControl {
                 soma.get(6).toPlainString()
         ).comPorcentagemGastos(
                 String.valueOf(soma.get(7).intValue())
+        ).comValorAPagar(
+                // Cache gravado antes desta versão tem só 8 itens: sem o valor, mostra 0.
+                soma.size() > 8 ? soma.get(8).toPlainString() : "0"
         );
     }
 

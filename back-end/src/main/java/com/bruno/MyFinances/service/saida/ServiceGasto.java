@@ -25,11 +25,14 @@ public class ServiceGasto {
     private final InvestimentoRepository repoInvestimento;
     private final TokenLoginRepository tokenLoginRepositorio;
     private final CacheUsuarioService cacheUsuario;
+    private final ServiceAPagar serviceAPagar;
 
     public ServiceGasto(SaidaRepository repoSaida,
                         InvestimentoRepository repoInvestimento,
                         TokenLoginRepository tokenLoginRepositorio,
-                        CacheUsuarioService cacheUsuario) {
+                        CacheUsuarioService cacheUsuario,
+                        ServiceAPagar serviceAPagar) {
+        this.serviceAPagar = serviceAPagar;
         this.repoSaida = repoSaida;
         this.repoInvestimento = repoInvestimento;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
@@ -47,6 +50,7 @@ public class ServiceGasto {
      *   5 = total de GASTOS (sem investimentos)
      *   6 = total INVESTIDO
      *   7 = % dos GASTOS em relação ao mês anterior inteiro
+     *   8 = A PAGAR: despesas de amanhã até o fim do mês (ServiceAPagar; não entram nos gastos)
      */
     public List<BigDecimal> gastoTotal(String token, LocalDateTime data) {
 
@@ -81,6 +85,7 @@ public class ServiceGasto {
         resultado.add(gastos);
         resultado.add(investido);
         resultado.add(Periodo.variacaoPercentual(gastos, gastosAnterior));
+        resultado.add(serviceAPagar.totalDoMes(id, data));
         return resultado;
     }
 

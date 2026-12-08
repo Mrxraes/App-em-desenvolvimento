@@ -12,6 +12,7 @@ import {
     ScrollView,
     StyleProp,
     StyleSheet,
+    Switch,
     Text,
     TextInput,
     TouchableOpacity,
@@ -32,6 +33,7 @@ import type { Tema } from "@/context/ThemeContext";
 import { useSessao } from "@/context/SessaoContext";
 import IconeCategoria from "@/components/IconeCategoria";
 import { FONTE } from "@/components/design/tokens";
+import { corAPagar, EXPLICACAO_A_PAGAR, ICONE_A_PAGAR, ROTULO_A_PAGAR } from "@/components/design/aPagar";
 import { useLayout, type TipoLayout } from "@/hooks/use-layout";
 import {
     carregarCategorias,
@@ -414,6 +416,10 @@ function AddContent() {
 
     const [mostrarDatePicker, setMostrarDatePicker] = useState(false);
 
+    // Opção "A pagar" (só em Despesa). Não é um dado novo: é um atalho para escolher
+    // uma data futura. Quem classifica a despesa como "a pagar" é o back-end, pela data.
+    const [aPagar, setAPagar] = useState(false);
+
     // =====================================================
     // ÁRVORE DE CATEGORIAS (vem do back-end)
     // =====================================================
@@ -560,6 +566,7 @@ function AddContent() {
         setCategoriaInvestimento("");
         setMsgCategoria("");
         setMsgTaxa("");
+        setAPagar(false);
 
     };
 
@@ -596,8 +603,30 @@ function AddContent() {
 
         if (selectedDate) {
             setData(selectedDate);
+            // Mantém a chave "A pagar" de acordo com a data escolhida
+            setAPagar(depoisDeHoje(selectedDate));
         }
 
+    };
+
+    // =====================================================
+    // A PAGAR (atalho de data, só no formulário)
+    // =====================================================
+
+    const inicioDoDia = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const depoisDeHoje = (d: Date) => inicioDoDia(d).getTime() > inicioDoDia(new Date()).getTime();
+
+    const amanha = () => {
+        const d = new Date();
+        d.setDate(d.getDate() + 1);
+        return d;
+    };
+
+    /** Ligar: a data passa para amanhã (se ainda não for futura). Desligar: volta para hoje. */
+    const alternarAPagar = (ligar: boolean) => {
+        setAPagar(ligar);
+        if (ligar && !depoisDeHoje(data)) setData(amanha());
+        if (!ligar && depoisDeHoje(data)) setData(new Date());
     };
 
     // =====================================================
@@ -1063,12 +1092,44 @@ function AddContent() {
                             : "light"
                     }
                     onChange={alterarData}
+                    minimumDate={aPagar ? inicioDoDia(amanha()) : undefined}
                 />
 
             )}
 
         </Cartao>
     );
+
+    // A PAGAR: só para despesas
+    const corDoAPagar = corAPagar(P.escuro);
+    const cartaoAPagar = ehDespesa ? (
+        <Cartao estilos={estilos} style={[estilos.secao, aPagar && { borderColor: comAlfa(corDoAPagar, 0.55) }]}>
+            <View style={estilos.aPagarLinha}>
+                <View style={[estilos.aPagarIcone, { backgroundColor: comAlfa(corDoAPagar, 0.16) }]}>
+                    <Ionicons name={ICONE_A_PAGAR} size={20} color={corDoAPagar} />
+                </View>
+
+                <View style={estilos.aPagarTextos}>
+                    <Text style={[estilos.aPagarTitulo, aPagar && { color: corDoAPagar }]}>{ROTULO_A_PAGAR}</Text>
+                    <Text style={estilos.aPagarSub}>Despesa prevista para uma data futura</Text>
+                </View>
+
+                <Switch
+                    value={aPagar}
+                    onValueChange={alternarAPagar}
+                    trackColor={{ false: P.cartaoBorda, true: comAlfa(corDoAPagar, 0.6) }}
+                    thumbColor={aPagar ? corDoAPagar : P.textoSuave}
+                    // No navegador o react-native-web usa activeThumbColor para a bolinha ligada
+                    {...({ activeThumbColor: corDoAPagar } as object)}
+                    accessibilityLabel="Marcar como a pagar"
+                />
+            </View>
+
+            <Text style={estilos.aPagarExplicacao}>
+                {EXPLICACAO_A_PAGAR} Ela aparece no indicador A pagar do Início e separada nos Relatórios.
+            </Text>
+        </Cartao>
+    ) : null;
 
     // CLASSIFICAÇÃO: natureza → categoria
     const cartaoClassificacao = (
@@ -1395,7 +1456,8 @@ function AddContent() {
     // RESUMO (só no computador): mostra o lançamento enquanto ele é preenchido.
     const valorResumo = lerNumero(valor);
     const categoriaResumo = categoriasVisiveis.find((c) => c.codigo === categoria)?.nome;
-    const corTipo = ehInvestimento ? P.cores.violet : ehDespesa ? P.vermelho : P.verde;
+    const despesaAPagar = ehDespesa && aPagar;
+    const corTipo = ehInvestimento ? P.cores.violet : despesaAPagar ? corDoAPagar : ehDespesa ? P.vermelho : P.verde;
     const linhasResumo: { rotulo: string; valor: string }[] = [
         { rotulo: ehInvestimento ? "Investimento" : "Nome", valor: nome.trim() || "—" },
         { rotulo: "Data", valor: formatarData(data) },
@@ -1410,13 +1472,13 @@ function AddContent() {
             <View style={estilos.resumoTopo}>
                 <View style={[estilos.resumoIcone, { backgroundColor: comAlfa(corTipo, 0.14) }]}>
                     <Ionicons
-                        name={ehInvestimento ? "rocket-outline" : ehDespesa ? "arrow-down" : "arrow-up"}
+                        name={ehInvestimento ? "rocket-outline" : despesaAPagar ? ICONE_A_PAGAR : ehDespesa ? "arrow-down" : "arrow-up"}
                         size={20}
                         color={corTipo}
                     />
                 </View>
                 <Text style={[estilos.resumoTipo, { color: corTipo }]}>
-                    {ehInvestimento ? "Investimento" : ehDespesa ? "Despesa" : "Receita"}
+                    {ehInvestimento ? "Investimento" : despesaAPagar ? `Despesa · ${ROTULO_A_PAGAR}` : ehDespesa ? "Despesa" : "Receita"}
                 </Text>
             </View>
 
@@ -1465,6 +1527,7 @@ function AddContent() {
                                         <View style={estilos.colunaMetade}>{cartaoValor}</View>
                                         <View style={estilos.colunaMetade}>{cartaoData}</View>
                                     </View>
+                                    {cartaoAPagar}
                                     {cartaoClassificacao}
                                     {cartaoInvestimento}
                                     {cartaoObservacao}
@@ -1481,6 +1544,7 @@ function AddContent() {
                             {cartaoTipo}
                             {cartaoNome}
                             {cartaoData}
+                            {cartaoAPagar}
                             {cartaoClassificacao}
                             {cartaoValor}
                             {cartaoInvestimento}
@@ -1508,14 +1572,16 @@ function AddContent() {
                                 {ehInvestimento
                                     ? "Investimento registrado com sucesso!"
                                     : ehDespesa
-                                        ? "Saída registrada com sucesso!"
+                                        ? aPagar ? "Despesa a pagar registrada!" : "Saída registrada com sucesso!"
                                         : "Entrada registrada com sucesso!"}
                             </Text>
 
                             <Text style={estilos.subTitlePop}>
                                 {ehInvestimento
                                     ? "Seu investimento foi adicionado. Ele não entra no total de gastos."
-                                    : `Sua ${ehDespesa ? "saída" : "entrada"} foi adicionada ao seu saldo corretamente.`}
+                                    : ehDespesa && aPagar
+                                        ? "Ela aparece em A pagar até a data chegar e não entra nos gastos já realizados."
+                                        : `Sua ${ehDespesa ? "saída" : "entrada"} foi adicionada ao seu saldo corretamente.`}
                             </Text>
 
                             {ehInvestimento && projecao && (
@@ -1623,6 +1689,15 @@ const criarStyles = (P: Paleta, tipo: TipoLayout) => {
     colunaFormulario: { flex: 7, minWidth: 0, gap: 14 },
     colunaResumo: { flex: 4, minWidth: 0, gap: 14 },
     colunaMetade: { flex: 1, minWidth: 0 },
+
+    // A PAGAR
+
+    aPagarLinha: { flexDirection: "row", alignItems: "center", gap: 12 },
+    aPagarIcone: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+    aPagarTextos: { flex: 1, minWidth: 0 },
+    aPagarTitulo: { fontFamily: FONTE.negrito, fontSize: 15, color: P.texto },
+    aPagarSub: { fontFamily: FONTE.regular, fontSize: 12, color: P.textoSuave, marginTop: 2 },
+    aPagarExplicacao: { fontFamily: FONTE.regular, fontSize: 12, lineHeight: 18, color: P.textoSuave, marginTop: 12 },
 
     // RESUMO (computador)
 

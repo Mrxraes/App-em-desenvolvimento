@@ -2,6 +2,7 @@ import { API_URL } from '@/constants/api';
 import BotaoAssistente from '@/components/design/BotaoAssistente';
 import { usePaleta } from '@/components/design/paleta';
 import { FONTE, LARGURA_CONTEUDO } from '@/components/design/tokens';
+import { corAPagar, ICONE_A_PAGAR, ROTULO_A_PAGAR } from '@/components/design/aPagar';
 import { useAssistente } from '@/context/AssistenteContext';
 import { useLayout, type TipoLayout } from '@/hooks/use-layout';
 import React, {
@@ -80,6 +81,8 @@ type Movimentacao = {
     prazoMeses: number | null;
     // USUARIO (informada) | REFERENCIA (taxa do Banco Central)
     origemTaxa: string | null;
+    // Despesa com data futura: quem decide é o back-end (o app só exibe)
+    aPagar?: boolean;
 };
 
 type Filtro = "TODAS" | "ENTRADAS" | "GASTOS" | "INVESTIMENTOS";
@@ -817,6 +820,7 @@ export default function Transacoes() {
                 periodoTaxa: movimento.periodoTaxa ?? null,
                 prazoMeses: movimento.prazoMeses ?? null,
                 origemTaxa: movimento.origemTaxa ?? null,
+                aPagar: movimento.aPagar === true,
             }));
 
             dadosTratados.sort(
@@ -946,20 +950,23 @@ export default function Transacoes() {
         let entradas = 0;
         let gastos = 0;
         let investido = 0;
+        let aPagar = 0;
         movimentacoes.forEach((m) => {
             const v = Number(m.valor) || 0;
             if (m.tabela === "entrada") {
                 entradas += v;
                 quantidade.ENTRADAS++;
             } else if (m.tabela === "saida") {
-                gastos += v;
+                // Despesa a pagar (marcada pelo back-end) não entra nos gastos realizados
+                if (m.aPagar) aPagar += v;
+                else gastos += v;
                 quantidade.GASTOS++;
             } else if (m.tabela === "investimento") {
                 investido += v;
             }
             if (m.tabela === "investimento" || m.categoria === RENDIMENTOS_INVESTIMENTOS) quantidade.INVESTIMENTOS++;
         });
-        return { entradas, gastos, investido, quantidade };
+        return { entradas, gastos, investido, aPagar, quantidade };
     }, [movimentacoes]);
 
     // =====================================================
@@ -1351,6 +1358,27 @@ export default function Transacoes() {
 
     /** Ícone de uma movimentação: categoria na cor do grupo + selo do grupo (ou visual antigo). */
     function iconeMovimentacao(item: Movimentacao, tamanho: number, chave: string) {
+        // A pagar: ícone da categoria em laranja, com o selo do relógio no lugar do selo do grupo
+        if (item.aPagar) {
+            const cor = corAPagar(P.escuro);
+            if (item.categoria && item.icone) {
+                return (
+                    <IconeCategoria
+                        icone={item.icone as NomeIcone}
+                        cor={cor}
+                        tamanho={tamanho}
+                        iconeGrupo={ICONE_A_PAGAR as NomeIcone}
+                        corFundo={P.superficie}
+                    />
+                );
+            }
+            return (
+                <View style={[estilos.movIcone, { width: tamanho, height: tamanho, borderRadius: tamanho / 2, backgroundColor: comAlfa(cor, 0.14) }]}>
+                    <Ionicons name={ICONE_A_PAGAR} size={Math.round(tamanho * 0.5)} color={cor} />
+                </View>
+            );
+        }
+
         if (item.categoria && item.icone) {
             const cor = corDoGrupo(item.movimento, item.natureza, P.cores);
             return (
@@ -1376,9 +1404,10 @@ export default function Transacoes() {
     const nomeGrupo = (item: Movimentacao) => {
         if (item.tabela === "investimento") return "Investimento";
         const base = item.tabela === "entrada" ? "Entrada" : "Gasto";
-        if (item.natureza === "FIXA") return `${base} ${item.tabela === "entrada" ? "fixa" : "fixo"}`;
-        if (item.natureza === "VARIAVEL") return `${base} variável`;
-        return base;
+        const nome = item.natureza === "FIXA"
+            ? `${base} ${item.tabela === "entrada" ? "fixa" : "fixo"}`
+            : item.natureza === "VARIAVEL" ? `${base} variável` : base;
+        return item.aPagar ? `${nome} · ${ROTULO_A_PAGAR}` : nome;
     };
 
     /* ───── Renderizadores do modal ───── */
@@ -1627,7 +1656,9 @@ export default function Transacoes() {
     function renderizarMovimentacao(item: Movimentacao, index: number, lista: Movimentacao[]) {
         const ehEntrada = item.tabela === "entrada";
         const ehInvestimento = item.tabela === "investimento";
-        const corValor = ehInvestimento ? P.cores.violet : ehEntrada ? P.verde : P.vermelho;
+        const corValor = item.aPagar
+            ? corAPagar(P.escuro)
+            : ehInvestimento ? P.cores.violet : ehEntrada ? P.verde : P.vermelho;
 
         return (
             <View
@@ -1643,6 +1674,9 @@ export default function Transacoes() {
 
                     {/* A data aparece no título do dia; aqui ficam categoria e horário */}
                     <Text style={estilos.movData} numberOfLines={1}>
+                        {item.aPagar && (
+                            <Text style={[estilos.movAPagar, { color: corAPagar(P.escuro) }]}>{ROTULO_A_PAGAR} · </Text>
+                        )}
                         {item.categoriaNome ?? obterNomeTipo(item.tipo)} · {formatarHorario(item.dataRegistro)}
                     </Text>
                 </Pressable>
@@ -1787,6 +1821,8 @@ export default function Transacoes() {
         { rotulo: "Entradas", valor: resumoMes.entradas, cor: P.verde },
         { rotulo: "Gastos", valor: resumoMes.gastos, cor: P.vermelho },
         { rotulo: "Investido", valor: resumoMes.investido, cor: P.cores.violet },
+        // A pagar só aparece quando o mês tem despesas futuras
+        ...(resumoMes.aPagar > 0 ? [{ rotulo: ROTULO_A_PAGAR, valor: resumoMes.aPagar, cor: corAPagar(P.escuro) }] : []),
     ];
 
     const cartaoResumo = (
@@ -2423,6 +2459,7 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
         movInfo: { flex: 1, minWidth: 0 },
         movNome: { fontFamily: "PlusJakartaSemiBold", fontSize: 15, color: P.texto },
         movData: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave, marginTop: 2 },
+        movAPagar: { fontFamily: FONTE.negrito },
         movLadoDireito: { alignItems: "flex-end", gap: 6, maxWidth: "42%" },
         movValor: { fontFamily: "PlusJakartaBold", fontSize: 15, textAlign: "right" },
         acoesMov: { flexDirection: "row", alignItems: "center" },

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -22,6 +23,7 @@ import com.bruno.MyFinances.repository.movimentacoes.MovimentacoesRepository;
 import com.bruno.MyFinances.repository.saida.SaidaRepository;
 import com.bruno.MyFinances.config.CacheConfig;
 import com.bruno.MyFinances.service.cache.CacheUsuarioService;
+import com.bruno.MyFinances.service.saida.ServiceAPagar;
 import com.bruno.MyFinances.service.categoria.CategoriaService;
 
 
@@ -38,6 +40,7 @@ public class MovimentacoesService {
     private final SaidaRepository saidaRepository;
     private final InvestimentoRepository investimentoRepository;
     private final CacheUsuarioService cacheUsuario;
+    private final ServiceAPagar serviceAPagar;
 
     public MovimentacoesService(
             MovimentacoesRepository repositorioMove,
@@ -46,8 +49,10 @@ public class MovimentacoesService {
             EntradaRepository entradaRepository,
             SaidaRepository saidaRepository,
             InvestimentoRepository investimentoRepository,
-            CacheUsuarioService cacheUsuario
+            CacheUsuarioService cacheUsuario,
+            ServiceAPagar serviceAPagar
     ) {
+        this.serviceAPagar = serviceAPagar;
         this.repositorioMove = repositorioMove;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
         this.categoriaService = categoriaService;
@@ -106,7 +111,11 @@ public class MovimentacoesService {
 
         List<TodasMovimentacoesResponse> movimentacoes = new ArrayList<>();
 
+        // Despesas a pagar do mês, vindas da consulta própria (ServiceAPagar): só são marcadas aqui.
+        Set<Long> idsAPagar = serviceAPagar.idsDoMes(idUsuario, data);
+
         for (Object[] m : repositorioMove.buscarTodasMovimentacoes(idUsuario, inicio, fim)) {
+            long idMovimentacao = ((Number) m[0]).longValue();
             movimentacoes.add(
                     new TodasMovimentacoesResponse(
                             ((Number) m[0]).longValue(),
@@ -123,6 +132,7 @@ public class MovimentacoesService {
                             texto(m[15]),
                             m[16] == null ? null : ((Number) m[16]).intValue())
                     .comOrigemTaxa(texto(m[17]))
+                    .comAPagar("saida".equals(String.valueOf(m[5])) && idsAPagar.contains(idMovimentacao))
             );
         }
 

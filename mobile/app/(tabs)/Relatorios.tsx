@@ -6,6 +6,7 @@ import BotaoAssistente from "@/components/design/BotaoAssistente";
 import CirculoAnimado from "@/components/design/CirculoAnimado";
 import { usePaleta } from "@/components/design/paleta";
 import { FONTE, LARGURA_CONTEUDO } from "@/components/design/tokens";
+import { corAPagar, ICONE_A_PAGAR, ROTULO_A_PAGAR } from "@/components/design/aPagar";
 import { useAssistente } from "@/context/AssistenteContext";
 import { useLayout, type TipoLayout } from "@/hooks/use-layout";
 import { Ionicons } from "@expo/vector-icons";
@@ -157,6 +158,8 @@ type ResumoCategorias = {
     categorias: ItemCategoria[];
     desempenhoMes: Desempenho[];
     desempenhoTotal: Desempenho[];
+    // Despesas futuras do mês (de amanhã até o fim), calculadas no back-end. Não fazem parte de totalGastos.
+    totalAPagar?: number | string;
 };
 
 type ModoVisao = "tabela" | "linhas" | "barras" | "saldo";
@@ -1967,7 +1970,12 @@ export default function Relatorios() {
             };
         });
 
-        const total = grupos.reduce((s, g) => s + g.total, 0);
+        // Gastos: a fatia "A pagar" entra no mesmo gráfico (valor já separado pelo back-end)
+        const aPagar = movimento === "GASTO" ? numero(resumo?.totalAPagar) : 0;
+        const corDoAPagar = corAPagar(P.escuro);
+        const fatiaAPagar = aPagar > 0 ? [{ nome: ROTULO_A_PAGAR, valor: aPagar, cor: corDoAPagar }] : [];
+
+        const total = grupos.reduce((s, g) => s + g.total, 0) + aPagar;
         const todos = grupos.flatMap((g) => g.lista);
         const maior = todos.length > 0 ? todos.reduce((a, b) => (b.valor > a.valor ? b : a)) : null;
 
@@ -1986,16 +1994,21 @@ export default function Relatorios() {
         return (
             <>
                 {renderizarRoscaDupla(
-                    todos.map((c) => ({ nome: c.nome, valor: c.valor, cor: c.cor })),
+                    [...todos.map((c) => ({ nome: c.nome, valor: c.valor, cor: c.cor })), ...fatiaAPagar],
                     total,
-                    grupos.map((g) => ({ nome: g.natureza === "FIXA" ? "Fixas" : "Variáveis", valor: g.total, cor: g.base })),
+                    [
+                        ...grupos.map((g) => ({ nome: g.natureza === "FIXA" ? "Fixas" : "Variáveis", valor: g.total, cor: g.base })),
+                        ...fatiaAPagar,
+                    ],
                     total,
-                    maior ? pctTexto(total, maior.valor) : "—",
-                    maior ? maior.nome : "sem dados"
+                    maior ? pctTexto(total, maior.valor) : aPagar > 0 ? pctTexto(total, aPagar) : "—",
+                    maior ? maior.nome : aPagar > 0 ? ROTULO_A_PAGAR : "sem dados"
                 )}
 
                 <Text style={styles.roscaLegenda}>
-                    Anel interno: fixas × variáveis · anel externo: categorias
+                    {aPagar > 0
+                        ? "Anel interno: fixas × variáveis × a pagar · anel externo: categorias e a pagar"
+                        : "Anel interno: fixas × variáveis · anel externo: categorias"}
                 </Text>
 
                 {grupos.filter((g) => g.lista.length > 0).map((g) => (
@@ -2029,6 +2042,27 @@ export default function Relatorios() {
                         ))}
                     </View>
                 ))}
+
+                {/* A pagar: despesas previstas até o fim do mês (ainda não realizadas) */}
+                {aPagar > 0 && (
+                    <View style={styles.grupoBloco}>
+                        <View style={styles.grupoCabecalho}>
+                            <View style={[styles.grupoIcone, { backgroundColor: comAlfa(corDoAPagar, 0.16) }]}>
+                                <Ionicons name={ICONE_A_PAGAR} size={17} color={corDoAPagar} />
+                            </View>
+                            <View style={styles.grupoTextos}>
+                                <Text style={[styles.grupoTitulo, { color: corDoAPagar }]}>{ROTULO_A_PAGAR}</Text>
+                                <Text style={styles.grupoSubtitulo}>
+                                    <Text style={[styles.grupoValor, { color: corDoAPagar }]}>{formatarDinheiro(aPagar)}</Text>
+                                    {` · ${pctTexto(total, aPagar)} do total`}
+                                </Text>
+                            </View>
+                        </View>
+                        <Text style={styles.aPagarNota}>
+                            Despesas previstas até o fim do mês. Não entram nos gastos já realizados.
+                        </Text>
+                    </View>
+                )}
             </>
         );
     };
@@ -3160,6 +3194,7 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
         grupoTextos: { flex: 1, minWidth: 0 },
         grupoTitulo: { fontFamily: "PlusJakartaBold", fontSize: 16, color: P.texto },
         grupoSubtitulo: { fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave, marginTop: 1 },
+        aPagarNota: { fontFamily: FONTE.regular, fontSize: 12, lineHeight: 17, color: P.textoSuave, marginTop: 6, marginLeft: 44 },
         grupoValor: { fontFamily: "PlusJakartaBold", fontSize: 13 },
         catLinha: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
         catNome: { flex: 1, minWidth: 0, fontFamily: "PlusJakartaMedium", fontSize: 13, color: P.texto },
