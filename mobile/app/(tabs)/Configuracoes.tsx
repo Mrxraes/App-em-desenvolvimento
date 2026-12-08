@@ -1166,7 +1166,7 @@ export default function Configuracoes() {
                         )}
 
                         <View style={styles.sobreLogo}>
-                            <LogoSaldin altura={64} fundoEscuro={P.escuro} />
+                            <LogoSaldin altura={48} fundoEscuro={P.escuro} />
                         </View>
                         <Text style={styles.sobreVersao}>Versão 1.0.0</Text>
 

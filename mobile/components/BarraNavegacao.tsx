@@ -356,7 +356,7 @@ function BarraSuperior({
           accessibilityRole="button"
           accessibilityLabel={`${NOME_APP}, ir para o Início`}
         >
-          <LogoSaldin altura={38} fundoEscuro={P.escuro} />
+          <LogoSaldin altura={28} fundoEscuro={P.escuro} />
         </Pressable>
 
         {/* Abas */}
