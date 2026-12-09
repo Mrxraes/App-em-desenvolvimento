@@ -2,17 +2,15 @@ package com.bruno.saldin.service.saida;
 
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.bruno.saldin.repository.saida.SaidaAPagarRepository;
-import com.bruno.saldin.service.comum.Periodo;
+import com.bruno.saldin.service.comum.Pendencias;
 
 /**
  * "A pagar": despesas com data POSTERIOR a hoje.
@@ -21,14 +19,13 @@ import com.bruno.saldin.service.comum.Periodo;
  *   - hoje e dias anteriores = gasto realizado;
  *   - de amanhã em diante    = a pagar.
  *
- * Fuso: "hoje" é o dia no Brasil (America/Sao_Paulo). As datas chegam do app em UTC
- * e são gravadas assim, então o começo de amanhã no Brasil é convertido para UTC
- * antes de ir ao banco. Assim o servidor (UTC no Render) e o PC local dão o mesmo resultado.
+ * A regra de data (fuso do Brasil, UTC no banco) fica em Pendencias,
+ * a mesma usada por "A receber" e "A investir".
  */
 @Service
 public class ServiceAPagar {
 
-    public static final ZoneId FUSO_APP = ZoneId.of("America/Sao_Paulo");
+    public static final ZoneId FUSO_APP = Pendencias.FUSO_APP;
 
     private final SaidaAPagarRepository repoAPagar;
     private final Clock relogio;
@@ -46,36 +43,21 @@ public class ServiceAPagar {
 
     /** Começo de amanhã (horário do Brasil) expresso em UTC, como as datas são gravadas. */
     LocalDateTime inicioDeAmanhaUtc() {
-        return LocalDate.now(relogio.withZone(FUSO_APP))
-                .plusDays(1)
-                .atStartOfDay(FUSO_APP)
-                .withZoneSameInstant(ZoneOffset.UTC)
-                .toLocalDateTime();
+        return Pendencias.inicioDeAmanhaUtc(relogio);
     }
 
     /**
      * Total a pagar no mês da data de referência: de amanhã até o fim do mês.
-     *
-     * Começa no maior entre "amanhã" e o fim do período dos gastos realizados
-     * (Periodo.doMesAte). Assim nenhuma despesa entra nas duas somas, mesmo no
-     * fim da noite, quando a data enviada pelo app (UTC) já é o dia seguinte.
-     * Meses passados: o limite já passou do fim do mês → zero.
+     * Nunca soma o que já está nos gastos realizados; meses passados → zero.
      */
     public BigDecimal totalDoMes(Long idUsuario, LocalDateTime dataReferencia) {
         if (idUsuario == null || dataReferencia == null) {
             return BigDecimal.ZERO;
         }
-
-        LocalDateTime fimDoMes = inicioDoMes(dataReferencia).plusMonths(1);
-        LocalDateTime fimDosGastos = Periodo.doMesAte(dataReferencia).fim();
-        LocalDateTime inicio = maior(inicioDeAmanhaUtc(), fimDosGastos);
-
-        if (!inicio.isBefore(fimDoMes)) {
-            return BigDecimal.ZERO;
-        }
-
-        BigDecimal total = repoAPagar.somarAPagar(idUsuario, inicio, fimDoMes);
-        return total == null ? BigDecimal.ZERO : total;
+        return Pendencias.doMesParaTotais(relogio, dataReferencia)
+                .map(p -> repoAPagar.somarAPagar(idUsuario, p.inicio(), p.fim()))
+                .map(total -> total == null ? BigDecimal.ZERO : total)
+                .orElse(BigDecimal.ZERO);
     }
 
     /** Ids das despesas a pagar no mês da data (para a lista de Transações). */
@@ -83,23 +65,8 @@ public class ServiceAPagar {
         if (idUsuario == null || dataReferencia == null) {
             return Set.of();
         }
-
-        LocalDateTime inicioMes = inicioDoMes(dataReferencia);
-        LocalDateTime fimDoMes = inicioMes.plusMonths(1);
-        LocalDateTime inicio = maior(inicioDeAmanhaUtc(), inicioMes);
-
-        if (!inicio.isBefore(fimDoMes)) {
-            return Set.of();
-        }
-
-        return new HashSet<>(repoAPagar.idsAPagar(idUsuario, inicio, fimDoMes));
-    }
-
-    private static LocalDateTime inicioDoMes(LocalDateTime data) {
-        return data.toLocalDate().withDayOfMonth(1).atStartOfDay();
-    }
-
-    private static LocalDateTime maior(LocalDateTime a, LocalDateTime b) {
-        return a.isAfter(b) ? a : b;
+        return Pendencias.doMesParaLista(relogio, dataReferencia)
+                .<Set<Long>>map(p -> new HashSet<>(repoAPagar.idsAPagar(idUsuario, p.inicio(), p.fim())))
+                .orElse(Set.of());
     }
 }

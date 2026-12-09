@@ -42,6 +42,8 @@ import Mescla from '../../components/design/Mescla';
 import { comAlfa, criarPaleta, type Paleta } from '../../components/design/paleta';
 import { FONTE, LARGURA_CONTEUDO } from '../../components/design/tokens';
 import { corAPagar, ICONE_A_PAGAR, ROTULO_A_PAGAR } from '../../components/design/aPagar';
+import { COR_A_RECEBER_DESTAQUE, ICONE_A_RECEBER, ROTULO_A_RECEBER } from '../../components/design/aReceber';
+import { COR_A_INVESTIR_DESTAQUE, ICONE_A_INVESTIR, ROTULO_A_INVESTIR } from '../../components/design/aInvestir';
 import { useLayout, type TipoLayout } from '../../hooks/use-layout';
 import { corDoGrupo, iconeDoGrupo, type NomeIcone } from '../../services/categorias';
 import { infoDispositivo } from '../../services/dispositivo';
@@ -70,6 +72,11 @@ type ResumoFinanceiro = {
   porcentagemGastos?: string | number | null;
   // Somente em /dadosSaida: despesas futuras do mês (calculadas no back-end)
   valorAPagar?: string | number | null;
+  // Somente em /dadosSaida: aportes futuros do mês
+  valorAInvestir?: string | number | null;
+  // Somente em /dadosEntrada: entradas futuras do mês e estimativa de rendimentos (só informativa)
+  valorAReceber?: string | number | null;
+  rendimentosEstimados?: string | number | null;
 };
 
 /** Cor do ícone de cada movimentação. No tema colorido cada categoria ganha uma cor do espectro. */
@@ -435,6 +442,9 @@ export default function HomeScreen() {
   const [gastosValorTotal, setGastosValorTotal] = useState('0');
   const [investidoValorTotal, setInvestidoValorTotal] = useState('0');
   const [aPagarValorTotal, setAPagarValorTotal] = useState('0');
+  const [aReceberValorTotal, setAReceberValorTotal] = useState('0');
+  const [aInvestirValorTotal, setAInvestirValorTotal] = useState('0');
+  const [rendimentosEstimadosValor, setRendimentosEstimadosValor] = useState('0');
   const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
   const [mostrarPicker, setMostrarPicker] = useState(false);
   const [ocultarValores, setOcultarValores] = useState(false);
@@ -466,6 +476,11 @@ export default function HomeScreen() {
   const investido = Number(investidoValorTotal) || 0;
   // A pagar: despesas futuras do mês. Não entram em "gastos" nem no saldo (o back-end já separa).
   const aPagar = Number(aPagarValorTotal) || 0;
+  // A receber / A investir: entradas e aportes futuros do mês (o back-end já separa dos realizados).
+  const aReceber = Number(aReceberValorTotal) || 0;
+  const aInvestir = Number(aInvestirValorTotal) || 0;
+  // Estimativa do que os investimentos ainda rendem no mês: só informativa, não entra em nenhuma conta.
+  const rendimentosEstimados = Number(rendimentosEstimadosValor) || 0;
   const saldoAtual = entradas - saidas;
   const saldoPositivo = saldoAtual >= 0;
 
@@ -529,6 +544,9 @@ export default function HomeScreen() {
       setGastosValorTotal(String(resSaidas.valorTotalGastos ?? resSaidas.valorTotal ?? 0));
       setInvestidoValorTotal(String(resSaidas.valorTotalInvestido ?? 0));
       setAPagarValorTotal(String(resSaidas.valorAPagar ?? 0));
+      setAInvestirValorTotal(String(resSaidas.valorAInvestir ?? 0));
+      setAReceberValorTotal(String(resEntradas.valorAReceber ?? 0));
+      setRendimentosEstimadosValor(String(resEntradas.rendimentosEstimados ?? 0));
       setPorcentagemSaidaMonth(String(resSaidas.porcentagemGastos ?? resSaidas.porcentagemDiferenca ?? 0));
       setMovimentacoes(Array.isArray(movimentos) ? movimentos : []);
     } catch (error) {
@@ -715,36 +733,71 @@ export default function HomeScreen() {
     );
   };
 
-  // A pagar (logo abaixo de Gastos). O cartão de saldo é sempre escuro: usa o tom claro do laranja.
-  const corAPagarSaldo = corAPagar(true);
-  const valorAPagar = (
-    <NumeroAnimado valor={aPagar} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
-  );
-  const indicadorAPagar = celular ? (
-    // Celular: uma linha própria, logo abaixo da linha de Gastos
-    <View style={[styles.estatLinha, styles.estatLinhaDivisor]}>
-      <View style={styles.estatLinhaEsquerda}>
-        <Ionicons name={ICONE_A_PAGAR} size={14} color={corAPagarSaldo} />
-        <Text style={[styles.estatRotulo, { color: corAPagarSaldo }]} numberOfLines={1}>{ROTULO_A_PAGAR}</Text>
-        <Text style={styles.aPagarDica} numberOfLines={1}>até o fim do mês</Text>
+  // Pendências do mês (de amanhã até o fim do mês), cada uma logo abaixo do seu total:
+  // A receber → Entradas · A pagar → Gastos · A investir → Investido.
+  // O cartão de saldo é sempre escuro: usa o tom claro de cada cor.
+  const indicadorPendencia = (
+    rotulo: string,
+    icone: NomeIcone,
+    cor: string,
+    valor: number,
+    ultima = false,
+  ) => {
+    const valorAnimado = (
+      <NumeroAnimado valor={valor} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+    );
+    return celular ? (
+      // Celular: uma linha própria, logo abaixo da linha do total
+      <View style={[styles.estatLinha, !ultima && styles.estatLinhaDivisor]}>
+        <View style={styles.estatLinhaEsquerda}>
+          <Ionicons name={icone} size={14} color={cor} />
+          <Text style={[styles.estatRotulo, { color: cor }]} numberOfLines={1}>{rotulo}</Text>
+          <Text style={styles.aPagarDica} numberOfLines={1}>até o fim do mês</Text>
+        </View>
+        <Text style={[styles.estatLinhaValor, { color: cor }]} numberOfLines={1} adjustsFontSizeToFit>
+          {valorAnimado}
+        </Text>
       </View>
-      <Text style={[styles.estatLinhaValor, { color: corAPagarSaldo }]} numberOfLines={1} adjustsFontSizeToFit>
-        {valorAPagar}
-      </Text>
-    </View>
-  ) : (
-    // Tablet e computador: embaixo do valor de Gastos, na mesma coluna
-    <View style={styles.aPagarColuna}>
-      <Ionicons name={ICONE_A_PAGAR} size={13} color={corAPagarSaldo} />
-      <Text style={[styles.aPagarColunaTexto, { color: corAPagarSaldo }]} numberOfLines={1}>
-        {ROTULO_A_PAGAR} {valorAPagar}
-      </Text>
-    </View>
-  );
+    ) : (
+      // Tablet e computador: embaixo do valor do total, na mesma coluna
+      <View style={styles.aPagarColuna}>
+        <Ionicons name={icone} size={13} color={cor} />
+        <Text style={[styles.aPagarColunaTexto, { color: cor }]} numberOfLines={1}>
+          {rotulo} {valorAnimado}
+        </Text>
+      </View>
+    );
+  };
+  const indicadorAReceber = indicadorPendencia(ROTULO_A_RECEBER, ICONE_A_RECEBER, COR_A_RECEBER_DESTAQUE, aReceber);
+  const indicadorAPagar = indicadorPendencia(ROTULO_A_PAGAR, ICONE_A_PAGAR, corAPagar(true), aPagar);
+  const indicadorAInvestir = indicadorPendencia(ROTULO_A_INVESTIR, ICONE_A_INVESTIR, COR_A_INVESTIR_DESTAQUE, aInvestir, true);
 
-  // Como fica o saldo depois de pagar o que está "A pagar" (só aparece se houver pendências)
-  const saldoAposPendencias = saldoAtual - aPagar;
-  const mostrarAposPendencias = !semDados && aPagar > 0;
+  // Estimativa de rendimentos: informação à parte, logo abaixo do "A receber" (não entra em nenhuma conta)
+  const valorRendimentos = (
+    <NumeroAnimado valor={rendimentosEstimados} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
+  );
+  const indicadorRendimentos =
+    rendimentosEstimados <= 0 ? null : celular ? (
+      <View style={[styles.estatLinha, styles.estatLinhaDivisor]}>
+        <View style={styles.estatLinhaEsquerda}>
+          <Ionicons name="trending-up-outline" size={14} color={D.suave} />
+          <Text style={styles.aPagarDica} numberOfLines={1}>Rendimentos estimados</Text>
+        </View>
+        <Text style={styles.rendimentosValor} numberOfLines={1} adjustsFontSizeToFit>≈ {valorRendimentos}</Text>
+      </View>
+    ) : (
+      <View style={styles.aPagarColuna}>
+        <Ionicons name="trending-up-outline" size={13} color={D.suave} />
+        <Text style={styles.aPagarDica} numberOfLines={2}>
+          ≈ {valorRendimentos} em rendimentos estimados
+        </Text>
+      </View>
+    );
+
+  // Como fica o saldo depois de tudo o que ainda vai acontecer no mês
+  // (só aparece se houver pendências). Rendimentos estimados não entram.
+  const saldoAposPendencias = saldoAtual + aReceber - aPagar - aInvestir;
+  const mostrarAposPendencias = !semDados && (aPagar > 0 || aReceber > 0 || aInvestir > 0);
   const valorSaldo = (
     <>
       <Text style={styles.saldoValor} numberOfLines={1} adjustsFontSizeToFit>
@@ -756,9 +809,9 @@ export default function HomeScreen() {
   const blocoAposPendencias = (
     <View style={styles.aposPendencias}>
       <View style={styles.aposPendenciasRotuloLinha}>
-        <Ionicons name={ICONE_A_PAGAR} size={13} color={corAPagarSaldo} />
+        <Ionicons name="calendar-clear-outline" size={13} color={D.suave} />
         <Text style={styles.aposPendenciasRotulo} numberOfLines={1}>
-          {celular ? 'Após pendências' : 'Após pagar pendências'}
+          {celular ? 'Após pendências' : 'Após as pendências do mês'}
         </Text>
       </View>
       <Text
@@ -824,7 +877,21 @@ export default function HomeScreen() {
       )}
 
       <View style={styles.estats}>
-        {estatistica('Entradas', entradas, chipVariacao(porcentagemEntradaMonth, 'entrada'))}
+        {estatistica(
+          'Entradas',
+          entradas,
+          celular ? (
+            chipVariacao(porcentagemEntradaMonth, 'entrada')
+          ) : (
+            <>
+              {chipVariacao(porcentagemEntradaMonth, 'entrada')}
+              {indicadorAReceber}
+              {indicadorRendimentos}
+            </>
+          ),
+        )}
+        {celular && indicadorAReceber}
+        {celular && indicadorRendimentos}
         {estatistica(
           'Gastos',
           gastos,
@@ -841,12 +908,16 @@ export default function HomeScreen() {
         {estatistica(
           'Investido',
           investido,
-          <View style={styles.chip}>
-            <Ionicons name="rocket-outline" size={11} color={D.suave} />
-            <Text style={[styles.chipTexto, { color: D.suave }]}>no mês</Text>
-          </View>,
-          true,
+          <>
+            <View style={styles.chip}>
+              <Ionicons name="rocket-outline" size={11} color={D.suave} />
+              <Text style={[styles.chipTexto, { color: D.suave }]}>no mês</Text>
+            </View>
+            {!celular && indicadorAInvestir}
+          </>,
+          !celular,
         )}
+        {celular && indicadorAInvestir}
       </View>
       <Text style={styles.saldoRodape}>Variação em relação ao mês anterior</Text>
     </View>
@@ -1272,6 +1343,7 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
     aPagarDica: { fontFamily: FONTE.regular, fontSize: 11, color: D.suave, flexShrink: 1 },
     aPagarColuna: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 },
     aPagarColunaTexto: { fontFamily: FONTE.negrito, fontSize: 12, flexShrink: 1 },
+    rendimentosValor: { fontFamily: FONTE.semi, fontSize: 13, color: D.suave, maxWidth: '50%' },
     saldoRodape: { fontFamily: FONTE.regular, fontSize: 11.5, color: D.suave, marginTop: 14 },
 
     /* Anel */

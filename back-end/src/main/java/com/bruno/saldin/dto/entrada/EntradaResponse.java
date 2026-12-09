@@ -45,4 +45,24 @@ public String getPorcentagemDiferença() {
     return porcentagemDiferenca;
 
 }
+
+// A RECEBER: entradas futuras do mês (de amanhã até o fim do mês). Não fazem parte do total.
+private String valorAReceber = "0";
+
+// Estimativa do que os investimentos ainda rendem no mês. Só informativa.
+private String rendimentosEstimados = "0";
+
+public EntradaResponse comAReceber(String valorAReceber, String rendimentosEstimados) {
+    this.valorAReceber = valorAReceber;
+    this.rendimentosEstimados = rendimentosEstimados;
+    return this;
+}
+
+public String getValorAReceber() {
+    return valorAReceber;
+}
+
+public String getRendimentosEstimados() {
+    return rendimentosEstimados;
+}
 }

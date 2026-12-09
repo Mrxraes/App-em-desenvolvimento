@@ -319,7 +319,7 @@ public class InvestimentoService {
     private static final double DIAS_POR_MES = 365.25 / 12.0;
 
     /** Taxa mensal em fração (1% ao mês → 0.01). Taxa anual vira mensal equivalente. Null sem taxa. */
-    private Double taxaMensal(BigDecimal taxaPercentual, String periodo) {
+    public static Double taxaMensal(BigDecimal taxaPercentual, String periodo) {
         if (taxaPercentual == null || periodo == null) {
             return null;
         }

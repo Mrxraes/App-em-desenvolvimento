@@ -125,4 +125,21 @@ public class TodasMovimentacoesResponse {
 
     @JsonProperty("aPagar")
     public boolean isAPagar() { return aPagar; }
+
+    // A RECEBER: entrada com data futura · A INVESTIR: aporte com data futura
+    // (definidos no back-end pelo ServiceAReceber e pelo ServiceAInvestir)
+    private boolean aReceber;
+    private boolean aInvestir;
+
+    public TodasMovimentacoesResponse comPendencias(boolean aReceber, boolean aInvestir) {
+        this.aReceber = aReceber;
+        this.aInvestir = aInvestir;
+        return this;
+    }
+
+    @JsonProperty("aReceber")
+    public boolean isAReceber() { return aReceber; }
+
+    @JsonProperty("aInvestir")
+    public boolean isAInvestir() { return aInvestir; }
 }

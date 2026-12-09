@@ -38,6 +38,10 @@ public class EntradaControl {
                 soma.get(2).toPlainString(),
                 soma.get(3).toPlainString(),
                 String.valueOf(soma.get(4).intValue())
+        ).comAReceber(
+                // Cache gravado antes desta versão tem só 5 itens: sem os valores, mostra 0.
+                soma.size() > 5 ? soma.get(5).toPlainString() : "0",
+                soma.size() > 6 ? soma.get(6).toPlainString() : "0"
         );
     }
 

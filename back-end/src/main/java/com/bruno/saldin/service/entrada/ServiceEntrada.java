@@ -30,15 +30,18 @@ public class ServiceEntrada {
     private final TokenLoginRepository tokenLoginRepositorio;
     private final CategoriaService categoriaService;
     private final CacheUsuarioService cacheUsuario;
+    private final ServiceAReceber serviceAReceber;
 
     public ServiceEntrada(EntradaRepository repoEntrada,
                           TokenLoginRepository tokenLoginRepositorio,
                           CategoriaService categoriaService,
-                          CacheUsuarioService cacheUsuario) {
+                          CacheUsuarioService cacheUsuario,
+                          ServiceAReceber serviceAReceber) {
         this.repoEntrada = repoEntrada;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
         this.categoriaService = categoriaService;
         this.cacheUsuario = cacheUsuario;
+        this.serviceAReceber = serviceAReceber;
     }
 
     // =====================================================
@@ -49,6 +52,8 @@ public class ServiceEntrada {
     //   2 = rendimentos de investimentos
     //   3 = total
     //   4 = % em relação ao mês anterior inteiro
+    //   5 = A RECEBER: entradas de amanhã até o fim do mês (ServiceAReceber; não entram no total)
+    //   6 = estimativa de rendimentos do resto do mês (só informativa)
     // =====================================================
 
     public List<BigDecimal> entradaTotal(String token, LocalDateTime data) {
@@ -78,6 +83,8 @@ public class ServiceEntrada {
         resultado.add(nz(rendimentos));
         resultado.add(nz(total));
         resultado.add(Periodo.variacaoPercentual(nz(total), nz(totalAnterior)));
+        resultado.add(serviceAReceber.totalDoMes(id, data));
+        resultado.add(serviceAReceber.rendimentosEstimadosDoMes(id, data));
         return resultado;
     }
 

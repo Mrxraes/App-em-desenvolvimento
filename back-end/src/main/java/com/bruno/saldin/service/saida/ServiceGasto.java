@@ -13,6 +13,7 @@ import com.bruno.saldin.repository.investimento.InvestimentoRepository;
 import com.bruno.saldin.repository.saida.SaidaRepository;
 import com.bruno.saldin.service.cache.CacheUsuarioService;
 import com.bruno.saldin.service.comum.Periodo;
+import com.bruno.saldin.service.investimento.ServiceAInvestir;
 
 
 /**
@@ -26,13 +27,16 @@ public class ServiceGasto {
     private final TokenLoginRepository tokenLoginRepositorio;
     private final CacheUsuarioService cacheUsuario;
     private final ServiceAPagar serviceAPagar;
+    private final ServiceAInvestir serviceAInvestir;
 
     public ServiceGasto(SaidaRepository repoSaida,
                         InvestimentoRepository repoInvestimento,
                         TokenLoginRepository tokenLoginRepositorio,
                         CacheUsuarioService cacheUsuario,
-                        ServiceAPagar serviceAPagar) {
+                        ServiceAPagar serviceAPagar,
+                        ServiceAInvestir serviceAInvestir) {
         this.serviceAPagar = serviceAPagar;
+        this.serviceAInvestir = serviceAInvestir;
         this.repoSaida = repoSaida;
         this.repoInvestimento = repoInvestimento;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
@@ -51,6 +55,7 @@ public class ServiceGasto {
      *   6 = total INVESTIDO
      *   7 = % dos GASTOS em relação ao mês anterior inteiro
      *   8 = A PAGAR: despesas de amanhã até o fim do mês (ServiceAPagar; não entram nos gastos)
+     *   9 = A INVESTIR: aportes de amanhã até o fim do mês (ServiceAInvestir; não entram no investido)
      */
     public List<BigDecimal> gastoTotal(String token, LocalDateTime data) {
 
@@ -86,6 +91,7 @@ public class ServiceGasto {
         resultado.add(investido);
         resultado.add(Periodo.variacaoPercentual(gastos, gastosAnterior));
         resultado.add(serviceAPagar.totalDoMes(id, data));
+        resultado.add(serviceAInvestir.totalDoMes(id, data));
         return resultado;
     }
 

@@ -34,6 +34,7 @@ import { useSessao } from "@/context/SessaoContext";
 import IconeCategoria from "@/components/IconeCategoria";
 import { FONTE } from "@/components/design/tokens";
 import { corAPagar, EXPLICACAO_A_PAGAR, ICONE_A_PAGAR, ROTULO_A_PAGAR } from "@/components/design/aPagar";
+import { corAReceber, EXPLICACAO_A_RECEBER, ICONE_A_RECEBER, ROTULO_A_RECEBER } from "@/components/design/aReceber";
 import { useLayout, type TipoLayout } from "@/hooks/use-layout";
 import {
     carregarCategorias,
@@ -1100,18 +1101,24 @@ function AddContent() {
         </Cartao>
     );
 
-    // A PAGAR: só para despesas
-    const corDoAPagar = corAPagar(P.escuro);
-    const cartaoAPagar = ehDespesa ? (
+    // A PAGAR (despesa) / A RECEBER (receita): a mesma chave de data futura, com a identidade de cada um.
+    // A variável aPagar guarda a chave nos dois casos; quem classifica é o back-end, pela data.
+    const ehReceita = !ehDespesa && !ehInvestimento;
+    const corDoAPagar = ehDespesa ? corAPagar(P.escuro) : corAReceber(P.escuro);
+    const rotuloFuturo = ehDespesa ? ROTULO_A_PAGAR : ROTULO_A_RECEBER;
+    const iconeFuturo = ehDespesa ? ICONE_A_PAGAR : ICONE_A_RECEBER;
+    const cartaoAPagar = ehDespesa || ehReceita ? (
         <Cartao estilos={estilos} style={[estilos.secao, aPagar && { borderColor: comAlfa(corDoAPagar, 0.55) }]}>
             <View style={estilos.aPagarLinha}>
                 <View style={[estilos.aPagarIcone, { backgroundColor: comAlfa(corDoAPagar, 0.16) }]}>
-                    <Ionicons name={ICONE_A_PAGAR} size={20} color={corDoAPagar} />
+                    <Ionicons name={iconeFuturo} size={20} color={corDoAPagar} />
                 </View>
 
                 <View style={estilos.aPagarTextos}>
-                    <Text style={[estilos.aPagarTitulo, aPagar && { color: corDoAPagar }]}>{ROTULO_A_PAGAR}</Text>
-                    <Text style={estilos.aPagarSub}>Despesa prevista para uma data futura</Text>
+                    <Text style={[estilos.aPagarTitulo, aPagar && { color: corDoAPagar }]}>{rotuloFuturo}</Text>
+                    <Text style={estilos.aPagarSub}>
+                        {ehDespesa ? "Despesa prevista para uma data futura" : "Entrada prevista para uma data futura"}
+                    </Text>
                 </View>
 
                 <Switch
@@ -1121,12 +1128,14 @@ function AddContent() {
                     thumbColor={aPagar ? corDoAPagar : P.textoSuave}
                     // No navegador o react-native-web usa activeThumbColor para a bolinha ligada
                     {...({ activeThumbColor: corDoAPagar } as object)}
-                    accessibilityLabel="Marcar como a pagar"
+                    accessibilityLabel={ehDespesa ? "Marcar como a pagar" : "Marcar como a receber"}
                 />
             </View>
 
             <Text style={estilos.aPagarExplicacao}>
-                {EXPLICACAO_A_PAGAR} Ela aparece no indicador A pagar do Início e separada nos Relatórios.
+                {ehDespesa
+                    ? `${EXPLICACAO_A_PAGAR} Ela aparece no indicador A pagar do Início e separada nos Relatórios.`
+                    : `${EXPLICACAO_A_RECEBER} Ela aparece no indicador A receber do Início e separada nos Relatórios.`}
             </Text>
         </Cartao>
     ) : null;
@@ -1456,7 +1465,7 @@ function AddContent() {
     // RESUMO (só no computador): mostra o lançamento enquanto ele é preenchido.
     const valorResumo = lerNumero(valor);
     const categoriaResumo = categoriasVisiveis.find((c) => c.codigo === categoria)?.nome;
-    const despesaAPagar = ehDespesa && aPagar;
+    const despesaAPagar = (ehDespesa || ehReceita) && aPagar;
     const corTipo = ehInvestimento ? P.cores.violet : despesaAPagar ? corDoAPagar : ehDespesa ? P.vermelho : P.verde;
     const linhasResumo: { rotulo: string; valor: string }[] = [
         { rotulo: ehInvestimento ? "Investimento" : "Nome", valor: nome.trim() || "—" },
@@ -1472,13 +1481,17 @@ function AddContent() {
             <View style={estilos.resumoTopo}>
                 <View style={[estilos.resumoIcone, { backgroundColor: comAlfa(corTipo, 0.14) }]}>
                     <Ionicons
-                        name={ehInvestimento ? "rocket-outline" : despesaAPagar ? ICONE_A_PAGAR : ehDespesa ? "arrow-down" : "arrow-up"}
+                        name={ehInvestimento ? "rocket-outline" : despesaAPagar ? iconeFuturo : ehDespesa ? "arrow-down" : "arrow-up"}
                         size={20}
                         color={corTipo}
                     />
                 </View>
                 <Text style={[estilos.resumoTipo, { color: corTipo }]}>
-                    {ehInvestimento ? "Investimento" : despesaAPagar ? `Despesa · ${ROTULO_A_PAGAR}` : ehDespesa ? "Despesa" : "Receita"}
+                    {ehInvestimento
+                        ? "Investimento"
+                        : despesaAPagar
+                            ? `${ehDespesa ? "Despesa" : "Receita"} · ${rotuloFuturo}`
+                            : ehDespesa ? "Despesa" : "Receita"}
                 </Text>
             </View>
 
@@ -1573,7 +1586,7 @@ function AddContent() {
                                     ? "Investimento registrado com sucesso!"
                                     : ehDespesa
                                         ? aPagar ? "Despesa a pagar registrada!" : "Saída registrada com sucesso!"
-                                        : "Entrada registrada com sucesso!"}
+                                        : aPagar ? "Entrada a receber registrada!" : "Entrada registrada com sucesso!"}
                             </Text>
 
                             <Text style={estilos.subTitlePop}>
@@ -1581,6 +1594,8 @@ function AddContent() {
                                     ? "Seu investimento foi adicionado. Ele não entra no total de gastos."
                                     : ehDespesa && aPagar
                                         ? "Ela aparece em A pagar até a data chegar e não entra nos gastos já realizados."
+                                        : ehReceita && aPagar
+                                        ? "Ela aparece em A receber até a data chegar e não entra nas entradas já recebidas."
                                         : `Sua ${ehDespesa ? "saída" : "entrada"} foi adicionada ao seu saldo corretamente.`}
                             </Text>
 

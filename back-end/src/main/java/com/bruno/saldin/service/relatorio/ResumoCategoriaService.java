@@ -16,6 +16,7 @@ import com.bruno.saldin.repository.entrada.EntradaRepository;
 import com.bruno.saldin.repository.investimento.InvestimentoRepository;
 import com.bruno.saldin.repository.saida.SaidaRepository;
 import com.bruno.saldin.service.saida.ServiceAPagar;
+import com.bruno.saldin.service.entrada.ServiceAReceber;
 import com.bruno.saldin.service.autenticacao.Token;
 import com.bruno.saldin.service.cache.CacheUsuarioService;
 import com.bruno.saldin.service.comum.Periodo;
@@ -36,6 +37,7 @@ public class ResumoCategoriaService {
     private final Token tokenService;
     private final CacheUsuarioService cacheUsuario;
     private final ServiceAPagar serviceAPagar;
+    private final ServiceAReceber serviceAReceber;
 
     public ResumoCategoriaService(CategoriaRepository categoriaRepository,
                                   EntradaRepository entradaRepository,
@@ -44,8 +46,10 @@ public class ResumoCategoriaService {
                                   TokenLoginRepository tokenLoginRepository,
                                   Token tokenService,
                                   CacheUsuarioService cacheUsuario,
-                                  ServiceAPagar serviceAPagar) {
+                                  ServiceAPagar serviceAPagar,
+                                  ServiceAReceber serviceAReceber) {
         this.serviceAPagar = serviceAPagar;
+        this.serviceAReceber = serviceAReceber;
         this.cacheUsuario = cacheUsuario;
         this.categoriaRepository = categoriaRepository;
         this.entradaRepository = entradaRepository;
@@ -92,7 +96,8 @@ public class ResumoCategoriaService {
                 entradas, gastos, investido, saldo, categorias,
                 desempenho(id, mes),
                 desempenho(id, acumulado)
-        ).comTotalAPagar(serviceAPagar.totalDoMes(id, data));
+        ).comTotalAPagar(serviceAPagar.totalDoMes(id, data))
+         .comTotalAReceber(serviceAReceber.totalDoMes(id, data));
     }
 
     private List<ResumoCategoriasResponse.Desempenho> desempenho(Long id, Periodo periodo) {

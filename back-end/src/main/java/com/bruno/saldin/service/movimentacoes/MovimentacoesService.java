@@ -24,6 +24,8 @@ import com.bruno.saldin.repository.saida.SaidaRepository;
 import com.bruno.saldin.config.CacheConfig;
 import com.bruno.saldin.service.cache.CacheUsuarioService;
 import com.bruno.saldin.service.saida.ServiceAPagar;
+import com.bruno.saldin.service.entrada.ServiceAReceber;
+import com.bruno.saldin.service.investimento.ServiceAInvestir;
 import com.bruno.saldin.service.categoria.CategoriaService;
 
 
@@ -41,6 +43,8 @@ public class MovimentacoesService {
     private final InvestimentoRepository investimentoRepository;
     private final CacheUsuarioService cacheUsuario;
     private final ServiceAPagar serviceAPagar;
+    private final ServiceAReceber serviceAReceber;
+    private final ServiceAInvestir serviceAInvestir;
 
     public MovimentacoesService(
             MovimentacoesRepository repositorioMove,
@@ -50,9 +54,13 @@ public class MovimentacoesService {
             SaidaRepository saidaRepository,
             InvestimentoRepository investimentoRepository,
             CacheUsuarioService cacheUsuario,
-            ServiceAPagar serviceAPagar
+            ServiceAPagar serviceAPagar,
+            ServiceAReceber serviceAReceber,
+            ServiceAInvestir serviceAInvestir
     ) {
         this.serviceAPagar = serviceAPagar;
+        this.serviceAReceber = serviceAReceber;
+        this.serviceAInvestir = serviceAInvestir;
         this.repositorioMove = repositorioMove;
         this.tokenLoginRepositorio = tokenLoginRepositorio;
         this.categoriaService = categoriaService;
@@ -113,6 +121,9 @@ public class MovimentacoesService {
 
         // Despesas a pagar do mês, vindas da consulta própria (ServiceAPagar): só são marcadas aqui.
         Set<Long> idsAPagar = serviceAPagar.idsDoMes(idUsuario, data);
+        // Idem para entradas a receber e aportes a investir.
+        Set<Long> idsAReceber = serviceAReceber.idsDoMes(idUsuario, data);
+        Set<Long> idsAInvestir = serviceAInvestir.idsDoMes(idUsuario, data);
 
         for (Object[] m : repositorioMove.buscarTodasMovimentacoes(idUsuario, inicio, fim)) {
             long idMovimentacao = ((Number) m[0]).longValue();
@@ -133,6 +144,9 @@ public class MovimentacoesService {
                             m[16] == null ? null : ((Number) m[16]).intValue())
                     .comOrigemTaxa(texto(m[17]))
                     .comAPagar("saida".equals(String.valueOf(m[5])) && idsAPagar.contains(idMovimentacao))
+                    .comPendencias(
+                            "entrada".equals(String.valueOf(m[5])) && idsAReceber.contains(idMovimentacao),
+                            "investimento".equals(String.valueOf(m[5])) && idsAInvestir.contains(idMovimentacao))
             );
         }
 

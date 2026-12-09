@@ -88,4 +88,16 @@ public SaidaResponse comValorAPagar(String valorAPagar) {
 public String getValorAPagar() {
     return valorAPagar;
 }
+
+// A INVESTIR: aportes futuros do mês (de amanhã até o fim do mês). Não fazem parte do investido.
+private String valorAInvestir = "0";
+
+public SaidaResponse comValorAInvestir(String valorAInvestir) {
+    this.valorAInvestir = valorAInvestir;
+    return this;
+}
+
+public String getValorAInvestir() {
+    return valorAInvestir;
+}
 }

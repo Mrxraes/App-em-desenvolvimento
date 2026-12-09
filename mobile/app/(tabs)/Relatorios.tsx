@@ -7,6 +7,7 @@ import CirculoAnimado from "@/components/design/CirculoAnimado";
 import { usePaleta } from "@/components/design/paleta";
 import { FONTE, LARGURA_CONTEUDO } from "@/components/design/tokens";
 import { corAPagar, ICONE_A_PAGAR, ROTULO_A_PAGAR } from "@/components/design/aPagar";
+import { corAReceber, ICONE_A_RECEBER, ROTULO_A_RECEBER } from "@/components/design/aReceber";
 import { useAssistente } from "@/context/AssistenteContext";
 import { useLayout, type TipoLayout } from "@/hooks/use-layout";
 import { Ionicons } from "@expo/vector-icons";
@@ -160,6 +161,8 @@ type ResumoCategorias = {
     desempenhoTotal: Desempenho[];
     // Despesas futuras do mês (de amanhã até o fim), calculadas no back-end. Não fazem parte de totalGastos.
     totalAPagar?: number | string;
+    // Entradas futuras do mês (de amanhã até o fim), já separadas pelo back-end
+    totalAReceber?: number | string;
 };
 
 type ModoVisao = "tabela" | "linhas" | "barras" | "saldo";
@@ -1970,10 +1973,14 @@ export default function Relatorios() {
             };
         });
 
-        // Gastos: a fatia "A pagar" entra no mesmo gráfico (valor já separado pelo back-end)
-        const aPagar = movimento === "GASTO" ? numero(resumo?.totalAPagar) : 0;
-        const corDoAPagar = corAPagar(P.escuro);
-        const fatiaAPagar = aPagar > 0 ? [{ nome: ROTULO_A_PAGAR, valor: aPagar, cor: corDoAPagar }] : [];
+        // Pendência do mês no mesmo gráfico (valor já separado pelo back-end):
+        // Gastos → "A pagar" · Entradas → "A receber"
+        const ehGasto = movimento === "GASTO";
+        const aPagar = numero(ehGasto ? resumo?.totalAPagar : resumo?.totalAReceber);
+        const corDoAPagar = ehGasto ? corAPagar(P.escuro) : corAReceber(P.escuro);
+        const rotuloPendencia = ehGasto ? ROTULO_A_PAGAR : ROTULO_A_RECEBER;
+        const iconePendencia = ehGasto ? ICONE_A_PAGAR : ICONE_A_RECEBER;
+        const fatiaAPagar = aPagar > 0 ? [{ nome: rotuloPendencia, valor: aPagar, cor: corDoAPagar }] : [];
 
         const total = grupos.reduce((s, g) => s + g.total, 0) + aPagar;
         const todos = grupos.flatMap((g) => g.lista);
@@ -2002,12 +2009,12 @@ export default function Relatorios() {
                     ],
                     total,
                     maior ? pctTexto(total, maior.valor) : aPagar > 0 ? pctTexto(total, aPagar) : "—",
-                    maior ? maior.nome : aPagar > 0 ? ROTULO_A_PAGAR : "sem dados"
+                    maior ? maior.nome : aPagar > 0 ? rotuloPendencia : "sem dados"
                 )}
 
                 <Text style={styles.roscaLegenda}>
                     {aPagar > 0
-                        ? "Anel interno: fixas × variáveis × a pagar · anel externo: categorias e a pagar"
+                        ? `Anel interno: fixas × variáveis × ${rotuloPendencia.toLowerCase()} · anel externo: categorias e ${rotuloPendencia.toLowerCase()}`
                         : "Anel interno: fixas × variáveis · anel externo: categorias"}
                 </Text>
 
@@ -2043,15 +2050,15 @@ export default function Relatorios() {
                     </View>
                 ))}
 
-                {/* A pagar: despesas previstas até o fim do mês (ainda não realizadas) */}
+                {/* A pagar / A receber: previstos até o fim do mês (ainda não realizados) */}
                 {aPagar > 0 && (
                     <View style={styles.grupoBloco}>
                         <View style={styles.grupoCabecalho}>
                             <View style={[styles.grupoIcone, { backgroundColor: comAlfa(corDoAPagar, 0.16) }]}>
-                                <Ionicons name={ICONE_A_PAGAR} size={17} color={corDoAPagar} />
+                                <Ionicons name={iconePendencia} size={17} color={corDoAPagar} />
                             </View>
                             <View style={styles.grupoTextos}>
-                                <Text style={[styles.grupoTitulo, { color: corDoAPagar }]}>{ROTULO_A_PAGAR}</Text>
+                                <Text style={[styles.grupoTitulo, { color: corDoAPagar }]}>{rotuloPendencia}</Text>
                                 <Text style={styles.grupoSubtitulo}>
                                     <Text style={[styles.grupoValor, { color: corDoAPagar }]}>{formatarDinheiro(aPagar)}</Text>
                                     {` · ${pctTexto(total, aPagar)} do total`}
@@ -2059,7 +2066,9 @@ export default function Relatorios() {
                             </View>
                         </View>
                         <Text style={styles.aPagarNota}>
-                            Despesas previstas até o fim do mês. Não entram nos gastos já realizados.
+                            {ehGasto
+                                ? "Despesas previstas até o fim do mês. Não entram nos gastos já realizados."
+                                : "Entradas previstas até o fim do mês. Não entram nas entradas já recebidas."}
                         </Text>
                     </View>
                 )}

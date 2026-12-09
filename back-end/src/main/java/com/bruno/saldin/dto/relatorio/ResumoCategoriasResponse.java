@@ -105,4 +105,14 @@ public class ResumoCategoriasResponse {
     }
 
     public BigDecimal getTotalAPagar() { return totalAPagar; }
+
+    // A RECEBER: entradas futuras do mês (de amanhã até o fim). Não fazem parte de totalEntradas.
+    private BigDecimal totalAReceber = BigDecimal.ZERO;
+
+    public ResumoCategoriasResponse comTotalAReceber(BigDecimal totalAReceber) {
+        this.totalAReceber = totalAReceber == null ? BigDecimal.ZERO : totalAReceber;
+        return this;
+    }
+
+    public BigDecimal getTotalAReceber() { return totalAReceber; }
 }

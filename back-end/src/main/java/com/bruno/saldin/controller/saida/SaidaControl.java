@@ -55,6 +55,8 @@ public class SaidaControl {
         ).comValorAPagar(
                 // Cache gravado antes desta versão tem só 8 itens: sem o valor, mostra 0.
                 soma.size() > 8 ? soma.get(8).toPlainString() : "0"
+        ).comValorAInvestir(
+                soma.size() > 9 ? soma.get(9).toPlainString() : "0"
         );
     }
 

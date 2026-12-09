@@ -3,6 +3,8 @@ import BotaoAssistente from '@/components/design/BotaoAssistente';
 import { usePaleta } from '@/components/design/paleta';
 import { FONTE, LARGURA_CONTEUDO } from '@/components/design/tokens';
 import { corAPagar, ICONE_A_PAGAR, ROTULO_A_PAGAR } from '@/components/design/aPagar';
+import { corAReceber, ICONE_A_RECEBER, ROTULO_A_RECEBER } from '@/components/design/aReceber';
+import { corAInvestir, ICONE_A_INVESTIR, ROTULO_A_INVESTIR } from '@/components/design/aInvestir';
 import { useAssistente } from '@/context/AssistenteContext';
 import { useLayout, type TipoLayout } from '@/hooks/use-layout';
 import React, {
@@ -83,6 +85,9 @@ type Movimentacao = {
     origemTaxa: string | null;
     // Despesa com data futura: quem decide é o back-end (o app só exibe)
     aPagar?: boolean;
+    // Entrada / aporte com data futura (também decididos pelo back-end)
+    aReceber?: boolean;
+    aInvestir?: boolean;
 };
 
 type Filtro = "TODAS" | "ENTRADAS" | "GASTOS" | "INVESTIMENTOS";
@@ -821,6 +826,8 @@ export default function Transacoes() {
                 prazoMeses: movimento.prazoMeses ?? null,
                 origemTaxa: movimento.origemTaxa ?? null,
                 aPagar: movimento.aPagar === true,
+                aReceber: movimento.aReceber === true,
+                aInvestir: movimento.aInvestir === true,
             }));
 
             dadosTratados.sort(
@@ -951,10 +958,14 @@ export default function Transacoes() {
         let gastos = 0;
         let investido = 0;
         let aPagar = 0;
+        let aReceber = 0;
+        let aInvestir = 0;
         movimentacoes.forEach((m) => {
             const v = Number(m.valor) || 0;
             if (m.tabela === "entrada") {
-                entradas += v;
+                // Entrada a receber (marcada pelo back-end) não entra nas entradas realizadas
+                if (m.aReceber) aReceber += v;
+                else entradas += v;
                 quantidade.ENTRADAS++;
             } else if (m.tabela === "saida") {
                 // Despesa a pagar (marcada pelo back-end) não entra nos gastos realizados
@@ -962,11 +973,13 @@ export default function Transacoes() {
                 else gastos += v;
                 quantidade.GASTOS++;
             } else if (m.tabela === "investimento") {
-                investido += v;
+                // Aporte a investir (marcado pelo back-end) não entra no investido realizado
+                if (m.aInvestir) aInvestir += v;
+                else investido += v;
             }
             if (m.tabela === "investimento" || m.categoria === RENDIMENTOS_INVESTIMENTOS) quantidade.INVESTIMENTOS++;
         });
-        return { entradas, gastos, investido, aPagar, quantidade };
+        return { entradas, gastos, investido, aPagar, aReceber, aInvestir, quantidade };
     }, [movimentacoes]);
 
     // =====================================================
@@ -1356,25 +1369,34 @@ export default function Transacoes() {
         );
     }
 
+    /** Pendência da movimentação (a pagar / a receber / a investir), decidida pelo back-end. */
+    function pendenciaDe(item: Movimentacao): { rotulo: string; icone: NomeIcone; cor: string } | null {
+        if (item.aPagar) return { rotulo: ROTULO_A_PAGAR, icone: ICONE_A_PAGAR, cor: corAPagar(P.escuro) };
+        if (item.aReceber) return { rotulo: ROTULO_A_RECEBER, icone: ICONE_A_RECEBER, cor: corAReceber(P.escuro) };
+        if (item.aInvestir) return { rotulo: ROTULO_A_INVESTIR, icone: ICONE_A_INVESTIR, cor: corAInvestir(P.escuro) };
+        return null;
+    }
+
     /** Ícone de uma movimentação: categoria na cor do grupo + selo do grupo (ou visual antigo). */
     function iconeMovimentacao(item: Movimentacao, tamanho: number, chave: string) {
-        // A pagar: ícone da categoria em laranja, com o selo do relógio no lugar do selo do grupo
-        if (item.aPagar) {
-            const cor = corAPagar(P.escuro);
+        // Pendência: ícone da categoria na cor da pendência, com o selo dela no lugar do selo do grupo
+        const pendencia = pendenciaDe(item);
+        if (pendencia) {
+            const cor = pendencia.cor;
             if (item.categoria && item.icone) {
                 return (
                     <IconeCategoria
                         icone={item.icone as NomeIcone}
                         cor={cor}
                         tamanho={tamanho}
-                        iconeGrupo={ICONE_A_PAGAR as NomeIcone}
+                        iconeGrupo={pendencia.icone}
                         corFundo={P.superficie}
                     />
                 );
             }
             return (
                 <View style={[estilos.movIcone, { width: tamanho, height: tamanho, borderRadius: tamanho / 2, backgroundColor: comAlfa(cor, 0.14) }]}>
-                    <Ionicons name={ICONE_A_PAGAR} size={Math.round(tamanho * 0.5)} color={cor} />
+                    <Ionicons name={pendencia.icone} size={Math.round(tamanho * 0.5)} color={cor} />
                 </View>
             );
         }
@@ -1402,12 +1424,13 @@ export default function Transacoes() {
     }
 
     const nomeGrupo = (item: Movimentacao) => {
-        if (item.tabela === "investimento") return "Investimento";
+        const pendencia = pendenciaDe(item);
+        if (item.tabela === "investimento") return pendencia ? `Investimento · ${pendencia.rotulo}` : "Investimento";
         const base = item.tabela === "entrada" ? "Entrada" : "Gasto";
         const nome = item.natureza === "FIXA"
             ? `${base} ${item.tabela === "entrada" ? "fixa" : "fixo"}`
             : item.natureza === "VARIAVEL" ? `${base} variável` : base;
-        return item.aPagar ? `${nome} · ${ROTULO_A_PAGAR}` : nome;
+        return pendencia ? `${nome} · ${pendencia.rotulo}` : nome;
     };
 
     /* ───── Renderizadores do modal ───── */
@@ -1656,8 +1679,9 @@ export default function Transacoes() {
     function renderizarMovimentacao(item: Movimentacao, index: number, lista: Movimentacao[]) {
         const ehEntrada = item.tabela === "entrada";
         const ehInvestimento = item.tabela === "investimento";
-        const corValor = item.aPagar
-            ? corAPagar(P.escuro)
+        const pendencia = pendenciaDe(item);
+        const corValor = pendencia
+            ? pendencia.cor
             : ehInvestimento ? P.cores.violet : ehEntrada ? P.verde : P.vermelho;
 
         return (
@@ -1674,8 +1698,8 @@ export default function Transacoes() {
 
                     {/* A data aparece no título do dia; aqui ficam categoria e horário */}
                     <Text style={estilos.movData} numberOfLines={1}>
-                        {item.aPagar && (
-                            <Text style={[estilos.movAPagar, { color: corAPagar(P.escuro) }]}>{ROTULO_A_PAGAR} · </Text>
+                        {pendencia && (
+                            <Text style={[estilos.movAPagar, { color: pendencia.cor }]}>{pendencia.rotulo} · </Text>
                         )}
                         {item.categoriaNome ?? obterNomeTipo(item.tipo)} · {formatarHorario(item.dataRegistro)}
                     </Text>
@@ -1817,27 +1841,38 @@ export default function Transacoes() {
         </View>
     );
 
-    const itensResumo = [
+    type ItemResumo = { rotulo: string; valor: number; cor: string };
+    const itensResumo: ItemResumo[] = [
         { rotulo: "Entradas", valor: resumoMes.entradas, cor: P.verde },
         { rotulo: "Gastos", valor: resumoMes.gastos, cor: P.vermelho },
         { rotulo: "Investido", valor: resumoMes.investido, cor: P.cores.violet },
-        // A pagar só aparece quando o mês tem despesas futuras
+    ];
+    // Pendências: segunda linha, só com as que o mês tem (movimentações futuras)
+    const itensPendencia: ItemResumo[] = [
+        ...(resumoMes.aReceber > 0 ? [{ rotulo: ROTULO_A_RECEBER, valor: resumoMes.aReceber, cor: corAReceber(P.escuro) }] : []),
         ...(resumoMes.aPagar > 0 ? [{ rotulo: ROTULO_A_PAGAR, valor: resumoMes.aPagar, cor: corAPagar(P.escuro) }] : []),
+        ...(resumoMes.aInvestir > 0 ? [{ rotulo: ROTULO_A_INVESTIR, valor: resumoMes.aInvestir, cor: corAInvestir(P.escuro) }] : []),
     ];
 
-    const cartaoResumo = (
-        <Cartao estilos={estilos} style={estilos.resumo}>
-            {itensResumo.map((r, i) => (
-                <View key={r.rotulo} style={[estilos.resumoItem, i > 0 && estilos.resumoDivisor]}>
-                    <View style={estilos.resumoRotuloLinha}>
-                        <View style={[estilos.resumoPonto, { backgroundColor: r.cor }]} />
-                        <Text style={estilos.resumoRotulo} numberOfLines={1}>{r.rotulo}</Text>
-                    </View>
-                    <Text style={estilos.resumoValor} numberOfLines={1} adjustsFontSizeToFit>
-                        <NumeroAnimado valor={r.valor} formatar={formatarMoeda} />
-                    </Text>
+    const linhaResumo = (itens: ItemResumo[]) =>
+        itens.map((r, i) => (
+            <View key={r.rotulo} style={[estilos.resumoItem, i > 0 && estilos.resumoDivisor]}>
+                <View style={estilos.resumoRotuloLinha}>
+                    <View style={[estilos.resumoPonto, { backgroundColor: r.cor }]} />
+                    <Text style={estilos.resumoRotulo} numberOfLines={1}>{r.rotulo}</Text>
                 </View>
-            ))}
+                <Text style={estilos.resumoValor} numberOfLines={1} adjustsFontSizeToFit>
+                    <NumeroAnimado valor={r.valor} formatar={formatarMoeda} />
+                </Text>
+            </View>
+        ));
+
+    const cartaoResumo = (
+        <Cartao estilos={estilos} style={estilos.resumoCartao}>
+            <View style={estilos.resumo}>{linhaResumo(itensResumo)}</View>
+            {itensPendencia.length > 0 && (
+                <View style={[estilos.resumo, estilos.resumoPendencias]}>{linhaResumo(itensPendencia)}</View>
+            )}
         </Cartao>
     );
 
@@ -2349,7 +2384,10 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
         textoMes: { fontFamily: FONTE.semi, fontSize: 14.5, color: P.texto },
 
         /* Resumo do mês */
-        resumo: { flexDirection: "row", paddingVertical: 14, paddingHorizontal: celular ? 12 : 16 },
+        resumoCartao: { paddingVertical: 14, paddingHorizontal: celular ? 12 : 16 },
+        resumo: { flexDirection: "row" },
+        // Linha das pendências (a receber / a pagar / a investir), abaixo dos realizados
+        resumoPendencias: { marginTop: 12, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: P.divisor },
         resumoItem: { flex: 1, minWidth: 0, paddingHorizontal: celular ? 6 : 10 },
         resumoDivisor: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: P.divisor },
         resumoRotuloLinha: { flexDirection: "row", alignItems: "center", gap: 6 },
