@@ -1147,7 +1147,8 @@ export default function HomeScreen() {
               mode="date"
               display="default"
               onChange={selecionarData}
-              maximumDate={new Date()}
+              // Sem limite: escolher um dia futuro mostra como o saldo estará naquele dia
+              // (o back-end soma o realizado até a data e as pendências depois dela).
             />
           )}
         </ScrollView>

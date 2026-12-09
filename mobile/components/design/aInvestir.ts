@@ -20,5 +20,9 @@ export function corAInvestir(escuro: boolean): string {
   return escuro ? '#A78BFA' : '#7C3AED';
 }
 
+/** Explicação mostrada no Novo lançamento. */
+export const EXPLICACAO_A_INVESTIR =
+  'Utilize esta opção para agendar um aporte que ainda vai acontecer. Ele será identificado como A investir e aparecerá separadamente do que já foi investido.';
+
 /** Tom mais claro para o cartão de saldo (fundo azul forte), onde o violeta normal perde contraste. */
 export const COR_A_INVESTIR_DESTAQUE = '#C4B5FD';
