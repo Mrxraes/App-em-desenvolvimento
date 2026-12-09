@@ -483,6 +483,14 @@ export default function HomeScreen() {
   const rendimentosEstimados = Number(rendimentosEstimadosValor) || 0;
   const saldoAtual = entradas - saidas;
   const saldoPositivo = saldoAtual >= 0;
+  // Dia escolhido depois de hoje: o saldo mostrado é uma previsão para aquele dia (só muda o rótulo).
+  const diaEscolhido = new Date(dataReferencia.getFullYear(), dataReferencia.getMonth(), dataReferencia.getDate());
+  const hojeInicio = new Date();
+  hojeInicio.setHours(0, 0, 0, 0);
+  const rotuloSaldo =
+    diaEscolhido.getTime() > hojeInicio.getTime()
+      ? `Saldo previsto em ${dataReferencia.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`
+      : 'Saldo atual';
 
   const semDados = entradas === 0 && saidas === 0;
   // Anel: quanto das entradas foi GASTO (o que foi investido não conta como gasto).
@@ -842,7 +850,7 @@ export default function HomeScreen() {
 
       <View style={styles.saldoTopo}>
         <View style={styles.saldoRotuloLinha}>
-          <Text style={styles.saldoRotulo}>Saldo atual</Text>
+          <Text style={styles.saldoRotulo} numberOfLines={1}>{rotuloSaldo}</Text>
           <Pressable
             onPress={() => setOcultarValores((v) => !v)}
             hitSlop={12}
