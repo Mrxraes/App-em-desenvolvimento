@@ -81,7 +81,7 @@ O plano gratuito permite cerca de 300 e-mails por dia. Com remetente `@gmail.com
 
    Esses valores ficam só na Render. Não vão para o git, nem para o `.env` da raiz (que é da IDE e do Docker local).
 4. **Apply.** O primeiro build (Maven dentro do Docker) leva alguns minutos. Depois, o back-end ainda leva **~2 minutos para subir**: com 0,1 CPU, o Spring é lento para iniciar. É normal, e só acontece em deploy ou reinício.
-5. Anote o endereço do serviço, mostrado no topo da página dele: ex. `https://myfinances-api.onrender.com`.
+5. Anote o endereço do serviço, mostrado no topo da página dele: ex. `https://saldin-api.onrender.com`.
 
 O que já vem configurado pelo `render.yaml`, sem você preencher:
 - **Redis:** a URL do Key Value entra sozinha em `SPRING_DATA_REDIS_URL`.
@@ -130,7 +130,7 @@ Detalhes:
 3. **Environment Variables:**
    - `EXPO_PUBLIC_API_URL` = `https://<servico>.onrender.com` (sem `/api`)
    - `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` = o Client ID web, se for diferente do padrão
-4. **Deploy.** Anote o endereço gerado, ex.: `https://myfinances.vercel.app`.
+4. **Deploy.** Anote o endereço gerado, ex.: `https://saldin-personal.vercel.app`.
 
 As variáveis `EXPO_PUBLIC_*` entram **no build**. Se mudar alguma, faça um *Redeploy*.
 
@@ -143,10 +143,10 @@ As variáveis `EXPO_PUBLIC_*` entram **no build**. Se mudar alguma, faça um *Re
 1. **Na Render** (serviço `myfinances-api` → **Environment**), troque os valores provisórios pelo endereço do Vercel e salve. A Render faz um novo deploy sozinha:
 
    ```
-   FRONTEND_URL_WEB = https://myfinances.vercel.app
-   CORS_ORIGENS     = https://myfinances.vercel.app
+   FRONTEND_URL_WEB = https://saldin-personal.vercel.app
+   CORS_ORIGENS     = https://saldin-personal.vercel.app
    ```
-2. **No Google Cloud, no projeto onde está o login com Google** (APIs e serviços → Credenciais → Client ID web): em *Origens JavaScript autorizadas*, adicione `https://myfinances.vercel.app`. (Isso não exige conta de faturamento.)
+2. **No Google Cloud, no projeto onde está o login com Google** (APIs e serviços → Credenciais → Client ID web): em *Origens JavaScript autorizadas*, adicione `https://saldin-personal.vercel.app`. (Isso não exige conta de faturamento.)
 3. **Teste completo no site:**
    - Criar uma conta e receber o e-mail de confirmação (Brevo).
    - Confirmar pelo link: deve voltar ao site já logado.
@@ -175,8 +175,8 @@ O site atualiza sozinho a cada `git push` na `main`.
 |---|---|---|
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | Render | dados do Neon (com `sslmode=require`) |
 | `BREVO_API_KEY`, `EMAIL_REMETENTE` | Render | chave e remetente verificado no Brevo |
-| `FRONTEND_URL_WEB`, `CORS_ORIGENS` | Render | `https://myfinances.vercel.app` |
-| `EXPO_PUBLIC_API_URL` | Vercel | `https://myfinances-api.onrender.com` |
+| `FRONTEND_URL_WEB`, `CORS_ORIGENS` | Render | `https://saldin-personal.vercel.app` |
+| `EXPO_PUBLIC_API_URL` | Vercel | `https://saldin-api.onrender.com` |
 | As demais (`EMAIL_PROVEDOR`, `IP_CLIENTE_CABECALHO`, `JAVA_TOOL_OPTIONS`...) | `render.yaml` | já preenchidas |
 
 Na IDE nada muda: sem essas variáveis, o back-end usa o Gmail (SMTP), o banco local, os endereços da rede de casa e o keep-alive fica desligado.

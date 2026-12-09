@@ -9,7 +9,7 @@
  */
 
 /** E-mail de contato do responsável. Enquanto não houver um definido, fica o marcador. */
-export const EMAIL_CONTATO = '[e-mail de contato]';
+export const EMAIL_CONTATO = 'seusaldincontato@gmail.com';
 
 export type BlocoLegal =
   | { tipo: 'paragrafo'; texto: string }
