@@ -14,7 +14,7 @@ import com.bruno.saldin.service.comum.Pendencias;
 /**
  * "A investir": aportes com data POSTERIOR a hoje (agendados).
  *
- * Mesma regra de data do "A pagar" (Pendencias): de amanhã até o fim do mês.
+ * Mesma regra de data do "A pagar" (Pendencias): do dia seguinte ao escolhido até o fim do mês.
  * Não entram no total "Investido" do mês; são descontados no "Após pendências".
  */
 @Service
@@ -34,12 +34,12 @@ public class ServiceAInvestir {
         this.relogio = relogio;
     }
 
-    /** Total a investir no mês da data de referência: de amanhã até o fim do mês. */
+    /** Total a investir do dia seguinte ao escolhido até o fim do mês. */
     public BigDecimal totalDoMes(Long idUsuario, LocalDateTime dataReferencia) {
         if (idUsuario == null || dataReferencia == null) {
             return BigDecimal.ZERO;
         }
-        return Pendencias.doMesParaTotais(relogio, dataReferencia)
+        return Pendencias.doMesParaTotais(dataReferencia)
                 .map(p -> repoAInvestir.somarAInvestir(idUsuario, p.inicio(), p.fim()))
                 .map(total -> total == null ? BigDecimal.ZERO : total)
                 .orElse(BigDecimal.ZERO);

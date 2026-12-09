@@ -77,7 +77,7 @@ public String getPorcentagemGastos() {
     return porcentagemGastos;
 }
 
-// A PAGAR: despesas futuras do mês (de amanhã até o fim do mês). Não fazem parte dos gastos.
+// A PAGAR: despesas futuras do mês (do dia seguinte ao escolhido até o fim do mês). Não fazem parte dos gastos.
 private String valorAPagar = "0";
 
 public SaidaResponse comValorAPagar(String valorAPagar) {
@@ -89,7 +89,7 @@ public String getValorAPagar() {
     return valorAPagar;
 }
 
-// A INVESTIR: aportes futuros do mês (de amanhã até o fim do mês). Não fazem parte do investido.
+// A INVESTIR: aportes futuros do mês (do dia seguinte ao escolhido até o fim do mês). Não fazem parte do investido.
 private String valorAInvestir = "0";
 
 public SaidaResponse comValorAInvestir(String valorAInvestir) {

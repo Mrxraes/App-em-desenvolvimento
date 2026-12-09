@@ -48,7 +48,7 @@ class ServiceAPagarTest {
     }
 
     @Test
-    void totalDoMesVaiDeAmanhaAteOFimDoMes() {
+    void totalDoMesVaiDoDiaSeguinteAoEscolhidoAteOFimDoMes() {
         SaidaAPagarRepository repo = mock(SaidaAPagarRepository.class);
         when(repo.somarAPagar(eq(USUARIO), any(), any())).thenReturn(new BigDecimal("350.00"));
         ServiceAPagar service = new ServiceAPagar(repo, em("2026-12-08T17:00:00Z"));
@@ -57,8 +57,31 @@ class ServiceAPagarTest {
 
         assertEquals(new BigDecimal("350.00"), total);
         verify(repo).somarAPagar(USUARIO,
-                LocalDateTime.of(2026, 12, 9, 3, 0),   // amanhã (Brasil) em UTC
+                LocalDateTime.of(2026, 12, 9, 0, 0),   // logo depois do dia escolhido (fim dos gastos realizados)
                 LocalDateTime.of(2027, 1, 1, 0, 0));   // fim do mês
+    }
+
+    @Test
+    void diaAnteriorAHojeNaoDeixaNadaNoLimbo() {
+        // Hoje é 8/12, mas a pessoa escolheu 1/12: tudo de 2/12 em diante é "a pagar".
+        SaidaAPagarRepository repo = mock(SaidaAPagarRepository.class);
+        when(repo.somarAPagar(eq(USUARIO), any(), any())).thenReturn(BigDecimal.TEN);
+        ServiceAPagar service = new ServiceAPagar(repo, em("2026-12-08T17:00:00Z"));
+
+        service.totalDoMes(USUARIO, LocalDateTime.of(2026, 12, 1, 15, 0));
+
+        verify(repo).somarAPagar(USUARIO, LocalDateTime.of(2026, 12, 2, 0, 0), LocalDateTime.of(2027, 1, 1, 0, 0));
+    }
+
+    @Test
+    void diaFuturoComecaDepoisDele() {
+        SaidaAPagarRepository repo = mock(SaidaAPagarRepository.class);
+        when(repo.somarAPagar(eq(USUARIO), any(), any())).thenReturn(BigDecimal.TEN);
+        ServiceAPagar service = new ServiceAPagar(repo, em("2026-12-08T17:00:00Z"));
+
+        service.totalDoMes(USUARIO, LocalDateTime.of(2026, 12, 20, 15, 0));
+
+        verify(repo).somarAPagar(USUARIO, LocalDateTime.of(2026, 12, 21, 0, 0), LocalDateTime.of(2027, 1, 1, 0, 0));
     }
 
     @Test
@@ -77,21 +100,24 @@ class ServiceAPagarTest {
     }
 
     @Test
-    void mesPassadoNaoTemNadaAPagar() {
+    void diaNoMeioDeUmMesPassadoMostraORestoDaqueleMes() {
         SaidaAPagarRepository repo = mock(SaidaAPagarRepository.class);
+        when(repo.somarAPagar(eq(USUARIO), any(), any())).thenReturn(BigDecimal.TEN);
         ServiceAPagar service = new ServiceAPagar(repo, em("2026-12-08T17:00:00Z"));
 
-        assertEquals(BigDecimal.ZERO, service.totalDoMes(USUARIO, LocalDateTime.of(2026, 11, 15, 12, 0)));
-        verify(repo, never()).somarAPagar(any(), any(), any());
+        service.totalDoMes(USUARIO, LocalDateTime.of(2026, 11, 15, 12, 0));
+
+        verify(repo).somarAPagar(USUARIO, LocalDateTime.of(2026, 11, 16, 0, 0), LocalDateTime.of(2026, 12, 1, 0, 0));
     }
 
     @Test
     void ultimoDiaDoMesNaoTemNadaAPagarNoMesmoMes() {
-        // 31/12 às 14h no Brasil: amanhã já é janeiro.
+        // 31/12 escolhido: o dia seguinte já é janeiro.
         SaidaAPagarRepository repo = mock(SaidaAPagarRepository.class);
-        ServiceAPagar service = new ServiceAPagar(repo, em("2026-12-31T17:00:00Z"));
+        ServiceAPagar service = new ServiceAPagar(repo, em("2026-12-08T17:00:00Z"));
 
         assertEquals(BigDecimal.ZERO, service.totalDoMes(USUARIO, LocalDateTime.of(2026, 12, 31, 17, 0)));
+        verify(repo, never()).somarAPagar(any(), any(), any());
     }
 
     @Test

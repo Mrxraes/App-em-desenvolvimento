@@ -22,7 +22,7 @@ import com.bruno.saldin.service.investimento.InvestimentoService;
 /**
  * "A receber": entradas com data POSTERIOR a hoje.
  *
- * Mesma regra de data do "A pagar" (Pendencias): de amanhã até o fim do mês.
+ * Mesma regra de data do "A pagar" (Pendencias): do dia seguinte ao escolhido até o fim do mês.
  * Entra no "Após pendências" da tela Início.
  *
  * Também calcula a ESTIMATIVA de rendimentos do resto do mês. Ela é só
@@ -50,12 +50,12 @@ public class ServiceAReceber {
         this.relogio = relogio;
     }
 
-    /** Total a receber no mês da data de referência: de amanhã até o fim do mês. */
+    /** Total a receber do dia seguinte ao escolhido até o fim do mês. */
     public BigDecimal totalDoMes(Long idUsuario, LocalDateTime dataReferencia) {
         if (idUsuario == null || dataReferencia == null) {
             return BigDecimal.ZERO;
         }
-        return Pendencias.doMesParaTotais(relogio, dataReferencia)
+        return Pendencias.doMesParaTotais(dataReferencia)
                 .map(p -> repoAReceber.somarAReceber(idUsuario, p.inicio(), p.fim()))
                 .map(total -> total == null ? BigDecimal.ZERO : total)
                 .orElse(BigDecimal.ZERO);
@@ -72,19 +72,19 @@ public class ServiceAReceber {
     }
 
     /**
-     * Estimativa do que os investimentos ainda vão render no mês (de amanhã até o fim).
+     * Estimativa do que os investimentos ainda vão render no mês (do dia seguinte ao escolhido até o fim).
      *
      * Para cada aporte feito antes desse período:
      *   rendimento = valor × ((1 + taxa mensal)^(fração do mês) − 1)
      * A fração é o tempo que falta no mês dividido pelo mês inteiro. Se o prazo do
      * aporte acabar antes do fim do mês, conta só até o fim do prazo.
-     * Aportes sem taxa ficam de fora. Meses passados → zero.
+     * Aportes sem taxa ficam de fora. Último dia do mês → zero.
      */
     public BigDecimal rendimentosEstimadosDoMes(Long idUsuario, LocalDateTime dataReferencia) {
         if (idUsuario == null || dataReferencia == null) {
             return BigDecimal.ZERO;
         }
-        return Pendencias.doMesParaTotais(relogio, dataReferencia)
+        return Pendencias.doMesParaTotais(dataReferencia)
                 .map(p -> estimar(repoInvestimentos.aportesAntesDe(idUsuario, p.inicio()), p))
                 .orElse(BigDecimal.ZERO);
     }

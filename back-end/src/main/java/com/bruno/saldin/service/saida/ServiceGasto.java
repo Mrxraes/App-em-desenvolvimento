@@ -54,8 +54,8 @@ public class ServiceGasto {
      *   5 = total de GASTOS (sem investimentos)
      *   6 = total INVESTIDO
      *   7 = % dos GASTOS em relação ao mês anterior inteiro
-     *   8 = A PAGAR: despesas de amanhã até o fim do mês (ServiceAPagar; não entram nos gastos)
-     *   9 = A INVESTIR: aportes de amanhã até o fim do mês (ServiceAInvestir; não entram no investido)
+     *   8 = A PAGAR: despesas do dia seguinte até o fim do mês (ServiceAPagar; não entram nos gastos)
+     *   9 = A INVESTIR: aportes do dia seguinte até o fim do mês (ServiceAInvestir; não entram no investido)
      */
     public List<BigDecimal> gastoTotal(String token, LocalDateTime data) {
 

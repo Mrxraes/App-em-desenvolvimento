@@ -10,8 +10,9 @@ import java.util.Optional;
 /**
  * Regra de data comum a "A pagar", "A receber" e "A investir".
  *
- *   - hoje e dias anteriores = realizado;
- *   - de amanhã em diante    = pendência.
+ * Totais (Início, Relatórios): o limite é o DIA ESCOLHIDO na tela
+ * (realizado até ele, pendente depois dele).
+ * Lista de Transações: o limite é HOJE de verdade (de amanhã em diante = pendência).
  *
  * Fuso: "hoje" é o dia no Brasil (America/Sao_Paulo). As datas chegam do app em UTC
  * e são gravadas assim, então o começo de amanhã no Brasil é convertido para UTC
@@ -34,17 +35,18 @@ public final class Pendencias {
     }
 
     /**
-     * Período das pendências usado nos TOTAIS do mês da data de referência.
+     * Período das pendências usado nos TOTAIS (Início e Relatórios), a partir do DIA ESCOLHIDO:
      *
-     * Começa no maior entre "amanhã" e o fim do período dos valores realizados
-     * (Periodo.doMesAte). Assim nada entra nas duas somas, mesmo no fim da noite,
-     * quando a data enviada pelo app (UTC) já é o dia seguinte.
-     * Meses passados: vazio.
+     *   - realizado = do dia 1 até o dia escolhido (Periodo.doMesAte);
+     *   - pendente  = do dia seguinte ao escolhido até o fim do mês.
+     *
+     * As duas faixas se encostam: nada fica de fora ("limbo") e nada é contado duas vezes,
+     * seja o dia escolhido hoje, um dia passado ou um dia futuro.
+     * Último dia do mês: vazio.
      */
-    public static Optional<Periodo> doMesParaTotais(Clock relogio, LocalDateTime dataReferencia) {
+    public static Optional<Periodo> doMesParaTotais(LocalDateTime dataReferencia) {
         LocalDateTime fimDoMes = inicioDoMes(dataReferencia).plusMonths(1);
-        LocalDateTime fimRealizado = Periodo.doMesAte(dataReferencia).fim();
-        LocalDateTime inicio = maior(inicioDeAmanhaUtc(relogio), fimRealizado);
+        LocalDateTime inicio = Periodo.doMesAte(dataReferencia).fim();
         return inicio.isBefore(fimDoMes) ? Optional.of(new Periodo(inicio, fimDoMes)) : Optional.empty();
     }
 

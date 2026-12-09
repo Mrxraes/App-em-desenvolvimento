@@ -52,7 +52,7 @@ public class ServiceEntrada {
     //   2 = rendimentos de investimentos
     //   3 = total
     //   4 = % em relação ao mês anterior inteiro
-    //   5 = A RECEBER: entradas de amanhã até o fim do mês (ServiceAReceber; não entram no total)
+    //   5 = A RECEBER: entradas do dia seguinte até o fim do mês (ServiceAReceber; não entram no total)
     //   6 = estimativa de rendimentos do resto do mês (só informativa)
     // =====================================================
 

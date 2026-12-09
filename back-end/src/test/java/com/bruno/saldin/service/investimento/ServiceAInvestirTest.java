@@ -29,11 +29,18 @@ class ServiceAInvestirTest {
     private final ServiceAInvestir service = new ServiceAInvestir(repo, HOJE);
 
     @Test
-    void totalDoMesVaiDeAmanhaAteOFimDoMes() {
+    void totalDoMesVaiDoDiaSeguinteAoEscolhidoAteOFimDoMes() {
         when(repo.somarAInvestir(eq(USUARIO), any(), any())).thenReturn(new BigDecimal("500.00"));
 
         assertEquals(new BigDecimal("500.00"), service.totalDoMes(USUARIO, LocalDateTime.of(2026, 12, 8, 17, 0)));
-        verify(repo).somarAInvestir(USUARIO, LocalDateTime.of(2026, 12, 9, 3, 0), LocalDateTime.of(2027, 1, 1, 0, 0));
+        verify(repo).somarAInvestir(USUARIO, LocalDateTime.of(2026, 12, 9, 0, 0), LocalDateTime.of(2027, 1, 1, 0, 0));
+    }
+
+    @Test
+    void diaAnteriorAHojeNaoDeixaNadaNoLimbo() {
+        // Hoje é 8/12, mas a pessoa escolheu 1/12: os aportes de 2/12 em diante são "a investir".
+        service.totalDoMes(USUARIO, LocalDateTime.of(2026, 12, 1, 15, 0));
+        verify(repo).somarAInvestir(USUARIO, LocalDateTime.of(2026, 12, 2, 0, 0), LocalDateTime.of(2027, 1, 1, 0, 0));
     }
 
     @Test
@@ -49,8 +56,8 @@ class ServiceAInvestirTest {
     }
 
     @Test
-    void mesPassadoNaoTemNadaAInvestir() {
-        assertEquals(BigDecimal.ZERO, service.totalDoMes(USUARIO, LocalDateTime.of(2026, 11, 15, 12, 0)));
+    void ultimoDiaDoMesNaoTemNadaAInvestir() {
+        assertEquals(BigDecimal.ZERO, service.totalDoMes(USUARIO, LocalDateTime.of(2026, 12, 31, 12, 0)));
         verify(repo, never()).somarAInvestir(any(), any(), any());
     }
 

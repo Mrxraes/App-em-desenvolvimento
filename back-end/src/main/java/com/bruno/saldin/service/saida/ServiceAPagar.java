@@ -13,14 +13,13 @@ import com.bruno.saldin.repository.saida.SaidaAPagarRepository;
 import com.bruno.saldin.service.comum.Pendencias;
 
 /**
- * "A pagar": despesas com data POSTERIOR a hoje.
+ * "A pagar": despesas com data POSTERIOR ao dia de referência.
  *
  * Regra (toda no back-end; o app só exibe):
- *   - hoje e dias anteriores = gasto realizado;
- *   - de amanhã em diante    = a pagar.
+ *   - totais (Início, Relatórios): até o dia escolhido = gasto realizado; depois dele = a pagar;
+ *   - lista de Transações: até hoje = realizado; de amanhã em diante = a pagar.
  *
- * A regra de data (fuso do Brasil, UTC no banco) fica em Pendencias,
- * a mesma usada por "A receber" e "A investir".
+ * A regra de data fica em Pendencias, a mesma usada por "A receber" e "A investir".
  */
 @Service
 public class ServiceAPagar {
@@ -47,14 +46,14 @@ public class ServiceAPagar {
     }
 
     /**
-     * Total a pagar no mês da data de referência: de amanhã até o fim do mês.
-     * Nunca soma o que já está nos gastos realizados; meses passados → zero.
+     * Total a pagar do dia seguinte ao escolhido até o fim do mês.
+     * Nunca soma o que já está nos gastos realizados (Pendencias).
      */
     public BigDecimal totalDoMes(Long idUsuario, LocalDateTime dataReferencia) {
         if (idUsuario == null || dataReferencia == null) {
             return BigDecimal.ZERO;
         }
-        return Pendencias.doMesParaTotais(relogio, dataReferencia)
+        return Pendencias.doMesParaTotais(dataReferencia)
                 .map(p -> repoAPagar.somarAPagar(idUsuario, p.inicio(), p.fim()))
                 .map(total -> total == null ? BigDecimal.ZERO : total)
                 .orElse(BigDecimal.ZERO);

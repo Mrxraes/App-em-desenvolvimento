@@ -96,7 +96,7 @@ public class ResumoCategoriasResponse {
     public List<Desempenho> getDesempenhoMes() { return desempenhoMes; }
     public List<Desempenho> getDesempenhoTotal() { return desempenhoTotal; }
 
-    // A PAGAR: despesas futuras do mês (de amanhã até o fim). Não fazem parte de totalGastos.
+    // A PAGAR: despesas futuras do mês (do dia seguinte ao escolhido até o fim). Não fazem parte de totalGastos.
     private BigDecimal totalAPagar = BigDecimal.ZERO;
 
     public ResumoCategoriasResponse comTotalAPagar(BigDecimal totalAPagar) {
@@ -106,7 +106,7 @@ public class ResumoCategoriasResponse {
 
     public BigDecimal getTotalAPagar() { return totalAPagar; }
 
-    // A RECEBER: entradas futuras do mês (de amanhã até o fim). Não fazem parte de totalEntradas.
+    // A RECEBER: entradas futuras do mês (do dia seguinte ao escolhido até o fim). Não fazem parte de totalEntradas.
     private BigDecimal totalAReceber = BigDecimal.ZERO;
 
     public ResumoCategoriasResponse comTotalAReceber(BigDecimal totalAReceber) {

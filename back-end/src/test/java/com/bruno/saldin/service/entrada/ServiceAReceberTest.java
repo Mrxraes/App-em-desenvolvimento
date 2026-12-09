@@ -34,7 +34,10 @@ class ServiceAReceberTest {
     // 8/12/2026 às 14h no Brasil → amanhã começa 9/12 03:00 UTC
     private static final Clock HOJE = Clock.fixed(Instant.parse("2026-12-08T17:00:00Z"), ZoneOffset.UTC);
     private static final LocalDateTime REFERENCIA = LocalDateTime.of(2026, 12, 8, 17, 0);
+    // Lista de Transações: a partir de amanhã de verdade (9/12 00:00 no Brasil = 03:00 UTC)
     private static final LocalDateTime AMANHA_UTC = LocalDateTime.of(2026, 12, 9, 3, 0);
+    // Totais: logo depois do dia escolhido (REFERENCIA = 8/12)
+    private static final LocalDateTime DEPOIS_DO_DIA = LocalDateTime.of(2026, 12, 9, 0, 0);
     private static final LocalDateTime FIM_DO_MES = LocalDateTime.of(2027, 1, 1, 0, 0);
 
     private final EntradaAReceberRepository repoEntradas = mock(EntradaAReceberRepository.class);
@@ -47,17 +50,25 @@ class ServiceAReceberTest {
     }
 
     @Test
-    void totalDoMesVaiDeAmanhaAteOFimDoMes() {
+    void totalDoMesVaiDoDiaSeguinteAoEscolhidoAteOFimDoMes() {
         when(repoEntradas.somarAReceber(eq(USUARIO), any(), any())).thenReturn(new BigDecimal("1200.00"));
 
         assertEquals(new BigDecimal("1200.00"), service.totalDoMes(USUARIO, REFERENCIA));
-        verify(repoEntradas).somarAReceber(USUARIO, AMANHA_UTC, FIM_DO_MES);
+        verify(repoEntradas).somarAReceber(USUARIO, DEPOIS_DO_DIA, FIM_DO_MES);
     }
 
     @Test
-    void mesPassadoNaoTemNadaAReceber() {
-        assertEquals(BigDecimal.ZERO, service.totalDoMes(USUARIO, LocalDateTime.of(2026, 11, 15, 12, 0)));
-        assertEquals(BigDecimal.ZERO, service.rendimentosEstimadosDoMes(USUARIO, LocalDateTime.of(2026, 11, 15, 12, 0)));
+    void diaAnteriorAHojeNaoDeixaNadaNoLimbo() {
+        // Hoje é 8/12, mas a pessoa escolheu 1/12: tudo de 2/12 em diante é "a receber".
+        service.totalDoMes(USUARIO, LocalDateTime.of(2026, 12, 1, 15, 0));
+        verify(repoEntradas).somarAReceber(USUARIO, LocalDateTime.of(2026, 12, 2, 0, 0), FIM_DO_MES);
+    }
+
+    @Test
+    void ultimoDiaDoMesNaoTemNadaAReceber() {
+        LocalDateTime ultimoDia = LocalDateTime.of(2026, 12, 31, 15, 0);
+        assertEquals(BigDecimal.ZERO, service.totalDoMes(USUARIO, ultimoDia));
+        assertEquals(BigDecimal.ZERO, service.rendimentosEstimadosDoMes(USUARIO, ultimoDia));
         verify(repoEntradas, never()).somarAReceber(any(), any(), any());
         verify(repoInvestimentos, never()).aportesAntesDe(any(), any());
     }
@@ -81,29 +92,29 @@ class ServiceAReceberTest {
 
     @Test
     void estimativaUsaATaxaMensalNoQueFaltaDoMes() {
-        when(repoInvestimentos.aportesAntesDe(USUARIO, AMANHA_UTC)).thenReturn(List.of(
+        when(repoInvestimentos.aportesAntesDe(USUARIO, DEPOIS_DO_DIA)).thenReturn(List.of(
                 aporte("1000.00", LocalDateTime.of(2026, 10, 1, 12, 0), "1", "MES", null)));
 
-        // Falta: 9/12 03:00 → 1/1 00:00 = 549 h de um mês de 744 h
-        double esperado = 1000 * (Math.pow(1.01, 549.0 / 744.0) - 1);
+        // Falta: 9/12 00:00 → 1/1 00:00 = 552 h de um mês de 744 h
+        double esperado = 1000 * (Math.pow(1.01, 552.0 / 744.0) - 1);
         assertEquals(BigDecimal.valueOf(esperado).setScale(2, RoundingMode.HALF_EVEN),
                 service.rendimentosEstimadosDoMes(USUARIO, REFERENCIA));
     }
 
     @Test
     void estimativaConverteTaxaAnualEmMensal() {
-        when(repoInvestimentos.aportesAntesDe(USUARIO, AMANHA_UTC)).thenReturn(List.of(
+        when(repoInvestimentos.aportesAntesDe(USUARIO, DEPOIS_DO_DIA)).thenReturn(List.of(
                 aporte("1000.00", LocalDateTime.of(2026, 10, 1, 12, 0), "12", "ANO", null)));
 
         double mensal = Math.pow(1.12, 1.0 / 12.0) - 1;
-        double esperado = 1000 * (Math.pow(1 + mensal, 549.0 / 744.0) - 1);
+        double esperado = 1000 * (Math.pow(1 + mensal, 552.0 / 744.0) - 1);
         assertEquals(BigDecimal.valueOf(esperado).setScale(2, RoundingMode.HALF_EVEN),
                 service.rendimentosEstimadosDoMes(USUARIO, REFERENCIA));
     }
 
     @Test
     void estimativaIgnoraAporteSemTaxaEComPrazoEncerrado() {
-        when(repoInvestimentos.aportesAntesDe(USUARIO, AMANHA_UTC)).thenReturn(List.of(
+        when(repoInvestimentos.aportesAntesDe(USUARIO, DEPOIS_DO_DIA)).thenReturn(List.of(
                 aporte("1000.00", LocalDateTime.of(2026, 10, 1, 12, 0), null, null, null),
                 // 2 meses a partir de 1/10 → terminou em 1/12
                 aporte("5000.00", LocalDateTime.of(2026, 10, 1, 12, 0), "1", "MES", 2)));
@@ -113,11 +124,11 @@ class ServiceAReceberTest {
 
     @Test
     void estimativaContaSoAteOFimDoPrazo() {
-        // 1 mês a partir de 15/11 12:00 → termina 15/12 12:00 (153 h depois de amanhã 03:00)
-        when(repoInvestimentos.aportesAntesDe(USUARIO, AMANHA_UTC)).thenReturn(List.of(
+        // 1 mês a partir de 15/11 12:00 → termina 15/12 12:00 (156 h depois de 9/12 00:00)
+        when(repoInvestimentos.aportesAntesDe(USUARIO, DEPOIS_DO_DIA)).thenReturn(List.of(
                 aporte("1000.00", LocalDateTime.of(2026, 11, 15, 12, 0), "1", "MES", 1)));
 
-        double esperado = 1000 * (Math.pow(1.01, 153.0 / 744.0) - 1);
+        double esperado = 1000 * (Math.pow(1.01, 156.0 / 744.0) - 1);
         assertEquals(BigDecimal.valueOf(esperado).setScale(2, RoundingMode.HALF_EVEN),
                 service.rendimentosEstimadosDoMes(USUARIO, REFERENCIA));
     }
