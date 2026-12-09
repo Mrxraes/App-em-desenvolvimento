@@ -31,6 +31,7 @@ import { useFonts } from '@expo-google-fonts/poppins';
 
 import { useTheme } from '@/context/ThemeContext';
 import LayoutAuth from '@/components/design/LayoutAuth';
+import DocumentosLegais, { type AbaLegal } from '@/components/DocumentosLegais';
 import type { Tema } from '@/context/ThemeContext';
 
 
@@ -526,6 +527,8 @@ export default function Cadastro() {
     // Cadastro em andamento: trava o botão (evita cadastros/requisições repetidas).
     // O ref barra toques rápidos que chegam antes de o estado atualizar a tela.
     const [cadastrando, setCadastrando] = useState(false);
+    // Pop-up com a política ou os termos (null = fechado)
+    const [documentoLegal, setDocumentoLegal] = useState<AbaLegal | null>(null);
     const cadastrandoRef = useRef(false);
 
 
@@ -954,6 +957,27 @@ export default function Cadastro() {
 
                         </Pressable>
 
+                        {/* Aceite: abre a política e os termos num pop-up, sem sair do cadastro */}
+                        <Text style={estilos.aceite}>
+                            Ao criar sua conta, você concorda com os{' '}
+                            <Text
+                                style={estilos.aceiteLink}
+                                onPress={() => setDocumentoLegal('termos')}
+                                accessibilityRole="link"
+                            >
+                                Termos de uso
+                            </Text>{' '}
+                            e a{' '}
+                            <Text
+                                style={estilos.aceiteLink}
+                                onPress={() => setDocumentoLegal('privacidade')}
+                                accessibilityRole="link"
+                            >
+                                Política de privacidade
+                            </Text>
+                            .
+                        </Text>
+
 
                         {/* ==================================================
                             VOLTAR PARA LOGIN
@@ -986,6 +1010,13 @@ export default function Cadastro() {
                 </ScrollView>
 
             </KeyboardAvoidingView>
+
+            <DocumentosLegais
+                visivel={documentoLegal !== null}
+                abaInicial={documentoLegal ?? 'privacidade'}
+                aoFechar={() => setDocumentoLegal(null)}
+                P={P}
+            />
 
         </View>
 
@@ -1195,6 +1226,21 @@ function criarEstilos(P: Paleta) {
         // ====================================================
         // LOGIN
         // ====================================================
+
+        aceite: {
+            marginTop: 14,
+            textAlign: 'center',
+            color: P.textoSuave,
+            fontFamily: 'PlusJakartaMedium',
+            fontSize: 12,
+            lineHeight: 18,
+        },
+
+        aceiteLink: {
+            color: P.primaria,
+            fontFamily: 'PlusJakartaBold',
+            textDecorationLine: 'underline',
+        },
 
         loginContainer: {
             width: '100%',

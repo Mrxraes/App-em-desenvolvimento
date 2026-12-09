@@ -22,6 +22,7 @@ import {
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import BotaoAssistente from '@/components/design/BotaoAssistente';
+import DocumentosLegais from '@/components/DocumentosLegais';
 import { usePaleta } from '@/components/design/paleta';
 import { FONTE, LARGURA_CONTEUDO } from '@/components/design/tokens';
 import { useAssistente } from '@/context/AssistenteContext';
@@ -512,6 +513,7 @@ export default function Configuracoes() {
 
     // Pop-ups informativos.
     const [modalSobre, setModalSobre] = useState(false);
+    const [modalLegal, setModalLegal] = useState(false);
     const { height: alturaTela } = useWindowDimensions();
     const [abaSobre, setAbaSobre] = useState<'geral' | 'investimentos'>('geral');
     const [modalSair, setModalSair] = useState(false);
@@ -788,6 +790,7 @@ export default function Configuracoes() {
     const corAparencia = P.colorido ? P.cores.pink : P.primaria;
     const corSobre = P.colorido ? P.cores.cyan : P.primaria;
     const corVersao = P.colorido ? P.cores.emerald : P.primaria;
+    const corPrivacidade = P.colorido ? P.cores.violet : P.primaria;
     const corSeguranca = P.colorido ? P.cores.amber : P.primaria;
 
     //////////////////
@@ -936,6 +939,17 @@ export default function Configuracoes() {
                     titulo="Sobre o Saldin"
                     descricao="Informações sobre o aplicativo."
                     onPress={abrirSobre}
+                    P={P}
+                    estilos={styles}
+                />
+
+                <ItemConfiguracao
+                    id="privacidade"
+                    icone="shield-checkmark-outline"
+                    cor={corPrivacidade}
+                    titulo="Privacidade e termos"
+                    descricao="Política de privacidade e termos de uso."
+                    onPress={() => setModalLegal(true)}
                     P={P}
                     estilos={styles}
                 />
@@ -1255,6 +1269,9 @@ export default function Configuracoes() {
                     </View>
                 </TouchableOpacity>
             </Modal>
+
+            {/* POP-UP: PRIVACIDADE E TERMOS */}
+            <DocumentosLegais visivel={modalLegal} aoFechar={() => setModalLegal(false)} P={P} />
 
             {/* POP-UP: SAIR DA CONTA */}
 

@@ -5,6 +5,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 
+import DocumentosLegais from '@/components/DocumentosLegais';
 import { useDesktop } from '@/hooks/use-desktop';
 import { ComponentProps, ComponentRef, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -221,6 +222,7 @@ export default function ChatFinanceiro({
   const [mensagens, setMensagens] = useState<Mensagem[]>([MENSAGEM_INICIAL]);
   const [texto, setTexto] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [privacidadeAberta, setPrivacidadeAberta] = useState(false);
 
   // Assunto que o bot está esperando (ex.: META pedindo "5000 em 10 meses").
   const [aguardando, setAguardando] = useState<string | null>(null);
@@ -504,6 +506,14 @@ export default function ChatFinanceiro({
             )}
           </ScrollView>
 
+          {/* Transparência: perguntas escritas vão para a IA do Google */}
+          <Text style={estilos.avisoIa}>
+            Perguntas escritas são respondidas por IA (Google Gemini) e podem conter erros.{' '}
+            <Text style={estilos.avisoIaLink} onPress={() => setPrivacidadeAberta(true)} accessibilityRole="link">
+              Saiba mais
+            </Text>
+          </Text>
+
           {/* ───── CAMPO DE MENSAGEM ───── */}
           <View style={estilos.rodape}>
             <View style={estilos.campo}>
@@ -544,6 +554,9 @@ export default function ChatFinanceiro({
         </KeyboardAvoidingView>
       </View>
       </View>
+
+      {/* Dentro do Modal do chat: abre por cima dele */}
+      <DocumentosLegais visivel={privacidadeAberta} aoFechar={() => setPrivacidadeAberta(false)} P={P} />
     </Modal>
   );
 }
@@ -650,6 +663,18 @@ function criarEstilos(P: PaletaChat) {
     },
     negritoUsuario: { fontFamily: 'PlusJakartaBold' },
     textoDigitando: { fontFamily: 'PlusJakartaMedium', fontSize: 13, color: P.textoSuave },
+
+    /* Aviso da IA, acima do campo de mensagem */
+    avisoIa: {
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      textAlign: 'center',
+      fontFamily: 'PlusJakartaMedium',
+      fontSize: 11,
+      lineHeight: 15,
+      color: P.textoFraco,
+    },
+    avisoIaLink: { fontFamily: 'PlusJakartaBold', color: P.colorido ? P.cores.violet : P.primaria, textDecorationLine: 'underline' },
 
     /* Sugestões */
     sugestoes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, maxWidth: '100%' },
