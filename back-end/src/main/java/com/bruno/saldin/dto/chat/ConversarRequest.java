@@ -1,6 +1,7 @@
 package com.bruno.saldin.dto.chat;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public class ConversarRequest {
 
@@ -48,5 +49,16 @@ public class ConversarRequest {
 
     public void setMensagem(String mensagem) {
         this.mensagem = mensagem;
+    }
+
+    // Últimas mensagens da conversa (o app manda as mais recentes; o servidor usa até 10)
+    private List<MensagemHistorico> historico;
+
+    public List<MensagemHistorico> getHistorico() {
+        return historico;
+    }
+
+    public void setHistorico(List<MensagemHistorico> historico) {
+        this.historico = historico;
     }
 }

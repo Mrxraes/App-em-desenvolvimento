@@ -18,12 +18,19 @@ import com.bruno.saldin.dto.chat.SugestaoChat;
 import com.bruno.saldin.dto.movimentacoes.TodasMovimentacoesResponse;
 import com.bruno.saldin.repository.autenticacao.TokenLoginRepository;
 import com.bruno.saldin.repository.usuario.UsuarioRepository;
+import com.bruno.saldin.service.chat.ia.AssistenteIaService;
 import com.bruno.saldin.service.movimentacoes.MovimentacoesService;
 
 
 /**
- * Chatbot de educação financeira baseado em regras (sem IA externa).
- * Nenhum dado do usuário sai do servidor.
+ * Chat de educação financeira.
+ *
+ * • Botões de sugestão (intenção informada pelo app): respostas prontas, por regras,
+ *   calculadas aqui — nenhum dado sai do servidor.
+ * • Perguntas escritas: respondidas pelo Gemini (AssistenteIaService), que recebe um
+ *   resumo financeiro SEM dados pessoais (sem nome, e-mail ou CPF).
+ * • Se o Gemini não puder responder (sem chave, limite do dia ou fora do ar), as regras
+ *   respondem: a pessoa nunca fica sem resposta.
  */
 @Service
 public class ConversarService {
@@ -40,7 +47,7 @@ public class ConversarService {
     // ---------------------------------------------------------
     // LIMITES DE VALIDAÇÃO
     // ---------------------------------------------------------
-    private static final int TAMANHO_MAXIMO_MENSAGEM = 300;
+    private static final int TAMANHO_MAXIMO_MENSAGEM = 500;
     private static final BigDecimal VALOR_MAXIMO = new BigDecimal("1000000000");
     private static final int PRAZO_MAXIMO_MESES = 600;
 
@@ -94,15 +101,18 @@ public class ConversarService {
     private final TokenLoginRepository tokenLoginRepositorio;
     private final UsuarioRepository usuarioRepositorio;
     private final MovimentacoesService movimentacoesService;
+    private final AssistenteIaService assistenteIa;
 
     public ConversarService(
             TokenLoginRepository tokenLoginRepositorio,
             UsuarioRepository usuarioRepositorio,
-            MovimentacoesService movimentacoesService
+            MovimentacoesService movimentacoesService,
+            AssistenteIaService assistenteIa
     ) {
         this.tokenLoginRepositorio = tokenLoginRepositorio;
         this.usuarioRepositorio = usuarioRepositorio;
         this.movimentacoesService = movimentacoesService;
+        this.assistenteIa = assistenteIa;
     }
 
     // =========================================================
@@ -130,11 +140,57 @@ public class ConversarService {
         String mensagem = limparMensagem(request.getMensagem());
         Intencao intencao = definirIntencao(request.getIntencao(), mensagem);
 
+        // Pergunta escrita (não é botão nem resposta a uma pergunta do bot): tenta a IA primeiro
+        AssistenteIaService.Situacao situacaoIa = null;
+        if (vaiParaIa(request, mensagem, intencao)) {
+            try {
+                AssistenteIaService.Resultado ia = assistenteIa.responder(
+                        idUsuario, request.getToken(), request.getData(), request.getPagina(),
+                        buscarSalario(idUsuario), mensagem, request.getHistorico());
+                if (ia.situacao() == AssistenteIaService.Situacao.RESPONDIDO) {
+                    // Poucos atalhos, para os botões não sumirem depois de uma pergunta escrita
+                    return new ConversarResponse(true, ia.texto() + AVISO, null, List.of(
+                            new SugestaoChat("Analisar meus gastos", "ANALISE_GASTOS"),
+                            new SugestaoChat("Reserva de emergência", "RESERVA"),
+                            new SugestaoChat("Me ensine a investir", "EDUCACAO")));
+                }
+                situacaoIa = ia.situacao();
+            } catch (RuntimeException e) {
+                situacaoIa = AssistenteIaService.Situacao.FALHOU;
+            }
+        }
+
         try {
+            // Regras não entenderam e a IA não pôde responder: explica o motivo em vez de "não entendi"
+            if (intencao == Intencao.AJUDA && situacaoIa == AssistenteIaService.Situacao.LIMITE_DO_DIA) {
+                return new ConversarResponse(true,
+                        "Você já fez as " + assistenteIa.limiteDiario() + " perguntas escritas de hoje. "
+                                + "Amanhã eu volto a responder perguntas livres. Até lá, escolha um dos assuntos abaixo.",
+                        null, sugestoesPrincipais());
+            }
+            if (intencao == Intencao.AJUDA && situacaoIa == AssistenteIaService.Situacao.FALHOU) {
+                return new ConversarResponse(true,
+                        "Não consegui responder essa pergunta agora. Tente de novo em instantes "
+                                + "ou escolha um dos assuntos abaixo.",
+                        null, sugestoesPrincipais());
+            }
             return responder(intencao, mensagem, request, idUsuario);
         } catch (RuntimeException e) {
             return falha("Não consegui montar essa resposta agora. Tente novamente em instantes.");
         }
+    }
+
+    /**
+     * Vai para a IA: texto escrito pela pessoa, sem intenção informada pelo app
+     * (botões e respostas a uma pergunta do bot, como a META, continuam nas regras).
+     * Um "oi" curto também fica nas regras: não gasta a cota.
+     */
+    private boolean vaiParaIa(ConversarRequest request, String mensagem, Intencao intencao) {
+        if (mensagem.isBlank() || converterIntencao(request.getIntencao()) != null) {
+            return false;
+        }
+        boolean cumprimentoCurto = intencao == Intencao.SAUDACAO && mensagem.split("\\s+").length <= 4;
+        return !cumprimentoCurto;
     }
 
     // =========================================================

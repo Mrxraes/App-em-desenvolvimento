@@ -82,13 +82,16 @@ type Props = {
 // CONSTANTES
 // ============================================================
 
-const TAMANHO_MAXIMO_MENSAGEM = 300;
+// Igual ao limite do back-end (ConversarService)
+const TAMANHO_MAXIMO_MENSAGEM = 500;
+// Mensagens anteriores enviadas junto com a pergunta (o back-end usa até 10)
+const MAX_HISTORICO = 10;
 
 const MENSAGEM_INICIAL: Mensagem = {
   id: 0,
   autor: 'bot',
   texto:
-    'Olá! Sou o seu consultor de educação financeira. Posso ajudar com orçamento, análise dos seus gastos, metas e conceitos de finanças. Escolha um assunto ou escreva a sua pergunta.',
+    'Olá! Sou o assistente financeiro do Saldin. Pergunte o que quiser sobre o seu dinheiro, como "quanto gastei com mercado?" ou "como monto minha reserva?", ou escolha um assunto abaixo.',
   sugestoes: [
     { rotulo: 'Criar orçamento', intencao: 'ORCAMENTO' },
     { rotulo: 'Analisar meus gastos', intencao: 'ANALISE_GASTOS' },
@@ -250,6 +253,12 @@ export default function ChatFinanceiro({
     async (intencao: string | null, mensagem: string, exibir: string) => {
       if (enviando) return;
 
+      // Últimas mensagens (sem a saudação inicial e sem avisos de erro): o assistente lembra a conversa
+      const historico = mensagens
+        .filter((m) => m.id !== MENSAGEM_INICIAL.id && !m.erro && m.texto.trim())
+        .slice(-MAX_HISTORICO)
+        .map((m) => ({ autor: m.autor, texto: m.texto.slice(0, 1500) }));
+
       adicionar({ autor: 'usuario', texto: exibir });
       setEnviando(true);
 
@@ -267,6 +276,7 @@ export default function ChatFinanceiro({
             pagina,
             intencao,
             mensagem,
+            historico,
           }),
         });
 
@@ -311,7 +321,7 @@ export default function ChatFinanceiro({
         if (ativo.current) setEnviando(false);
       }
     },
-    [adicionar, apiUrl, dataReferencia, enviando, pagina, token],
+    [adicionar, apiUrl, dataReferencia, enviando, mensagens, pagina, token],
   );
 
   const aoTocarSugestao = (sugestao: Sugestao) => {
@@ -488,7 +498,7 @@ export default function ChatFinanceiro({
               <View style={estilos.linhaBot}>
                 <View style={[estilos.balao, estilos.balaoBot, estilos.balaoDigitando]}>
                   <ActivityIndicator size="small" color={P.colorido ? P.cores.cyan : P.primaria} />
-                  <Text style={estilos.textoDigitando}>Calculando...</Text>
+                  <Text style={estilos.textoDigitando}>Pensando...</Text>
                 </View>
               </View>
             )}
