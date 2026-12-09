@@ -88,6 +88,12 @@ type Movimentacao = {
     // Entrada / aporte com data futura (também decididos pelo back-end)
     aReceber?: boolean;
     aInvestir?: boolean;
+    // Saldo da conta ao final do dia desta movimentação (calculado pelo back-end,
+    // acumulado desde o primeiro registro). Previsto quando o dia ainda não chegou.
+    saldoFimDoDia?: string | null;
+    saldoPrevisto?: boolean;
+    // Saldo que sobrou dos meses anteriores (igual em todos os itens do mês)
+    saldoMesAnterior?: string | null;
 };
 
 type Filtro = "TODAS" | "ENTRADAS" | "GASTOS" | "INVESTIMENTOS";
@@ -828,6 +834,9 @@ export default function Transacoes() {
                 aPagar: movimento.aPagar === true,
                 aReceber: movimento.aReceber === true,
                 aInvestir: movimento.aInvestir === true,
+                saldoFimDoDia: movimento.saldoFimDoDia ?? null,
+                saldoPrevisto: movimento.saldoPrevisto === true,
+                saldoMesAnterior: movimento.saldoMesAnterior ?? null,
             }));
 
             dadosTratados.sort(
@@ -2077,6 +2086,51 @@ export default function Transacoes() {
         </Pressable>
     );
 
+    /** Cabeçalho do dia: saldo da conta ao final daquele dia (como no extrato do banco). */
+    const renderizarSaldoDoDia = (item: Movimentacao | undefined) => {
+        if (!item?.saldoFimDoDia) return null;
+        const valor = Number(item.saldoFimDoDia);
+        return (
+            <Text
+                style={[
+                    estilos.grupoSaldo,
+                    item.saldoPrevisto && estilos.grupoSaldoPrevisto,
+                    valor < 0 && { color: P.vermelho },
+                ]}
+                numberOfLines={1}
+            >
+                {item.saldoPrevisto ? "Saldo previsto " : "Saldo "}
+                {formatarMoeda(valor)}
+            </Text>
+        );
+    };
+
+    /*
+     * Saldo que sobrou do mês anterior: não é uma movimentação, então aparece
+     * separado no fim da lista (o começo do mês), sem entrar em filtros nem totais.
+     */
+    const saldoMesAnterior = movimentacoes[0]?.saldoMesAnterior ?? null;
+    const valorMesAnterior = Number(saldoMesAnterior ?? 0);
+    const linhaSaldoMesAnterior = saldoMesAnterior !== null && (
+        <View style={estilos.mesAnterior}>
+            <View style={estilos.mesAnteriorIcone}>
+                <Ionicons name="return-down-forward-outline" size={18} color={P.primaria} />
+            </View>
+            <View style={{ flex: 1 }}>
+                <Text style={estilos.mesAnteriorTitulo}>Saldo do mês anterior</Text>
+                <Text style={estilos.mesAnteriorObs}>
+                    Sobrou do mês anterior e passou para este mês. Não é uma movimentação.
+                </Text>
+            </View>
+            <Text
+                style={[estilos.mesAnteriorValor, valorMesAnterior < 0 && { color: P.vermelho }]}
+                numberOfLines={1}
+            >
+                {formatarMoeda(valorMesAnterior)}
+            </Text>
+        </View>
+    );
+
     const conteudoLista = carregando ? (
         <View style={estilos.estadoContainer}>
             <ActivityIndicator size="small" color={P.primaria} />
@@ -2104,11 +2158,10 @@ export default function Transacoes() {
             <View key={grupo.chave} style={indice > 0 ? estilos.grupoSeparado : undefined}>
                 <View style={estilos.grupoCabecalho}>
                     <Text style={estilos.grupoTitulo} numberOfLines={1}>{grupo.titulo}</Text>
-                    <Text style={estilos.grupoQuantidade}>
-                        {grupo.itens.length} {grupo.itens.length === 1 ? "movimentação" : "movimentações"}
-                    </Text>
+                    {renderizarSaldoDoDia(grupo.itens[0])}
                 </View>
                 {grupo.itens.map(renderizarMovimentacao)}
+                {indice === gruposPorDia.length - 1 && linhaSaldoMesAnterior}
             </View>
         ))
     );
@@ -2461,11 +2514,12 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
 
         /* Grupos por dia */
         grupoSeparado: { marginTop: 6 },
+        // No celular o saldo do dia fica embaixo do nome do dia (não corta o nome)
         grupoCabecalho: {
-            flexDirection: "row",
-            alignItems: "center",
+            flexDirection: celular ? "column" : "row",
+            alignItems: celular ? "flex-start" : "center",
             justifyContent: "space-between",
-            gap: 10,
+            gap: celular ? 2 : 10,
             paddingTop: 14,
             paddingBottom: 4,
         },
@@ -2477,7 +2531,31 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
             textTransform: "uppercase",
             color: P.textoSuave,
         },
-        grupoQuantidade: { fontFamily: FONTE.regular, fontSize: 11.5, color: P.textoFraco },
+        grupoSaldo: { fontFamily: FONTE.negrito, fontSize: 12, color: P.texto, flexShrink: 0 },
+        grupoSaldoPrevisto: { fontFamily: FONTE.regular, fontStyle: "italic", color: P.textoSuave },
+        mesAnterior: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            marginTop: 10,
+            marginBottom: 4,
+            padding: 12,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderStyle: "dashed",
+            borderColor: P.divisor,
+        },
+        mesAnteriorIcone: {
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: P.botaoSuave,
+        },
+        mesAnteriorTitulo: { fontFamily: FONTE.negrito, fontSize: 14, color: P.texto },
+        mesAnteriorObs: { fontFamily: FONTE.regular, fontSize: 12, color: P.textoSuave, marginTop: 2 },
+        mesAnteriorValor: { fontFamily: FONTE.negrito, fontSize: 14, color: P.texto },
 
         /* Lista */
         secaoCabecalho: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },

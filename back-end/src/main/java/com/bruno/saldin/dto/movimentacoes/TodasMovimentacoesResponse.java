@@ -142,4 +142,24 @@ public class TodasMovimentacoesResponse {
 
     @JsonProperty("aInvestir")
     public boolean isAInvestir() { return aInvestir; }
+
+    // SALDO (extrato): saldo da conta no fim do dia desta movimentação; "previsto" em dias depois de hoje.
+    // saldoMesAnterior: o que sobrou dos meses anteriores (o mesmo valor em todos os itens do mês).
+    private String saldoFimDoDia;
+    private boolean saldoPrevisto;
+    private String saldoMesAnterior;
+
+    public TodasMovimentacoesResponse comSaldo(String saldoFimDoDia, boolean saldoPrevisto, String saldoMesAnterior) {
+        this.saldoFimDoDia = saldoFimDoDia;
+        this.saldoPrevisto = saldoPrevisto;
+        this.saldoMesAnterior = saldoMesAnterior;
+        return this;
+    }
+
+    public String getSaldoFimDoDia() { return saldoFimDoDia; }
+
+    @JsonProperty("saldoPrevisto")
+    public boolean isSaldoPrevisto() { return saldoPrevisto; }
+
+    public String getSaldoMesAnterior() { return saldoMesAnterior; }
 }

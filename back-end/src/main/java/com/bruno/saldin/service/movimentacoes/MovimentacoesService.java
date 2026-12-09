@@ -1,9 +1,12 @@
 package com.bruno.saldin.service.movimentacoes;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.Locale;
 import java.util.Optional;
@@ -27,6 +30,8 @@ import com.bruno.saldin.service.saida.ServiceAPagar;
 import com.bruno.saldin.service.entrada.ServiceAReceber;
 import com.bruno.saldin.service.investimento.ServiceAInvestir;
 import com.bruno.saldin.service.categoria.CategoriaService;
+import com.bruno.saldin.service.comum.Pendencias;
+import com.bruno.saldin.service.comum.Periodo;
 
 
 /**
@@ -125,8 +130,17 @@ public class MovimentacoesService {
         Set<Long> idsAReceber = serviceAReceber.idsDoMes(idUsuario, data);
         Set<Long> idsAInvestir = serviceAInvestir.idsDoMes(idUsuario, data);
 
+        // Extrato: dia de cada movimentação, para o saldo no fim de cada dia
+        List<LocalDate> diasDasMovimentacoes = new ArrayList<>();
+        List<SaldoDiario.Lancamento> lancamentos = new ArrayList<>();
+
         for (Object[] m : repositorioMove.buscarTodasMovimentacoes(idUsuario, inicio, fim)) {
             long idMovimentacao = ((Number) m[0]).longValue();
+            LocalDate dia = diaDe(m[2]);
+            diasDasMovimentacoes.add(dia);
+            if (dia != null) {
+                lancamentos.add(new SaldoDiario.Lancamento(dia, String.valueOf(m[5]), new BigDecimal(m[3].toString())));
+            }
             movimentacoes.add(
                     new TodasMovimentacoesResponse(
                             ((Number) m[0]).longValue(),
@@ -148,6 +162,25 @@ public class MovimentacoesService {
                             "entrada".equals(String.valueOf(m[5])) && idsAReceber.contains(idMovimentacao),
                             "investimento".equals(String.valueOf(m[5])) && idsAInvestir.contains(idMovimentacao))
             );
+        }
+
+        // Saldo que veio dos meses anteriores: tudo o que entrou − gastos − aportes até o dia 1 do mês
+        Periodo antes = new Periodo(Periodo.acumuladoAte(inicio).inicio(), inicio);
+        BigDecimal saldoMesAnterior = nz(entradaRepository.somarPeriodo(idUsuario, antes.inicio(), antes.fim()))
+                .subtract(nz(saidaRepository.somarGastos(idUsuario, antes.inicio(), antes.fim())))
+                .subtract(nz(investimentoRepository.somarPeriodo(idUsuario, antes.inicio(), antes.fim())));
+
+        Map<LocalDate, BigDecimal> saldoPorDia = SaldoDiario.calcular(saldoMesAnterior, lancamentos);
+        LocalDate hoje = LocalDate.now(Pendencias.FUSO_APP);
+        String textoMesAnterior = saldoMesAnterior.toPlainString();
+
+        for (int i = 0; i < movimentacoes.size(); i++) {
+            LocalDate dia = diasDasMovimentacoes.get(i);
+            BigDecimal saldoDoDia = dia == null ? null : saldoPorDia.get(dia);
+            movimentacoes.get(i).comSaldo(
+                    saldoDoDia == null ? null : saldoDoDia.toPlainString(),
+                    dia != null && dia.isAfter(hoje),
+                    textoMesAnterior);
         }
 
         return movimentacoes;
@@ -371,6 +404,25 @@ public class MovimentacoesService {
 
     private static String texto(Object valor) {
         return valor == null ? null : String.valueOf(valor);
+    }
+
+    private static BigDecimal nz(BigDecimal valor) {
+        return valor == null ? BigDecimal.ZERO : valor;
+    }
+
+    /** Dia de uma data vinda da consulta nativa (Timestamp, LocalDateTime ou texto). */
+    private static LocalDate diaDe(Object data) {
+        if (data == null) {
+            return null;
+        }
+        if (data instanceof LocalDateTime ldt) {
+            return ldt.toLocalDate();
+        }
+        if (data instanceof Timestamp ts) {
+            return ts.toLocalDateTime().toLocalDate();
+        }
+        String texto = data.toString();
+        return texto.length() >= 10 ? LocalDate.parse(texto.substring(0, 10)) : null;
     }
 
     private OperacaoMovimentacaoResponse falha(String mensagem) {
