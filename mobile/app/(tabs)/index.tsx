@@ -445,6 +445,7 @@ export default function HomeScreen() {
   const [aReceberValorTotal, setAReceberValorTotal] = useState('0');
   const [aInvestirValorTotal, setAInvestirValorTotal] = useState('0');
   const [rendimentosEstimadosValor, setRendimentosEstimadosValor] = useState('0');
+  const [saldoMesAnteriorValor, setSaldoMesAnteriorValor] = useState('0');
   const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
   const [mostrarPicker, setMostrarPicker] = useState(false);
   const [ocultarValores, setOcultarValores] = useState(false);
@@ -481,7 +482,10 @@ export default function HomeScreen() {
   const aInvestir = Number(aInvestirValorTotal) || 0;
   // Estimativa do que os investimentos ainda rendem no mês: só informativa, não entra em nenhuma conta.
   const rendimentosEstimados = Number(rendimentosEstimadosValor) || 0;
-  const saldoAtual = entradas - saidas;
+  // Saldo que sobrou do mês anterior (o back-end soma tudo até o dia 1): passa para este mês,
+  // como o saldo de uma conta no banco. Pode ser negativo se o mês anterior fechou no vermelho.
+  const saldoMesAnterior = Number(saldoMesAnteriorValor) || 0;
+  const saldoAtual = saldoMesAnterior + entradas - saidas;
   const saldoPositivo = saldoAtual >= 0;
   // Dia escolhido depois de hoje: o saldo mostrado é uma previsão para aquele dia (só muda o rótulo).
   const diaEscolhido = new Date(dataReferencia.getFullYear(), dataReferencia.getMonth(), dataReferencia.getDate());
@@ -540,11 +544,15 @@ export default function HomeScreen() {
     setCarregando(true);
     setErro('');
     try {
-      const [resEntradas, resSaidas, movimentos] = await Promise.all([
+      const [resEntradas, resSaidas, movimentos, resSaldoAnterior] = await Promise.all([
         requisicaoPost<ResumoFinanceiro>('/api/dadosEntrada'),
         requisicaoPost<ResumoFinanceiro>('/api/dadosSaida'),
         requisicaoPost<Movimentacao[]>('/api/quatroMovimentacoes'),
+        // Se falhar, o Início continua com o saldo só do mês (sem o que sobrou do anterior)
+        requisicaoPost<{ saldoMesAnterior?: number | string | null }>('/api/saldoMesAnterior').catch(() => null),
       ]);
+
+      setSaldoMesAnteriorValor(String(resSaldoAnterior?.saldoMesAnterior ?? 0));
 
       setEntradasValorTotal(String(resEntradas.valorTotal ?? 0));
       setPorcentagemEntradaMonth(String(resEntradas.porcentagemDiferenca ?? 0));
@@ -805,13 +813,27 @@ export default function HomeScreen() {
   // Como fica o saldo depois de tudo o que ainda vai acontecer no mês
   // (só aparece se houver pendências). Rendimentos estimados não entram.
   const saldoAposPendencias = saldoAtual + aReceber - aPagar - aInvestir;
-  const mostrarAposPendencias = !semDados && (aPagar > 0 || aReceber > 0 || aInvestir > 0);
+  // Há saldo para mostrar mesmo num mês ainda sem movimentações, se sobrou algo do anterior
+  const temSaldo = !semDados || saldoMesAnterior !== 0;
+  const mostrarAposPendencias = temSaldo && (aPagar > 0 || aReceber > 0 || aInvestir > 0);
+  const valorMesAnteriorTexto = ocultarValores ? 'R$ ••••' : formatarDinheiro(Math.abs(saldoMesAnterior));
+  const legendaSaldo =
+    saldoMesAnterior > 0
+      ? `Inclui ${valorMesAnteriorTexto} que sobrou do mês anterior`
+      : saldoMesAnterior < 0
+        ? `Já desconta ${valorMesAnteriorTexto} que faltou no mês anterior`
+        : 'Entradas menos gastos e investimentos do mês';
   const valorSaldo = (
     <>
       <Text style={styles.saldoValor} numberOfLines={1} adjustsFontSizeToFit>
         <NumeroAnimado valor={saldoAtual} formatar={formatarDinheiro} oculto={ocultarValores} textoOculto="R$ ••••" />
       </Text>
-      <Text style={styles.saldoLegenda}>Entradas menos gastos e investimentos do mês</Text>
+      <View style={styles.saldoLegendaLinha}>
+        {saldoMesAnterior !== 0 && (
+          <Ionicons name="return-down-forward-outline" size={13} color={D.suave} />
+        )}
+        <Text style={styles.saldoLegenda}>{legendaSaldo}</Text>
+      </View>
     </>
   );
   const blocoAposPendencias = (
@@ -861,7 +883,7 @@ export default function HomeScreen() {
             <Ionicons name={ocultarValores ? 'eye-off-outline' : 'eye-outline'} size={16} color={D.texto} />
           </Pressable>
         </View>
-        {!semDados && (
+        {temSaldo && (
           <View style={styles.status}>
             <Ionicons name={saldoPositivo ? 'arrow-up' : 'arrow-down'} size={13} color={saldoPositivo ? D.verde : D.vermelho} />
             <Text style={[styles.statusTexto, { color: saldoPositivo ? D.verde : D.vermelho }]}>
@@ -1280,7 +1302,8 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
       marginTop: desktop ? 14 : 10,
       maxWidth: '100%',
     },
-    saldoLegenda: { fontFamily: FONTE.regular, fontSize: 12.5, color: D.suave, marginTop: 4 },
+    saldoLegendaLinha: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
+    saldoLegenda: { flexShrink: 1, fontFamily: FONTE.regular, fontSize: 12.5, color: D.suave },
     saldoLinhaValor: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 },
     saldoColunaValor: { flex: 1, minWidth: 0 },
     // Celular: linha compacta abaixo do saldo · tablet/computador: bloco no canto direito

@@ -74,7 +74,10 @@ type LinhaEvolucao = {
     gastos: number; // sem investimentos
     investido: number;
     saidas: number; // gastos + investido
-    saldo: number; // entradas − gastos − investido
+    saldo: number; // resultado do mês: entradas − gastos − investido
+    // Saldo da conta no fim do mês: o que sobrou do mês anterior + resultado do mês
+    sobrouMesAnterior: number;
+    saldoFinal: number;
 };
 
 /** Total de uma categoria no período (POST /api/resumoCategorias). */
@@ -211,7 +214,7 @@ const MODOS_VISAO: { id: ModoVisao; rotulo: string; icone: keyof typeof Ionicons
     { id: "tabela", rotulo: "Tabela", icone: "grid-outline" },
     { id: "linhas", rotulo: "Linhas", icone: "trending-up-outline" },
     { id: "barras", rotulo: "Barras", icone: "bar-chart-outline" },
-    { id: "saldo", rotulo: "Saldo", icone: "pulse-outline" },
+    { id: "saldo", rotulo: "Resultado", icone: "pulse-outline" },
 ];
 
 const CHAVE_VISAO = "visaoEvolucao";
@@ -1506,6 +1509,8 @@ export default function Relatorios() {
 
     // Evolução mensal
     const [evolucaoEntradas, setEvolucaoEntradas] = useState<MovimentoEvolucao[]>([]);
+    // Saldo que sobrou até o fim do ano anterior (POST /api/saldoMesAnterior)
+    const [saldoAnoAnterior, setSaldoAnoAnterior] = useState(0);
     const [evolucaoSaidas, setEvolucaoSaidas] = useState<MovimentoEvolucao[]>([]);
     const [evolucaoInvestimentos, setEvolucaoInvestimentos] = useState<MovimentoEvolucao[]>([]);
     const [erroEvolucao, setErroEvolucao] = useState("");
@@ -1675,10 +1680,15 @@ export default function Relatorios() {
         setErroEvolucao("");
 
         try {
-            const resposta = await requisicaoPost<EvolucaoMensalDados>("/api/evolucaoMensal");
+            const [resposta, saldoAnterior] = await Promise.all([
+                requisicaoPost<EvolucaoMensalDados>("/api/evolucaoMensal"),
+                // Se falhar, os meses aparecem sem o que sobrou do ano anterior
+                requisicaoPost<{ saldoAnoAnterior?: number | string | null }>("/api/saldoMesAnterior").catch(() => null),
+            ]);
 
             if (idAtual !== requestIdEvolucao.current) return;
 
+            setSaldoAnoAnterior(Number(saldoAnterior?.saldoAnoAnterior ?? 0) || 0);
             setEvolucaoEntradas(resposta.entradas ?? []);
             setEvolucaoSaidas(resposta.saidas ?? []);
             setEvolucaoInvestimentos(resposta.investimentos ?? []);
@@ -1781,19 +1791,28 @@ export default function Relatorios() {
         const sai = somar(evolucaoSaidas);
         const inv = somar(evolucaoInvestimentos);
 
-        return Array.from({ length: ultimoMes + 1 }, (_, i) => {
+        const meses = Array.from({ length: ultimoMes + 1 }, (_, i) => {
             const investido = inv[i];
             const gastos = Math.max(sai[i] - investido, 0);
-            return {
-                mes: MESES_ABREV[i],
-                entradas: ent[i],
-                gastos,
-                investido,
-                saidas: gastos + investido,
-                saldo: ent[i] - gastos - investido,
-            };
+            return { i, investido, gastos, saldo: ent[i] - gastos - investido };
         });
-    }, [evolucaoEntradas, evolucaoSaidas, evolucaoInvestimentos, dataReferencia]);
+
+        // Parte do que sobrou até 31/12 do ano anterior e vai acumulando o resultado de cada mês
+        return meses.reduce<LinhaEvolucao[]>((linhas, m) => {
+            const sobrouMesAnterior = linhas.length > 0 ? linhas[linhas.length - 1].saldoFinal : saldoAnoAnterior;
+            linhas.push({
+                mes: MESES_ABREV[m.i],
+                entradas: ent[m.i],
+                gastos: m.gastos,
+                investido: m.investido,
+                saidas: m.gastos + m.investido,
+                saldo: m.saldo,
+                sobrouMesAnterior,
+                saldoFinal: sobrouMesAnterior + m.saldo,
+            });
+            return linhas;
+        }, []);
+    }, [evolucaoEntradas, evolucaoSaidas, evolucaoInvestimentos, dataReferencia, saldoAnoAnterior]);
 
     const semMovimentoNoAno = linhasEvolucao.every((l) => l.entradas === 0 && l.saidas === 0);
 
@@ -1802,6 +1821,11 @@ export default function Relatorios() {
             ? mesSelecionado
             : linhasEvolucao.length - 1;
     const linhaSelecionada = linhasEvolucao[indiceSelecionado];
+    // Mês que ainda não acabou: o saldo do fim do mês é uma previsão (inclui o que está agendado)
+    const mesSelecionadoEmAberto =
+        new Date(dataReferencia.getFullYear(), indiceSelecionado + 1, 1).getTime() > new Date().getTime();
+    // Tabela: no celular não cabe a coluna "Saldo final" (vai embaixo do resultado)
+    const mostrarColunaSaldoFinal = !celular;
 
     const totalAno = useMemo(
         () =>
@@ -2664,7 +2688,12 @@ export default function Relatorios() {
                             <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>ENTRADAS</Text>
                             <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>GASTOS</Text>
                             <Text style={[styles.categoryHeaderLabel, { textAlign: "center" }]}>INVEST.</Text>
-                            <Text style={[styles.categoryHeaderLabel, { textAlign: "right" }]}>SALDO</Text>
+                            <Text style={[styles.categoryHeaderLabel, { textAlign: mostrarColunaSaldoFinal ? "center" : "right" }]}>
+                                RESULTADO
+                            </Text>
+                            {mostrarColunaSaldoFinal && (
+                                <Text style={[styles.categoryHeaderLabel, { textAlign: "right" }]}>SALDO FINAL</Text>
+                            )}
                         </View>
 
                         {linhasEvolucao.map((linha, i) => (
@@ -2672,6 +2701,7 @@ export default function Relatorios() {
                                 key={linha.mes}
                                 style={[
                                     styles.categoryRow,
+                                    !mostrarColunaSaldoFinal && styles.tabelaLinhaComSaldo,
                                     i === linhasEvolucao.length - 1 && styles.tabelaLinhaAtual,
                                 ]}
                             >
@@ -2689,13 +2719,41 @@ export default function Relatorios() {
                                     {formatarDinheiro(linha.investido)}
                                 </Text>
 
-                                <Text
-                                    style={[styles.categoryValue, { textAlign: "right", color: linha.saldo < 0 ? P.corSaida : P.texto }]}
-                                    numberOfLines={1}
-                                    adjustsFontSizeToFit
-                                >
-                                    {formatarDinheiro(linha.saldo)}
-                                </Text>
+                                {mostrarColunaSaldoFinal ? (
+                                    <>
+                                        <Text
+                                            style={[styles.categoryValue, { color: linha.saldo < 0 ? P.corSaida : P.texto }]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                        >
+                                            {formatarDinheiro(linha.saldo)}
+                                        </Text>
+                                        <Text
+                                            style={[styles.categoryValue, styles.tabelaTotalTexto, { textAlign: "right", color: linha.saldoFinal < 0 ? P.corSaida : P.texto }]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                        >
+                                            {formatarDinheiro(linha.saldoFinal)}
+                                        </Text>
+                                    </>
+                                ) : (
+                                    <Text
+                                        style={[styles.categoryValue, { textAlign: "right", color: linha.saldo < 0 ? P.corSaida : P.texto }]}
+                                        numberOfLines={1}
+                                        adjustsFontSizeToFit
+                                    >
+                                        {formatarDinheiro(linha.saldo)}
+                                    </Text>
+                                )}
+                                {/* Celular: sem espaço para mais uma coluna, o saldo final ocupa uma linha embaixo */}
+                                {!mostrarColunaSaldoFinal && (
+                                    <Text
+                                        style={[styles.tabelaSaldoFinalPequeno, linha.saldoFinal < 0 && { color: P.corSaida }]}
+                                        numberOfLines={1}
+                                    >
+                                        Saldo final {formatarDinheiro(linha.saldoFinal)}
+                                    </Text>
+                                )}
                             </View>
                         ))}
 
@@ -2715,11 +2773,25 @@ export default function Relatorios() {
                             </Text>
 
                             <Text
-                                style={[styles.categoryValue, styles.tabelaTotalTexto, { textAlign: "right", color: totalAno.saldo < 0 ? P.corSaida : P.texto }]}
+                                style={[styles.categoryValue, styles.tabelaTotalTexto, { textAlign: mostrarColunaSaldoFinal ? "center" : "right", color: totalAno.saldo < 0 ? P.corSaida : P.texto }]}
                                 numberOfLines={1}
                                 adjustsFontSizeToFit
                             >
                                 {formatarDinheiro(totalAno.saldo)}
+                            </Text>
+                            {/* O saldo final do ano é o do último mês: já está na linha dele */}
+                            {mostrarColunaSaldoFinal && <Text style={styles.categoryValue} />}
+                        </View>
+
+                        {/* O que veio do ano anterior: não é um mês, fica identificado à parte */}
+                        <View style={styles.sobrouAnoAnterior}>
+                            <Ionicons name="return-down-forward-outline" size={16} color={P.primaria} />
+                            <Text style={styles.sobrouAnoAnteriorTexto}>
+                                Sobrou de {dataReferencia.getFullYear() - 1}:{" "}
+                                <Text style={[styles.tabelaTotalTexto, saldoAnoAnterior < 0 && { color: P.corSaida }]}>
+                                    {formatarDinheiro(saldoAnoAnterior)}
+                                </Text>
+                                . O saldo final de cada mês já inclui o que sobrou dos meses anteriores.
                             </Text>
                         </View>
                     </>
@@ -2792,13 +2864,44 @@ export default function Relatorios() {
                                     </View>
 
                                     <View style={styles.detalheItem}>
-                                        <Text style={styles.detalheRotulo}>Saldo</Text>
+                                        <Text style={styles.detalheRotulo}>Resultado</Text>
                                         <Text
                                             style={[styles.detalheValor, { color: linhaSelecionada.saldo < 0 ? P.corSaida : P.texto }]}
                                             numberOfLines={1}
                                             adjustsFontSizeToFit
                                         >
                                             {formatarDinheiro(linhaSelecionada.saldo)}
+                                        </Text>
+                                    </View>
+                                </View>
+
+                                {/* Como no banco: o que sobrou do mês anterior + o resultado = saldo no fim do mês */}
+                                <View style={styles.detalheSaldoConta}>
+                                    <View style={styles.detalheItem}>
+                                        <View style={styles.detalheRotuloLinha}>
+                                            <Ionicons name="return-down-forward-outline" size={12} color={P.textoSuave} />
+                                            <Text style={[styles.detalheRotulo, { flexShrink: 1, marginBottom: 0 }]} numberOfLines={2}>
+                                                Sobrou do mês anterior
+                                            </Text>
+                                        </View>
+                                        <Text
+                                            style={[styles.detalheValor, linhaSelecionada.sobrouMesAnterior < 0 && { color: P.corSaida }]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                        >
+                                            {formatarDinheiro(linhaSelecionada.sobrouMesAnterior)}
+                                        </Text>
+                                    </View>
+                                    <View style={styles.detalheItem}>
+                                        <Text style={styles.detalheRotulo} numberOfLines={2}>
+                                            {mesSelecionadoEmAberto ? "Saldo previsto no fim do mês" : "Saldo final do mês"}
+                                        </Text>
+                                        <Text
+                                            style={[styles.detalheValor, { color: linhaSelecionada.saldoFinal < 0 ? P.corSaida : P.primaria }]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                        >
+                                            {formatarDinheiro(linhaSelecionada.saldoFinal)}
                                         </Text>
                                     </View>
                                 </View>
@@ -3289,6 +3392,27 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
         },
         tabelaTotal: { borderBottomWidth: 0, borderTopWidth: 1, borderTopColor: P.divisor, marginTop: 4 },
         tabelaTotalTexto: { fontFamily: "PlusJakartaBold" },
+        // Celular: a linha quebra e o "Saldo final" ocupa a largura toda, embaixo dos valores
+        tabelaLinhaComSaldo: { flexWrap: "wrap", paddingVertical: 8, rowGap: 2 },
+        tabelaSaldoFinalPequeno: {
+            width: "100%",
+            textAlign: "right",
+            fontFamily: "PlusJakartaMedium",
+            fontSize: 11.5,
+            color: P.textoSuave,
+        },
+        sobrouAnoAnterior: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            marginTop: 12,
+            padding: 12,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderStyle: "dashed",
+            borderColor: P.divisor,
+        },
+        sobrouAnoAnteriorTexto: { flex: 1, fontFamily: "PlusJakartaMedium", fontSize: 12, color: P.textoSuave, lineHeight: 17 },
 
         /* Evolução: seletor de visão */
         visaoSeletor: {
@@ -3333,6 +3457,16 @@ function criarEstilos(P: Paleta, tipo: TipoLayout) {
         detalheItem: { flex: 1, minWidth: 0 },
         detalheRotulo: { fontFamily: "PlusJakartaMedium", fontSize: 11, color: P.textoSuave, marginBottom: 3 },
         detalheValor: { fontFamily: "PlusJakartaBold", fontSize: 14, color: P.texto },
+        detalheSaldoConta: {
+            flexDirection: "row",
+            alignItems: "flex-end", // rótulo em 2 linhas de um lado: os valores continuam alinhados
+            gap: 10,
+            marginTop: 12,
+            paddingTop: 12,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: P.divisor,
+        },
+        detalheRotuloLinha: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 3 },
 
         /* Insights */
         insightsCabecalho: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 16 },

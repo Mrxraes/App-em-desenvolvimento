@@ -31,7 +31,7 @@ import com.bruno.saldin.service.entrada.ServiceAReceber;
 import com.bruno.saldin.service.investimento.ServiceAInvestir;
 import com.bruno.saldin.service.categoria.CategoriaService;
 import com.bruno.saldin.service.comum.Pendencias;
-import com.bruno.saldin.service.comum.Periodo;
+import com.bruno.saldin.service.saldo.SaldoAnteriorService;
 
 
 /**
@@ -50,6 +50,7 @@ public class MovimentacoesService {
     private final ServiceAPagar serviceAPagar;
     private final ServiceAReceber serviceAReceber;
     private final ServiceAInvestir serviceAInvestir;
+    private final SaldoAnteriorService saldoAnteriorService;
 
     public MovimentacoesService(
             MovimentacoesRepository repositorioMove,
@@ -61,8 +62,10 @@ public class MovimentacoesService {
             CacheUsuarioService cacheUsuario,
             ServiceAPagar serviceAPagar,
             ServiceAReceber serviceAReceber,
-            ServiceAInvestir serviceAInvestir
+            ServiceAInvestir serviceAInvestir,
+            SaldoAnteriorService saldoAnteriorService
     ) {
+        this.saldoAnteriorService = saldoAnteriorService;
         this.serviceAPagar = serviceAPagar;
         this.serviceAReceber = serviceAReceber;
         this.serviceAInvestir = serviceAInvestir;
@@ -164,11 +167,8 @@ public class MovimentacoesService {
             );
         }
 
-        // Saldo que veio dos meses anteriores: tudo o que entrou − gastos − aportes até o dia 1 do mês
-        Periodo antes = new Periodo(Periodo.acumuladoAte(inicio).inicio(), inicio);
-        BigDecimal saldoMesAnterior = nz(entradaRepository.somarPeriodo(idUsuario, antes.inicio(), antes.fim()))
-                .subtract(nz(saidaRepository.somarGastos(idUsuario, antes.inicio(), antes.fim())))
-                .subtract(nz(investimentoRepository.somarPeriodo(idUsuario, antes.inicio(), antes.fim())));
+        // Saldo que veio dos meses anteriores (mesma regra do Início e dos Relatórios)
+        BigDecimal saldoMesAnterior = saldoAnteriorService.saldoAntesDe(idUsuario, inicio);
 
         Map<LocalDate, BigDecimal> saldoPorDia = SaldoDiario.calcular(saldoMesAnterior, lancamentos);
         LocalDate hoje = LocalDate.now(Pendencias.FUSO_APP);
@@ -404,10 +404,6 @@ public class MovimentacoesService {
 
     private static String texto(Object valor) {
         return valor == null ? null : String.valueOf(valor);
-    }
-
-    private static BigDecimal nz(BigDecimal valor) {
-        return valor == null ? BigDecimal.ZERO : valor;
     }
 
     /** Dia de uma data vinda da consulta nativa (Timestamp, LocalDateTime ou texto). */

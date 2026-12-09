@@ -25,6 +25,7 @@ import com.bruno.saldin.dto.movimentacoes.MovimentacaoResponse;
 import com.bruno.saldin.dto.movimentacoes.TodasMovimentacoesResponse;
 import com.bruno.saldin.dto.relatorio.EvolucaoMensalResponse;
 import com.bruno.saldin.dto.relatorio.ResumoCategoriasResponse;
+import com.bruno.saldin.dto.saldo.SaldoAnteriorResponse;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -46,6 +47,7 @@ import io.lettuce.core.SocketOptions;
  *
  * Etapa 2 — dados de cada usuário (CacheUsuarioService):
  *   chave "<cache>::<idUsuario>:<complemento>", ex.: "dadosEntrada::42:2026-12-03".
+ *   (saldoAnterior é por mês: "saldoAnterior::42:2026-12")
  *   Sempre que o usuário grava, altera ou exclui algo, todas as chaves dele são apagadas.
  *
  * Cada cache guarda JSON com o tipo da resposta fixo (sem nomes de classe gravados).
@@ -66,12 +68,14 @@ public class CacheConfig implements CachingConfigurer {
     public static final String RESUMO_CATEGORIAS = "resumoCategorias";
     public static final String EVOLUCAO_MENSAL = "evolucaoMensal";
     public static final String APORTES_POR_TIPO = "aportesPorTipo";
+    public static final String SALDO_ANTERIOR = "saldoAnterior";
 
     /** Caches com dados de um usuário: limpos juntos a cada gravação dele. */
     public static final List<String> CACHES_DO_USUARIO = List.of(
             DADOS_ENTRADA, DADOS_SAIDA, DADOS_INVESTIMENTO_BEFORE,
             QUATRO_MOVIMENTACOES, ALL_MOVIMENTACOES,
-            RESUMO_CATEGORIAS, EVOLUCAO_MENSAL, APORTES_POR_TIPO
+            RESUMO_CATEGORIAS, EVOLUCAO_MENSAL, APORTES_POR_TIPO,
+            SALDO_ANTERIOR
     );
 
     private static final Duration TTL_PADRAO = Duration.ofMinutes(5);
@@ -95,7 +99,8 @@ public class CacheConfig implements CachingConfigurer {
                 Map.entry(ALL_MOVIMENTACOES, tipos.constructCollectionType(List.class, TodasMovimentacoesResponse.class)),
                 Map.entry(RESUMO_CATEGORIAS, tipos.constructType(ResumoCategoriasResponse.class)),
                 Map.entry(EVOLUCAO_MENSAL, tipos.constructType(EvolucaoMensalResponse.class)),
-                Map.entry(APORTES_POR_TIPO, tipos.constructType(AportesPorTipoResponse.class))
+                Map.entry(APORTES_POR_TIPO, tipos.constructType(AportesPorTipoResponse.class)),
+                Map.entry(SALDO_ANTERIOR, tipos.constructType(SaldoAnteriorResponse.class))
         );
 
         return builder -> tipoDeCadaCache.forEach((nome, tipo) ->
