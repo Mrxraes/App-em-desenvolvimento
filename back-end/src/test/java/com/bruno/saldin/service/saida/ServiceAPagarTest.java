@@ -22,29 +22,30 @@ import com.bruno.saldin.repository.saida.SaidaAPagarRepository;
 
 /**
  * Regra do "A pagar" sem banco: relógio fixo + repositório simulado.
- * As datas do banco estão em UTC; "hoje" é o dia no Brasil (UTC-3).
+ * As datas do banco estão no horário de Brasília; "hoje" é o dia no Brasil (UTC-3),
+ * mesmo com o servidor em UTC.
  */
 class ServiceAPagarTest {
 
     private static final Long USUARIO = 7L;
 
-    /** Relógio parado num instante UTC. */
+    /** Relógio parado num instante UTC (como o servidor na Render). */
     private static Clock em(String instanteUtc) {
         return Clock.fixed(Instant.parse(instanteUtc), ZoneOffset.UTC);
     }
 
     @Test
-    void amanhaNoBrasilViraTresDaManhaEmUtc() {
-        // 8/12 às 14h no Brasil (17h UTC) → amanhã começa 9/12 00:00 BRT = 9/12 03:00 UTC
+    void amanhaEhMeiaNoiteNoHorarioDeBrasilia() {
+        // 8/12 às 14h no Brasil (17h UTC) → amanhã começa 9/12 00:00 (Brasília)
         ServiceAPagar service = new ServiceAPagar(mock(SaidaAPagarRepository.class), em("2026-12-08T17:00:00Z"));
-        assertEquals(LocalDateTime.of(2026, 12, 9, 3, 0), service.inicioDeAmanhaUtc());
+        assertEquals(LocalDateTime.of(2026, 12, 9, 0, 0), service.inicioDeAmanha());
     }
 
     @Test
     void depoisDas21hNoBrasilAindaEhOMesmoDia() {
         // 8/12 às 22h no Brasil = 9/12 01:00 UTC. "Hoje" continua sendo 8/12.
         ServiceAPagar service = new ServiceAPagar(mock(SaidaAPagarRepository.class), em("2026-12-09T01:00:00Z"));
-        assertEquals(LocalDateTime.of(2026, 12, 9, 3, 0), service.inicioDeAmanhaUtc());
+        assertEquals(LocalDateTime.of(2026, 12, 9, 0, 0), service.inicioDeAmanha());
     }
 
     @Test
@@ -142,7 +143,7 @@ class ServiceAPagarTest {
 
         assertTrue(service.idsDoMes(USUARIO, LocalDateTime.of(2026, 12, 1, 3, 0)).isEmpty());
         verify(repo).idsAPagar(USUARIO,
-                LocalDateTime.of(2026, 12, 9, 3, 0),
+                LocalDateTime.of(2026, 12, 9, 0, 0),
                 LocalDateTime.of(2027, 1, 1, 0, 0));
     }
 

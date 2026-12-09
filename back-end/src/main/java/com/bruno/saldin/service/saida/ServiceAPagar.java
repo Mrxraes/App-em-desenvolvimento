@@ -40,9 +40,9 @@ public class ServiceAPagar {
         this.relogio = relogio;
     }
 
-    /** Começo de amanhã (horário do Brasil) expresso em UTC, como as datas são gravadas. */
-    LocalDateTime inicioDeAmanhaUtc() {
-        return Pendencias.inicioDeAmanhaUtc(relogio);
+    /** Começo de amanhã no horário de Brasília (o mesmo horário em que as datas são gravadas). */
+    LocalDateTime inicioDeAmanha() {
+        return Pendencias.inicioDeAmanha(relogio);
     }
 
     /**

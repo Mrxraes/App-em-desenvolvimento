@@ -34,8 +34,8 @@ class ServiceAReceberTest {
     // 8/12/2026 às 14h no Brasil → amanhã começa 9/12 03:00 UTC
     private static final Clock HOJE = Clock.fixed(Instant.parse("2026-12-08T17:00:00Z"), ZoneOffset.UTC);
     private static final LocalDateTime REFERENCIA = LocalDateTime.of(2026, 12, 8, 17, 0);
-    // Lista de Transações: a partir de amanhã de verdade (9/12 00:00 no Brasil = 03:00 UTC)
-    private static final LocalDateTime AMANHA_UTC = LocalDateTime.of(2026, 12, 9, 3, 0);
+    // Lista de Transações: a partir de amanhã de verdade (9/12 00:00, horário de Brasília)
+    private static final LocalDateTime AMANHA = LocalDateTime.of(2026, 12, 9, 0, 0);
     // Totais: logo depois do dia escolhido (REFERENCIA = 8/12)
     private static final LocalDateTime DEPOIS_DO_DIA = LocalDateTime.of(2026, 12, 9, 0, 0);
     private static final LocalDateTime FIM_DO_MES = LocalDateTime.of(2027, 1, 1, 0, 0);
@@ -78,7 +78,7 @@ class ServiceAReceberTest {
         when(repoEntradas.idsAReceber(eq(USUARIO), any(), any())).thenReturn(List.of(5L));
 
         assertEquals(Set.of(5L), service.idsDoMes(USUARIO, LocalDateTime.of(2026, 12, 1, 3, 0)));
-        verify(repoEntradas).idsAReceber(USUARIO, AMANHA_UTC, FIM_DO_MES);
+        verify(repoEntradas).idsAReceber(USUARIO, AMANHA, FIM_DO_MES);
     }
 
     @Test
