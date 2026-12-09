@@ -159,6 +159,9 @@ public class AssistenteIaService {
                 REGRAS
                 • Valores da pessoa: use SOMENTE os números dos DADOS DA PESSOA. Nunca invente valores, datas ou lançamentos.
                   Se faltar um dado, diga o que falta e onde registrar no app (por exemplo, o salário em Dados Pessoais).
+                • Saldo: quando falar do saldo ou de "quanto a pessoa tem", use o "Saldo atual" de SALDO DA CONTA, que já
+                  inclui o que sobrou do mês anterior. A "Sobra do mês" é só o resultado dos lançamentos do mês:
+                  nunca a chame de saldo. Ao resumir o mês, cite os dois, cada um com o seu nome.
                 • Faça as contas com cuidado e mostre o cálculo de forma curta quando ajudar (ex.: R$ 1.980 de R$ 6.200 = 32%).
                 • Valores sempre em reais no formato brasileiro (R$ 1.234,56).
                 • Investimentos: explique opções e conceitos, mas não mande comprar um ativo específico (ação, fundo ou

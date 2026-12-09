@@ -169,7 +169,7 @@ public class ContextoFinanceiroChat {
         t.append("• Entradas: ").append(moeda(realizado.entradas)).append('\n');
         t.append("• Gastos: ").append(moeda(realizado.gastos)).append('\n');
         t.append("• Investido (aportes): ").append(moeda(realizado.investido)).append('\n');
-        t.append("• Resultado do mês (entradas − gastos − investido): ").append(moeda(realizado.resultado())).append('\n');
+        t.append("• Sobra do mês, só os lançamentos deste mês (entradas − gastos − investido; NÃO é o saldo da conta): ").append(moeda(realizado.resultado())).append('\n');
         if (salario != null && salario.signum() > 0 && realizado.gastos.signum() > 0) {
             t.append("• Gastos em % do salário: ").append(percentual(realizado.gastos, salario)).append('\n');
         }
@@ -188,7 +188,7 @@ public class ContextoFinanceiroChat {
         t.append("• Entradas: ").append(moeda(mesAnterior.entradas))
                 .append(" · Gastos: ").append(moeda(mesAnterior.gastos))
                 .append(" · Investido: ").append(moeda(mesAnterior.investido))
-                .append(" · Resultado: ").append(moeda(mesAnterior.resultado())).append('\n');
+                .append(" · Sobra do mês: ").append(moeda(mesAnterior.resultado())).append('\n');
 
         t.append("\nLANÇAMENTOS DE ").append(nomeMes.toUpperCase(PT_BR));
         if (doMes.isEmpty()) {
