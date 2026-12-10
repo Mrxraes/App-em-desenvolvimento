@@ -61,7 +61,7 @@ services:
       - key: CORS_ORIGENS      # a mesma URL do site (várias: separadas por vírgula)
         sync: false
       - key: FRONTEND_URL_APP
-        value: myfinances://
+        value: saldin-personal://
       # BACKEND_URL_PUBLICA e o keep-alive usam RENDER_EXTERNAL_URL, que a Render preenche sozinha.
 
       # --- IP do cliente: a Render informa o IP original no X-Forwarded-For ---
