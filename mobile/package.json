@@ -21,6 +21,7 @@
     "@react-navigation/elements": "^2.6.3",
     "@react-navigation/native": "^7.1.8",
     "expo": "^58.0.0",
+    "expo-audio": "~58.0.12",
     "expo-auth-session": "~58.0.14",
     "expo-constants": "~58.0.13",
     "expo-dev-client": "~58.0.14",

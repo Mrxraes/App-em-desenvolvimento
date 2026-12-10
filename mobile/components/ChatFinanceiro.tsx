@@ -3,6 +3,13 @@
 // ============================================================
 
 import { Ionicons } from '@expo/vector-icons';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import DocumentosLegais from '@/components/DocumentosLegais';
@@ -52,10 +59,21 @@ type NomeIcone = ComponentProps<typeof Ionicons>['name'];
 
 type Sugestao = { rotulo: string; intencao: string };
 
+/** Quem respondeu (servidor): Gemini (IA) ou Chatbot (respostas prontas). */
+type Remetente = 'GEMINI' | 'CHATBOT';
+
 type Mensagem = {
+  /** Chave local (só para a lista na tela). */
   id: number;
   autor: 'bot' | 'usuario';
   texto: string;
+  /** Id salvo no servidor: permite editar/reenviar a mensagem depois. */
+  idServidor?: number;
+  /** Código desta mensagem (só do usuário): um reenvio não duplica no servidor. */
+  idCliente?: string;
+  remetente?: Remetente;
+  /** Horário de envio. A saudação inicial não tem. */
+  data?: Date;
   sugestoes?: Sugestao[];
   erro?: boolean;
 };
@@ -65,7 +83,16 @@ type RespostaConversar = {
   resposta?: string;
   proximaIntencao?: string | null;
   sugestoes?: Sugestao[];
+  idConversa?: number | null;
+  titulo?: string | null;
+  remetente?: string | null;
+  idMensagemUsuario?: number | null;
+  idMensagemResposta?: number | null;
 };
+
+type ConversaResumo = { idConversa: number; titulo: string; dataUltimaMensagem: string };
+
+type MensagemSalva = { idMensagem: number; remetente: string; conteudo: string; dataEnvio: string };
 
 type Props = {
   visivel: boolean;
@@ -85,23 +112,26 @@ type Props = {
 
 // Igual ao limite do back-end (ConversarService)
 const TAMANHO_MAXIMO_MENSAGEM = 500;
-// Mensagens anteriores enviadas junto com a pergunta (o back-end usa até 10)
-const MAX_HISTORICO = 10;
+// Áudio: o servidor aceita até 1 minuto; aqui a gravação para sozinha nesse ponto
+const DURACAO_MAXIMA_AUDIO_MS = 60_000;
+const DURACAO_MINIMA_AUDIO_MS = 1_000;
+
+const SUGESTOES_PRINCIPAIS: Sugestao[] = [
+  { rotulo: 'Criar orçamento', intencao: 'ORCAMENTO' },
+  { rotulo: 'Analisar meus gastos', intencao: 'ANALISE_GASTOS' },
+  { rotulo: 'Quanto preciso ganhar?', intencao: 'RENDA_NECESSARIA' },
+  { rotulo: 'Reserva de emergência', intencao: 'RESERVA' },
+  { rotulo: 'Definir uma meta', intencao: 'META' },
+  { rotulo: 'Me ensine a investir', intencao: 'EDUCACAO' },
+  { rotulo: 'Sobre esta tela', intencao: 'PAGINA' },
+];
 
 const MENSAGEM_INICIAL: Mensagem = {
   id: 0,
   autor: 'bot',
   texto:
     'Olá! Sou o assistente financeiro do Saldin. Pergunte o que quiser sobre o seu dinheiro, como "quanto gastei com mercado?" ou "como monto minha reserva?", ou escolha um assunto abaixo.',
-  sugestoes: [
-    { rotulo: 'Criar orçamento', intencao: 'ORCAMENTO' },
-    { rotulo: 'Analisar meus gastos', intencao: 'ANALISE_GASTOS' },
-    { rotulo: 'Quanto preciso ganhar?', intencao: 'RENDA_NECESSARIA' },
-    { rotulo: 'Reserva de emergência', intencao: 'RESERVA' },
-    { rotulo: 'Definir uma meta', intencao: 'META' },
-    { rotulo: 'Me ensine a investir', intencao: 'EDUCACAO' },
-    { rotulo: 'Sobre esta tela', intencao: 'PAGINA' },
-  ],
+  sugestoes: SUGESTOES_PRINCIPAIS,
 };
 
 // ============================================================
@@ -188,7 +218,7 @@ function visualSugestao(sugestao: Sugestao, indice: number, P: PaletaChat): { co
 }
 
 // ============================================================
-// TEXTO COM **NEGRITO**
+// TEXTO COM **NEGRITO**, DATAS E IDS
 // ============================================================
 
 function renderizarTexto(texto: string, estiloNegrito: object): ReactNode[] {
@@ -201,6 +231,87 @@ function renderizarTexto(texto: string, estiloNegrito: object): ReactNode[] {
       parte
     ),
   );
+}
+
+const doisDigitos = (n: number) => String(n).padStart(2, '0');
+
+/** 14:05 */
+function formatarHora(data: Date): string {
+  return `${doisDigitos(data.getHours())}:${doisDigitos(data.getMinutes())}`;
+}
+
+/** Lista de conversas: "Hoje, 14:05", "Ontem, 09:12" ou "08/12/2026". */
+function formatarDataConversa(data: Date): string {
+  const hoje = new Date();
+  const ontem = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 1);
+  const mesmoDia = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (mesmoDia(data, hoje)) return `Hoje, ${formatarHora(data)}`;
+  if (mesmoDia(data, ontem)) return `Ontem, ${formatarHora(data)}`;
+  return `${doisDigitos(data.getDate())}/${doisDigitos(data.getMonth() + 1)}/${data.getFullYear()}`;
+}
+
+/** 0:07 */
+function formatarDuracao(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${doisDigitos(s % 60)}`;
+}
+
+/** Data vinda do servidor (ISO com fuso); inválida → undefined. */
+function lerData(valor?: string | null): Date | undefined {
+  if (!valor) return undefined;
+  const d = new Date(valor);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
+/** Código único da mensagem (UUID v4). */
+function gerarIdCliente(): string {
+  const cripto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (cripto?.randomUUID) return cripto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+/** Lê o arquivo gravado (file:// no celular, blob: no navegador) como base64 + tipo. */
+async function lerAudio(uri: string): Promise<{ base64: string; tipo: string }> {
+  const blob = await (await fetch(uri)).blob();
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => {
+      const resultado = typeof leitor.result === 'string' ? leitor.result : '';
+      resolve(resultado.slice(resultado.indexOf(',') + 1));
+    };
+    leitor.onerror = () => reject(leitor.error ?? new Error('Falha ao ler o áudio.'));
+    leitor.readAsDataURL(blob);
+  });
+  // O tipo do blob nem sempre vem no celular: deduz pela extensão
+  let tipo = blob.type && blob.type.startsWith('audio/') ? blob.type : '';
+  if (!tipo) {
+    const ext = uri.split('?')[0].split('.').pop()?.toLowerCase();
+    tipo = ext === 'webm' ? 'audio/webm' : ext === 'wav' ? 'audio/wav' : 'audio/mp4';
+  }
+  return { base64, tipo };
+}
+
+/** Mensagens salvas → mensagens da tela (a última do assistente ganha os botões de assunto). */
+function remontar(salvas: MensagemSalva[], proximoId: () => number): Mensagem[] {
+  const lista: Mensagem[] = [{ ...MENSAGEM_INICIAL, sugestoes: undefined }];
+  for (const m of salvas) {
+    const doUsuario = m.remetente === 'USER';
+    lista.push({
+      id: proximoId(),
+      autor: doUsuario ? 'usuario' : 'bot',
+      texto: m.conteudo,
+      idServidor: m.idMensagem,
+      remetente: doUsuario ? undefined : m.remetente === 'GEMINI' ? 'GEMINI' : 'CHATBOT',
+      data: lerData(m.dataEnvio),
+    });
+  }
+  const ultimaDoBot = [...lista].reverse().find((m) => m.autor === 'bot');
+  if (ultimaDoBot) ultimaDoBot.sugestoes = SUGESTOES_PRINCIPAIS;
+  return lista;
 }
 
 // ============================================================
@@ -227,9 +338,35 @@ export default function ChatFinanceiro({
   // Assunto que o bot está esperando (ex.: META pedindo "5000 em 10 meses").
   const [aguardando, setAguardando] = useState<string | null>(null);
 
+  // Conversa atual (null = nova, ainda não salva) e o título dela
+  const [idConversa, setIdConversa] = useState<number | null>(null);
+  const [titulo, setTitulo] = useState<string | null>(null);
+
+  // Lista de conversas
+  const [painel, setPainel] = useState<'chat' | 'lista'>('chat');
+  const [conversas, setConversas] = useState<ConversaResumo[]>([]);
+  const [carregandoLista, setCarregandoLista] = useState(false);
+  const [erroLista, setErroLista] = useState<string | null>(null);
+  const [confirmarExclusao, setConfirmarExclusao] = useState<number | null>(null);
+  const [abrindoConversa, setAbrindoConversa] = useState(false);
+
+  // Editar/reenviar: ações abertas num balão e a mensagem sendo editada
+  const [acoesDe, setAcoesDe] = useState<number | null>(null);
+  const [editando, setEditando] = useState<Mensagem | null>(null);
+
+  // Áudio
+  const gravador = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const estadoGravacao = useAudioRecorderState(gravador, 250);
+  const [gravando, setGravando] = useState(false);
+  const [transcrevendo, setTranscrevendo] = useState(false);
+  const [avisoAudio, setAvisoAudio] = useState<string | null>(null);
+
   const proximoId = useRef(1);
   const rolagem = useRef<ComponentRef<typeof ScrollView>>(null);
   const ativo = useRef(true);
+  const gravandoRef = useRef(false);
+  const inicioGravacao = useRef(0);
+  const limiteGravacao = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     ativo.current = true;
@@ -247,53 +384,218 @@ export default function ChatFinanceiro({
     return () => inscricao.remove();
   }, []);
 
-  const adicionar = useCallback((mensagem: Omit<Mensagem, 'id'>) => {
-    setMensagens((atuais) => [...atuais, { ...mensagem, id: proximoId.current++ }]);
+  const novoId = useCallback(() => proximoId.current++, []);
+
+  const adicionar = useCallback((mensagem: Omit<Mensagem, 'id'>): number => {
+    const id = proximoId.current++;
+    setMensagens((atuais) => [...atuais, { ...mensagem, id }]);
+    return id;
   }, []);
 
+  // =========================================================
+  // CONVERSA NOVA / LISTA / ABRIR / EXCLUIR
+  // =========================================================
+
+  const novaConversa = useCallback(() => {
+    setIdConversa(null);
+    setTitulo(null);
+    setMensagens([MENSAGEM_INICIAL]);
+    setAguardando(null);
+    setEditando(null);
+    setAcoesDe(null);
+    setTexto('');
+    setAvisoAudio(null);
+    setPainel('chat');
+  }, []);
+
+  // Sempre que o chat abre, começa numa conversa nova (as antigas ficam em "Conversas").
+  // Ajuste durante o render (padrão do React para reagir à mudança de uma prop).
+  const [visivelAntes, setVisivelAntes] = useState(visivel);
+  if (visivel !== visivelAntes) {
+    setVisivelAntes(visivel);
+    if (visivel) novaConversa();
+  }
+
+  const postar = useCallback(
+    async <T,>(caminho: string, corpo: object): Promise<T> => {
+      if (!token) throw new Error('Token de autenticação não encontrado.');
+      const resposta = await fetch(`${apiUrl}/api${caminho}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, ...corpo }),
+      });
+      if (!resposta.ok) throw new Error(`Erro na requisição ${caminho}: HTTP ${resposta.status}`);
+      return (await resposta.json()) as T;
+    },
+    [apiUrl, token],
+  );
+
+  const carregarConversas = useCallback(async () => {
+    setCarregandoLista(true);
+    setErroLista(null);
+    try {
+      const dados = await postar<{ sucesso?: boolean; mensagem?: string; conversas?: ConversaResumo[] }>(
+        '/conversas/listar',
+        {},
+      );
+      if (!ativo.current) return;
+      if (dados.sucesso === false) {
+        setErroLista(dados.mensagem || 'Não foi possível carregar as suas conversas.');
+        return;
+      }
+      setConversas(Array.isArray(dados.conversas) ? dados.conversas : []);
+    } catch (erro) {
+      console.error('Erro ao listar conversas:', erro);
+      if (ativo.current) setErroLista('Não foi possível carregar as suas conversas. Verifique sua conexão.');
+    } finally {
+      if (ativo.current) setCarregandoLista(false);
+    }
+  }, [postar]);
+
+  const abrirLista = useCallback(() => {
+    if (enviando || gravando || transcrevendo) return;
+    setConfirmarExclusao(null);
+    setAcoesDe(null);
+    setPainel('lista');
+    carregarConversas();
+  }, [carregarConversas, enviando, gravando, transcrevendo]);
+
+  const abrirConversa = async (conversa: ConversaResumo) => {
+    if (abrindoConversa) return;
+    setAbrindoConversa(true);
+    setErroLista(null);
+    try {
+      const dados = await postar<{
+        sucesso?: boolean;
+        mensagem?: string;
+        idConversa?: number;
+        titulo?: string;
+        mensagens?: MensagemSalva[];
+      }>('/conversas/mensagens', { idConversa: conversa.idConversa });
+      if (!ativo.current) return;
+      if (dados.sucesso === false || !dados.idConversa) {
+        setErroLista(dados.mensagem || 'Não foi possível abrir esta conversa.');
+        carregarConversas();
+        return;
+      }
+      setIdConversa(dados.idConversa);
+      setTitulo(dados.titulo ?? conversa.titulo);
+      setMensagens(remontar(Array.isArray(dados.mensagens) ? dados.mensagens : [], novoId));
+      setAguardando(null);
+      setEditando(null);
+      setTexto('');
+      setPainel('chat');
+    } catch (erro) {
+      console.error('Erro ao abrir conversa:', erro);
+      if (ativo.current) setErroLista('Não foi possível abrir esta conversa. Verifique sua conexão.');
+    } finally {
+      if (ativo.current) setAbrindoConversa(false);
+    }
+  };
+
+  const excluirConversa = async (conversa: ConversaResumo) => {
+    setConfirmarExclusao(null);
+    try {
+      const dados = await postar<{ sucesso?: boolean; mensagem?: string }>('/conversas/excluir', {
+        idConversa: conversa.idConversa,
+      });
+      if (!ativo.current) return;
+      if (dados.sucesso === false) {
+        setErroLista(dados.mensagem || 'Não foi possível excluir a conversa.');
+      }
+      // A conversa aberta foi excluída: o chat volta a ser uma conversa nova
+      if (idConversa === conversa.idConversa) {
+        setIdConversa(null);
+        setTitulo(null);
+        setMensagens([MENSAGEM_INICIAL]);
+      }
+      carregarConversas();
+    } catch (erro) {
+      console.error('Erro ao excluir conversa:', erro);
+      if (ativo.current) setErroLista('Não foi possível excluir a conversa. Verifique sua conexão.');
+    }
+  };
+
+  // =========================================================
+  // ENVIAR (nova mensagem, edição ou reenvio)
+  // =========================================================
+
   const enviar = useCallback(
-    async (intencao: string | null, mensagem: string, exibir: string) => {
+    async ({
+      intencao,
+      mensagem,
+      exibir,
+      substituir,
+      mesmoCodigo,
+    }: {
+      intencao: string | null;
+      mensagem: string;
+      exibir: string;
+      /** Editar/reenviar: esta mensagem e as seguintes saem da tela (e do servidor). */
+      substituir?: Mensagem;
+      /** Reenviar uma mensagem que não chegou a ser confirmada: usa o mesmo código. */
+      mesmoCodigo?: boolean;
+    }) => {
       if (enviando) return;
 
-      // Últimas mensagens (sem a saudação inicial e sem avisos de erro): o assistente lembra a conversa
-      const historico = mensagens
-        .filter((m) => m.id !== MENSAGEM_INICIAL.id && !m.erro && m.texto.trim())
-        .slice(-MAX_HISTORICO)
-        .map((m) => ({ autor: m.autor, texto: m.texto.slice(0, 1500) }));
+      const idCliente = mesmoCodigo && substituir?.idCliente ? substituir.idCliente : gerarIdCliente();
+      const novaMensagem: Mensagem = {
+        id: proximoId.current++,
+        autor: 'usuario',
+        texto: exibir,
+        idCliente,
+        data: new Date(),
+      };
 
-      adicionar({ autor: 'usuario', texto: exibir });
+      setMensagens((atuais) => {
+        if (!substituir) return [...atuais, novaMensagem];
+        const corte = atuais.findIndex((m) => m.id === substituir.id);
+        return [...(corte >= 0 ? atuais.slice(0, corte) : atuais), novaMensagem];
+      });
+      setAcoesDe(null);
+      setEditando(null);
+      if (substituir) setAguardando(null);
       setEnviando(true);
 
+      const corpo = {
+        data: dataReferencia,
+        pagina,
+        intencao,
+        mensagem,
+        textoExibido: exibir,
+        idCliente,
+        idConversa,
+        // Só o que o servidor já salvou pode ser trocado lá; o resto só sai da tela
+        idMensagemEditada: substituir?.idServidor ?? null,
+      };
+
       try {
-        if (!token) {
-          throw new Error('Token de autenticação não encontrado.');
+        // Uma nova tentativa automática se a conexão cair: o mesmo código evita duplicar
+        let dados: RespostaConversar;
+        try {
+          dados = await postar<RespostaConversar>('/conversar', corpo);
+        } catch (primeiraFalha) {
+          if (!(primeiraFalha instanceof TypeError)) throw primeiraFalha;
+          await new Promise((r) => setTimeout(r, 1500));
+          dados = await postar<RespostaConversar>('/conversar', corpo);
         }
-
-        const response = await fetch(`${apiUrl}/api/conversar`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token,
-            data: dataReferencia,
-            pagina,
-            intencao,
-            mensagem,
-            historico,
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error(`Erro na requisição /api/conversar: HTTP ${response.status}`);
-        }
-
-        const dados: RespostaConversar = await response.json();
 
         if (!ativo.current) return;
 
         const resposta = typeof dados?.resposta === 'string' ? dados.resposta.trim() : '';
-
         if (!resposta) {
           throw new Error('Resposta vazia do servidor.');
+        }
+
+        if (typeof dados.idConversa === 'number') {
+          setIdConversa(dados.idConversa);
+          if (dados.titulo) setTitulo(dados.titulo);
+        }
+
+        // A pergunta ganhou o id do servidor: já pode ser editada/reenviada
+        if (typeof dados.idMensagemUsuario === 'number') {
+          const idServidor = dados.idMensagemUsuario;
+          setMensagens((atuais) => atuais.map((m) => (m.id === novaMensagem.id ? { ...m, idServidor } : m)));
         }
 
         setAguardando(
@@ -304,6 +606,9 @@ export default function ChatFinanceiro({
           autor: 'bot',
           texto: resposta,
           erro: dados.sucesso === false,
+          remetente: dados.remetente === 'GEMINI' ? 'GEMINI' : dados.remetente === 'CHATBOT' ? 'CHATBOT' : undefined,
+          idServidor: typeof dados.idMensagemResposta === 'number' ? dados.idMensagemResposta : undefined,
+          data: new Date(),
           sugestoes: Array.isArray(dados.sugestoes)
             ? dados.sugestoes.filter((s) => s && typeof s.rotulo === 'string' && typeof s.intencao === 'string')
             : [],
@@ -316,18 +621,18 @@ export default function ChatFinanceiro({
           adicionar({
             autor: 'bot',
             erro: true,
-            texto: 'Não consegui responder agora. Verifique sua conexão e tente novamente.',
+            texto: 'Não consegui responder agora. Verifique sua conexão e toque na sua mensagem para reenviar.',
           });
         }
       } finally {
         if (ativo.current) setEnviando(false);
       }
     },
-    [adicionar, apiUrl, dataReferencia, enviando, mensagens, pagina, token],
+    [adicionar, dataReferencia, enviando, idConversa, pagina, postar],
   );
 
   const aoTocarSugestao = (sugestao: Sugestao) => {
-    enviar(sugestao.intencao, '', sugestao.rotulo);
+    enviar({ intencao: sugestao.intencao, mensagem: '', exibir: sugestao.rotulo });
   };
 
   const aoEnviarTexto = () => {
@@ -335,8 +640,130 @@ export default function ChatFinanceiro({
     if (!limpo || enviando) return;
 
     setTexto('');
-    enviar(aguardando, limpo, limpo);
+    setAvisoAudio(null);
+    if (editando) {
+      // Texto editado vira pergunta escrita (vai para a IA)
+      enviar({ intencao: null, mensagem: limpo, exibir: limpo, substituir: editando });
+    } else {
+      enviar({ intencao: aguardando, mensagem: limpo, exibir: limpo });
+    }
   };
+
+  const iniciarEdicao = (mensagem: Mensagem) => {
+    setAcoesDe(null);
+    setEditando(mensagem);
+    setTexto(mensagem.texto.slice(0, TAMANHO_MAXIMO_MENSAGEM));
+  };
+
+  const cancelarEdicao = () => {
+    setEditando(null);
+    setTexto('');
+  };
+
+  const reenviar = (mensagem: Mensagem) => {
+    enviar({
+      intencao: null,
+      mensagem: mensagem.texto,
+      exibir: mensagem.texto,
+      substituir: mensagem,
+      mesmoCodigo: mensagem.idServidor == null,
+    });
+  };
+
+  // =========================================================
+  // ÁUDIO: grava → Gemini transcreve → texto vai para a caixa
+  // =========================================================
+
+  const pararGravacao = useCallback(async () => {
+    if (!gravandoRef.current) return null;
+    gravandoRef.current = false;
+    if (limiteGravacao.current) {
+      clearTimeout(limiteGravacao.current);
+      limiteGravacao.current = null;
+    }
+    setGravando(false);
+    try {
+      await gravador.stop();
+    } catch (erro) {
+      console.error('Erro ao parar a gravação:', erro);
+    }
+    setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    return gravador.uri;
+  }, [gravador]);
+
+  const iniciarGravacao = async () => {
+    if (enviando || transcrevendo || gravandoRef.current) return;
+    setAvisoAudio(null);
+    try {
+      const permissao = await requestRecordingPermissionsAsync();
+      if (!permissao.granted) {
+        setAvisoAudio('Para enviar áudio, permita o uso do microfone nas configurações.');
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await gravador.prepareToRecordAsync();
+      gravador.record();
+      gravandoRef.current = true;
+      inicioGravacao.current = Date.now();
+      // Limite de 1 minuto: para e transcreve sozinho
+      limiteGravacao.current = setTimeout(() => concluirRef.current(), DURACAO_MAXIMA_AUDIO_MS);
+      setGravando(true);
+    } catch (erro) {
+      console.error('Erro ao gravar:', erro);
+      setAvisoAudio('Não foi possível usar o microfone agora.');
+    }
+  };
+
+  const cancelarGravacao = async () => {
+    await pararGravacao();
+  };
+
+  const concluirGravacao = useCallback(async () => {
+    const duracao = Date.now() - inicioGravacao.current;
+    const uri = await pararGravacao();
+    if (!uri) return;
+    if (duracao < DURACAO_MINIMA_AUDIO_MS) {
+      setAvisoAudio('O áudio ficou muito curto. Toque no microfone e fale a sua pergunta.');
+      return;
+    }
+    setTranscrevendo(true);
+    try {
+      const { base64, tipo } = await lerAudio(uri);
+      const dados = await postar<{ sucesso?: boolean; mensagem?: string; texto?: string }>(
+        '/conversas/transcrever',
+        { audioBase64: base64, tipoAudio: tipo },
+      );
+      if (!ativo.current) return;
+      if (dados.sucesso && dados.texto) {
+        // Vai para a caixa: a pessoa confere e envia
+        setTexto((atual) => (atual.trim() ? `${atual.trim()} ${dados.texto}` : dados.texto!).slice(0, TAMANHO_MAXIMO_MENSAGEM));
+      } else {
+        setAvisoAudio(dados.mensagem || 'Não consegui entender o áudio. Tente de novo.');
+      }
+    } catch (erro) {
+      console.error('Erro ao transcrever:', erro);
+      if (ativo.current) setAvisoAudio('Não consegui enviar o áudio. Verifique sua conexão.');
+    } finally {
+      if (ativo.current) setTranscrevendo(false);
+    }
+  }, [pararGravacao, postar]);
+
+  // O temporizador do limite chama sempre a versão mais nova de concluirGravacao
+  const concluirRef = useRef(concluirGravacao);
+  useEffect(() => {
+    concluirRef.current = concluirGravacao;
+  }, [concluirGravacao]);
+
+  // Fechou o chat gravando: descarta a gravação
+  useEffect(() => {
+    if (!visivel && gravandoRef.current) {
+      pararGravacao();
+    }
+  }, [visivel, pararGravacao]);
+
+  // =========================================================
+  // VISUAL
+  // =========================================================
 
   // No tema colorido, os destaques (balão do usuário, avatar, enviar) usam degradê.
   const gradienteDestaque: [string, string] = [P.cores.violet, P.cores.pink];
@@ -344,10 +771,351 @@ export default function ChatFinanceiro({
   const corTextoUsuario = P.colorido
     ? textoSobre(misturar(P.cores.violet, P.cores.pink, 0.5))
     : textoSobre(P.primaria);
-  const podeEnviar = texto.trim().length > 0 && !enviando;
+  const corDestaque = P.colorido ? P.cores.violet : P.primaria;
+  const temTexto = texto.trim().length > 0;
+  const podeEnviar = temTexto && !enviando && !transcrevendo;
+  const ocupado = enviando || transcrevendo || gravando;
 
   // Só os botões da última mensagem do bot ficam ativos (as antigas viram histórico).
   const ultimaDoBot = [...mensagens].reverse().find((m) => m.autor === 'bot')?.id;
+
+  const etiquetaRemetente = (remetente: Remetente) => {
+    const gemini = remetente === 'GEMINI';
+    const cor = gemini ? (P.colorido ? P.cores.violet : P.primaria) : P.colorido ? P.cores.cyan : P.textoSuave;
+    return (
+      <View style={[estilos.etiqueta, { borderColor: comAlfa(cor, 0.45), backgroundColor: comAlfa(cor, 0.1) }]}>
+        <Ionicons name={gemini ? 'sparkles' : 'chatbubbles-outline'} size={11} color={cor} />
+        <Text style={[estilos.etiquetaTexto, { color: cor }]}>{gemini ? 'Gemini' : 'Chatbot'}</Text>
+      </View>
+    );
+  };
+
+  // ───── PAINEL: LISTA DE CONVERSAS ─────
+  const listaDeConversas = (
+    <ScrollView style={estilos.lista} contentContainerStyle={estilos.listaConteudo} showsVerticalScrollIndicator={false}>
+      <Pressable
+        onPress={novaConversa}
+        style={({ pressed }) => [estilos.itemNova, pressed && estilos.pressionado]}
+        accessibilityRole="button"
+        accessibilityLabel="Nova conversa"
+      >
+        <Ionicons name="add" size={20} color={corDestaque} />
+        <Text style={[estilos.itemNovaTexto, { color: corDestaque }]}>Nova conversa</Text>
+      </Pressable>
+
+      {erroLista && (
+        <View style={estilos.avisoLista}>
+          <Text style={estilos.avisoListaTexto}>{erroLista}</Text>
+          <Pressable onPress={carregarConversas} accessibilityRole="button">
+            <Text style={[estilos.linkAcao, { color: corDestaque }]}>Tentar de novo</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {carregandoLista ? (
+        <ActivityIndicator style={{ marginTop: 24 }} color={corDestaque} />
+      ) : (
+        !erroLista &&
+        conversas.length === 0 && (
+          <Text style={estilos.vazio}>Você ainda não tem conversas salvas. Elas aparecem aqui depois da primeira pergunta.</Text>
+        )
+      )}
+
+      {!carregandoLista &&
+        conversas.map((conversa) => {
+          const aberta = idConversa === conversa.idConversa;
+          const data = lerData(conversa.dataUltimaMensagem);
+          return (
+            <View key={conversa.idConversa} style={[estilos.itemConversa, aberta && { borderColor: corDestaque }]}>
+              {confirmarExclusao === conversa.idConversa ? (
+                <View style={estilos.confirmacao}>
+                  <Text style={estilos.confirmacaoTexto} numberOfLines={2}>
+                    Excluir “{conversa.titulo}”? As mensagens serão apagadas.
+                  </Text>
+                  <View style={estilos.confirmacaoBotoes}>
+                    <Pressable onPress={() => setConfirmarExclusao(null)} style={estilos.botaoPequeno} accessibilityRole="button">
+                      <Text style={estilos.botaoPequenoTexto}>Cancelar</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => excluirConversa(conversa)}
+                      style={[estilos.botaoPequeno, { backgroundColor: P.vermelho, borderColor: P.vermelho }]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={[estilos.botaoPequenoTexto, { color: '#FFFFFF' }]}>Excluir</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <Pressable
+                    onPress={() => abrirConversa(conversa)}
+                    disabled={abrindoConversa}
+                    style={({ pressed }) => [estilos.itemConversaToque, pressed && estilos.pressionado]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Abrir conversa ${conversa.titulo}`}
+                  >
+                    <Text style={estilos.itemTitulo} numberOfLines={1}>
+                      {conversa.titulo}
+                    </Text>
+                    {data && <Text style={estilos.itemData}>{formatarDataConversa(data)}</Text>}
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setConfirmarExclusao(conversa.idConversa)}
+                    style={estilos.botaoLixeira}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Excluir conversa ${conversa.titulo}`}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={P.textoSuave} />
+                  </Pressable>
+                </>
+              )}
+            </View>
+          );
+        })}
+
+      {abrindoConversa && <ActivityIndicator style={{ marginTop: 12 }} color={corDestaque} />}
+    </ScrollView>
+  );
+
+  // ───── PAINEL: MENSAGENS ─────
+  const listaDeMensagens = (
+    <ScrollView
+      ref={rolagem}
+      style={estilos.lista}
+      contentContainerStyle={estilos.listaConteudo}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      onContentSizeChange={() => rolagem.current?.scrollToEnd({ animated: true })}
+    >
+      {mensagens.map((mensagem) => {
+        const doUsuario = mensagem.autor === 'usuario';
+        const emEdicao = editando?.id === mensagem.id;
+
+        const estiloBalao = [
+          estilos.balao,
+          doUsuario ? estilos.balaoUsuario : estilos.balaoBot,
+          mensagem.erro && estilos.balaoErro,
+          emEdicao && estilos.balaoEditando,
+        ];
+
+        const conteudoBalao = (
+          <Text style={[estilos.textoBalao, doUsuario && { color: corTextoUsuario }]}>
+            {renderizarTexto(mensagem.texto, doUsuario ? estilos.negritoUsuario : estilos.negrito)}
+          </Text>
+        );
+
+        const balao =
+          doUsuario && P.colorido ? (
+            <LinearGradient colors={gradienteDestaque} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={estiloBalao}>
+              {conteudoBalao}
+            </LinearGradient>
+          ) : (
+            <View style={estiloBalao}>{conteudoBalao}</View>
+          );
+
+        return (
+          <View key={mensagem.id} style={doUsuario ? estilos.linhaUsuario : estilos.linhaBot}>
+            {!doUsuario && mensagem.remetente && etiquetaRemetente(mensagem.remetente)}
+
+            {doUsuario ? (
+              // Tocar (ou segurar) a própria mensagem mostra Editar / Reenviar
+              <Pressable
+                onPress={() => !ocupado && setAcoesDe(acoesDe === mensagem.id ? null : mensagem.id)}
+                onLongPress={() => !ocupado && setAcoesDe(mensagem.id)}
+                style={estilos.toqueBalao}
+                accessibilityRole="button"
+                accessibilityLabel="Sua mensagem. Toque para editar ou reenviar."
+              >
+                {balao}
+              </Pressable>
+            ) : (
+              balao
+            )}
+
+            {mensagem.data && (
+              <Text style={[estilos.hora, doUsuario && estilos.horaUsuario]}>
+                {emEdicao ? 'Editando…' : formatarHora(mensagem.data)}
+              </Text>
+            )}
+
+            {doUsuario && acoesDe === mensagem.id && !ocupado && (
+              <View style={estilos.acoes}>
+                <Pressable
+                  onPress={() => iniciarEdicao(mensagem)}
+                  style={({ pressed }) => [estilos.acao, pressed && estilos.pressionado]}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="create-outline" size={15} color={corDestaque} />
+                  <Text style={[estilos.acaoTexto, { color: corDestaque }]}>Editar</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => reenviar(mensagem)}
+                  style={({ pressed }) => [estilos.acao, pressed && estilos.pressionado]}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="refresh" size={15} color={corDestaque} />
+                  <Text style={[estilos.acaoTexto, { color: corDestaque }]}>Reenviar</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {!doUsuario &&
+              mensagem.id === ultimaDoBot &&
+              !ocupado &&
+              !editando &&
+              !!mensagem.sugestoes?.length && (
+                <View style={estilos.sugestoes}>
+                  {mensagem.sugestoes.map((sugestao, indice) => {
+                    const { cor, icone } = visualSugestao(sugestao, indice, P);
+                    const corTexto = P.colorido ? misturar(cor, P.texto, 0.3) : P.primaria;
+
+                    return (
+                      <Pressable
+                        key={`${sugestao.intencao}-${sugestao.rotulo}`}
+                        style={({ pressed }) => [
+                          estilos.sugestao,
+                          P.colorido && {
+                            backgroundColor: comAlfa(cor, P.escuro ? 0.16 : 0.1),
+                            borderColor: comAlfa(cor, 0.45),
+                          },
+                          pressed && estilos.sugestaoPressionada,
+                        ]}
+                        onPress={() => aoTocarSugestao(sugestao)}
+                        accessibilityRole="button"
+                        accessibilityLabel={sugestao.rotulo}
+                      >
+                        <Ionicons name={icone} size={16} color={cor} />
+                        <Text style={[estilos.sugestaoTexto, { color: corTexto }]}>{sugestao.rotulo}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+          </View>
+        );
+      })}
+
+      {enviando && (
+        <View style={estilos.linhaBot}>
+          <View style={[estilos.balao, estilos.balaoBot, estilos.balaoDigitando]}>
+            <ActivityIndicator size="small" color={P.colorido ? P.cores.cyan : P.primaria} />
+            <Text style={estilos.textoDigitando}>Pensando...</Text>
+          </View>
+        </View>
+      )}
+    </ScrollView>
+  );
+
+  // ───── RODAPÉ: campo, edição e áudio ─────
+  const fundoBotaoPrincipal = P.colorido && (
+    <LinearGradient colors={gradienteDestaque} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+  );
+
+  const rodape = (
+    <>
+      {editando && (
+        <View style={estilos.faixaEdicao}>
+          <Ionicons name="create-outline" size={16} color={corDestaque} />
+          <Text style={estilos.faixaEdicaoTexto} numberOfLines={1}>
+            Editando mensagem
+          </Text>
+          <Pressable onPress={cancelarEdicao} hitSlop={8} accessibilityRole="button" accessibilityLabel="Cancelar edição">
+            <Text style={[estilos.linkAcao, { color: corDestaque }]}>Cancelar</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {avisoAudio && (
+        <Text style={estilos.avisoAudio} onPress={() => setAvisoAudio(null)}>
+          {avisoAudio}
+        </Text>
+      )}
+
+      <View style={estilos.rodape}>
+        {gravando ? (
+          <>
+            <Pressable
+              onPress={cancelarGravacao}
+              style={estilos.botaoSecundario}
+              accessibilityRole="button"
+              accessibilityLabel="Descartar áudio"
+            >
+              <Ionicons name="trash-outline" size={20} color={P.vermelho} />
+            </Pressable>
+            <View style={[estilos.campo, estilos.campoGravando]}>
+              <View style={[estilos.pontoGravando, { backgroundColor: P.vermelho }]} />
+              <Text style={estilos.textoGravando}>
+                Gravando {formatarDuracao(estadoGravacao.durationMillis ?? 0)} / {formatarDuracao(DURACAO_MAXIMA_AUDIO_MS)}
+              </Text>
+            </View>
+            <Pressable
+              onPress={concluirGravacao}
+              style={estilos.botaoEnviar}
+              accessibilityRole="button"
+              accessibilityLabel="Concluir áudio e transcrever"
+            >
+              {fundoBotaoPrincipal}
+              <Ionicons name="checkmark" size={24} color={corTextoUsuario} />
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <View style={estilos.campo}>
+              {transcrevendo ? (
+                <View style={estilos.campoTranscrevendo}>
+                  <ActivityIndicator size="small" color={corDestaque} />
+                  <Text style={estilos.textoGravando}>Transcrevendo o áudio…</Text>
+                </View>
+              ) : (
+                <TextInput
+                  style={estilos.input}
+                  value={texto}
+                  onChangeText={setTexto}
+                  placeholder={
+                    editando ? 'Edite a sua mensagem...' : aguardando ? 'Ex.: 5000 em 10 meses' : 'Escreva ou grave sua pergunta...'
+                  }
+                  placeholderTextColor={P.textoFraco}
+                  selectionColor={corDestaque}
+                  keyboardAppearance={P.escuro ? 'dark' : 'light'}
+                  maxLength={TAMANHO_MAXIMO_MENSAGEM}
+                  returnKeyType="send"
+                  onSubmitEditing={aoEnviarTexto}
+                  blurOnSubmit={false}
+                  editable={!enviando}
+                  autoFocus={!!editando}
+                />
+              )}
+            </View>
+
+            {temTexto || editando ? (
+              <Pressable
+                onPress={aoEnviarTexto}
+                disabled={!podeEnviar}
+                style={[estilos.botaoEnviar, !podeEnviar && estilos.botaoEnviarDesativado]}
+                accessibilityRole="button"
+                accessibilityLabel={editando ? 'Enviar mensagem editada' : 'Enviar mensagem'}
+              >
+                {fundoBotaoPrincipal}
+                <Ionicons name={editando ? 'checkmark' : 'arrow-up'} size={22} color={corTextoUsuario} />
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={iniciarGravacao}
+                disabled={enviando || transcrevendo}
+                style={[estilos.botaoEnviar, (enviando || transcrevendo) && estilos.botaoEnviarDesativado]}
+                accessibilityRole="button"
+                accessibilityLabel="Gravar pergunta por áudio"
+              >
+                {fundoBotaoPrincipal}
+                <Ionicons name="mic" size={22} color={corTextoUsuario} />
+              </Pressable>
+            )}
+          </>
+        )}
+      </View>
+    </>
+  );
 
   return (
     <Modal
@@ -356,7 +1124,7 @@ export default function ChatFinanceiro({
       // Celular: tela cheia deslizando de baixo.
       transparent={desktop}
       animationType={desktop ? 'fade' : 'slide'}
-      onRequestClose={aoFechar}
+      onRequestClose={painel === 'lista' ? () => setPainel('chat') : aoFechar}
       statusBarTranslucent
     >
       <View style={desktop ? estilos.fundoDesktop : estilos.teclado}>
@@ -387,170 +1155,91 @@ export default function ChatFinanceiro({
         >
           {/* ───── CABEÇALHO ───── */}
           <View style={[estilos.cabecalho, desktop && estilos.cabecalhoDesktop]}>
-            <Pressable
-              onPress={aoFechar}
-              style={estilos.botaoFechar}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Fechar conversa"
-            >
-              <Ionicons name={desktop ? 'close' : 'chevron-down'} size={22} color={P.texto} />
-            </Pressable>
+            {painel === 'lista' ? (
+              <Pressable
+                onPress={() => setPainel('chat')}
+                style={estilos.botaoFechar}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Voltar para a conversa"
+              >
+                <Ionicons name="arrow-back" size={22} color={P.texto} />
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={aoFechar}
+                style={estilos.botaoFechar}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Fechar conversa"
+              >
+                <Ionicons name={desktop ? 'close' : 'chevron-down'} size={22} color={P.texto} />
+              </Pressable>
+            )}
 
             <View style={estilos.cabecalhoTextos}>
               <Text style={estilos.titulo} numberOfLines={1}>
-                Consultor financeiro
+                {painel === 'lista' ? 'Conversas' : 'Consultor financeiro'}
               </Text>
               <Text style={estilos.subtitulo} numberOfLines={1}>
-                Educação financeira
+                {painel === 'lista' ? 'Suas conversas salvas' : (titulo ?? 'Nova conversa')}
               </Text>
             </View>
 
-            {P.colorido ? (
-              <LinearGradient
-                colors={gradienteDestaque}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={estilos.avatar}
-              >
-                <Ionicons name="sparkles" size={20} color={corTextoUsuario} />
-              </LinearGradient>
-            ) : (
-              <View style={estilos.avatar}>
-                <Ionicons name="sparkles" size={20} color={P.primaria} />
-              </View>
+            {painel === 'chat' && (
+              <>
+                <Pressable
+                  onPress={abrirLista}
+                  disabled={ocupado}
+                  style={({ pressed }) => [estilos.botaoCabecalho, ocupado && estilos.desativado, pressed && estilos.pressionado]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Conversas salvas"
+                >
+                  <Ionicons name="chatbubbles-outline" size={20} color={P.texto} />
+                </Pressable>
+                <Pressable
+                  onPress={novaConversa}
+                  disabled={ocupado}
+                  style={({ pressed }) => [estilos.botaoCabecalho, ocupado && estilos.desativado, pressed && estilos.pressionado]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Nova conversa"
+                >
+                  <Ionicons name="create-outline" size={20} color={P.texto} />
+                </Pressable>
+              </>
             )}
+
+            {desktop &&
+              (P.colorido ? (
+                <LinearGradient colors={gradienteDestaque} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={estilos.avatar}>
+                  <Ionicons name="sparkles" size={20} color={corTextoUsuario} />
+                </LinearGradient>
+              ) : (
+                <View style={estilos.avatar}>
+                  <Ionicons name="sparkles" size={20} color={P.primaria} />
+                </View>
+              ))}
           </View>
 
-          {/* ───── MENSAGENS ───── */}
-          <ScrollView
-            ref={rolagem}
-            style={estilos.lista}
-            contentContainerStyle={estilos.listaConteudo}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            onContentSizeChange={() => rolagem.current?.scrollToEnd({ animated: true })}
-          >
-            {mensagens.map((mensagem) => {
-              const doUsuario = mensagem.autor === 'usuario';
+          {painel === 'lista' ? (
+            listaDeConversas
+          ) : (
+            <>
+              {listaDeMensagens}
 
-              const estiloBalao = [
-                estilos.balao,
-                doUsuario ? estilos.balaoUsuario : estilos.balaoBot,
-                mensagem.erro && estilos.balaoErro,
-              ];
-
-              const conteudoBalao = (
-                <Text style={[estilos.textoBalao, doUsuario && { color: corTextoUsuario }]}>
-                  {renderizarTexto(mensagem.texto, doUsuario ? estilos.negritoUsuario : estilos.negrito)}
+              {/* Transparência: perguntas escritas e áudios vão para a IA do Google */}
+              <Text style={estilos.avisoIa}>
+                Perguntas escritas e áudios passam pela IA do Google (Gemini) e podem conter erros.{' '}
+                <Text style={estilos.avisoIaLink} onPress={() => setPrivacidadeAberta(true)} accessibilityRole="link">
+                  Saiba mais
                 </Text>
-              );
+              </Text>
 
-              return (
-                <View key={mensagem.id} style={doUsuario ? estilos.linhaUsuario : estilos.linhaBot}>
-                  {doUsuario && P.colorido ? (
-                    <LinearGradient
-                      colors={gradienteDestaque}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={estiloBalao}
-                    >
-                      {conteudoBalao}
-                    </LinearGradient>
-                  ) : (
-                    <View style={estiloBalao}>{conteudoBalao}</View>
-                  )}
-
-                  {!doUsuario &&
-                    mensagem.id === ultimaDoBot &&
-                    !enviando &&
-                    !!mensagem.sugestoes?.length && (
-                      <View style={estilos.sugestoes}>
-                        {mensagem.sugestoes.map((sugestao, indice) => {
-                          const { cor, icone } = visualSugestao(sugestao, indice, P);
-                          const corTexto = P.colorido ? misturar(cor, P.texto, 0.3) : P.primaria;
-
-                          return (
-                            <Pressable
-                              key={`${sugestao.intencao}-${sugestao.rotulo}`}
-                              style={({ pressed }) => [
-                                estilos.sugestao,
-                                P.colorido && {
-                                  backgroundColor: comAlfa(cor, P.escuro ? 0.16 : 0.1),
-                                  borderColor: comAlfa(cor, 0.45),
-                                },
-                                pressed && estilos.sugestaoPressionada,
-                              ]}
-                              onPress={() => aoTocarSugestao(sugestao)}
-                              accessibilityRole="button"
-                              accessibilityLabel={sugestao.rotulo}
-                            >
-                              <Ionicons name={icone} size={16} color={cor} />
-                              <Text style={[estilos.sugestaoTexto, { color: corTexto }]}>{sugestao.rotulo}</Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    )}
-                </View>
-              );
-            })}
-
-            {enviando && (
-              <View style={estilos.linhaBot}>
-                <View style={[estilos.balao, estilos.balaoBot, estilos.balaoDigitando]}>
-                  <ActivityIndicator size="small" color={P.colorido ? P.cores.cyan : P.primaria} />
-                  <Text style={estilos.textoDigitando}>Pensando...</Text>
-                </View>
-              </View>
-            )}
-          </ScrollView>
-
-          {/* Transparência: perguntas escritas vão para a IA do Google */}
-          <Text style={estilos.avisoIa}>
-            Perguntas escritas são respondidas por IA (Google Gemini) e podem conter erros.{' '}
-            <Text style={estilos.avisoIaLink} onPress={() => setPrivacidadeAberta(true)} accessibilityRole="link">
-              Saiba mais
-            </Text>
-          </Text>
-
-          {/* ───── CAMPO DE MENSAGEM ───── */}
-          <View style={estilos.rodape}>
-            <View style={estilos.campo}>
-              <TextInput
-                style={estilos.input}
-                value={texto}
-                onChangeText={setTexto}
-                placeholder={aguardando ? 'Ex.: 5000 em 10 meses' : 'Escreva sua pergunta...'}
-                placeholderTextColor={P.textoFraco}
-                selectionColor={P.colorido ? P.cores.violet : P.primaria}
-                keyboardAppearance={P.escuro ? 'dark' : 'light'}
-                maxLength={TAMANHO_MAXIMO_MENSAGEM}
-                returnKeyType="send"
-                onSubmitEditing={aoEnviarTexto}
-                blurOnSubmit={false}
-                editable={!enviando}
-              />
-            </View>
-
-            <Pressable
-              onPress={aoEnviarTexto}
-              disabled={!podeEnviar}
-              style={[estilos.botaoEnviar, !podeEnviar && estilos.botaoEnviarDesativado]}
-              accessibilityRole="button"
-              accessibilityLabel="Enviar mensagem"
-            >
-              {P.colorido && (
-                <LinearGradient
-                  colors={gradienteDestaque}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
-              )}
-              <Ionicons name="arrow-up" size={22} color={corTextoUsuario} />
-            </Pressable>
-          </View>
+              {rodape}
+            </>
+          )}
         </KeyboardAvoidingView>
       </View>
       </View>
@@ -604,8 +1293,8 @@ function criarEstilos(P: PaletaChat) {
     cabecalho: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
-      paddingHorizontal: 22,
+      gap: 10,
+      paddingHorizontal: 18,
       paddingTop: 58,
       paddingBottom: 14,
       borderBottomWidth: StyleSheet.hairlineWidth,
@@ -621,6 +1310,18 @@ function criarEstilos(P: PaletaChat) {
       borderWidth: 1,
       borderColor: P.cartaoBorda,
     },
+    botaoCabecalho: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: P.cartaoFundo,
+      borderWidth: 1,
+      borderColor: P.cartaoBorda,
+    },
+    desativado: { opacity: 0.4 },
+    pressionado: { opacity: 0.75 },
     cabecalhoTextos: { flex: 1, minWidth: 0 },
     titulo: { fontFamily: 'PlusJakartaBold', fontSize: 18, color: P.texto },
     subtitulo: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave, marginTop: 2 },
@@ -636,10 +1337,11 @@ function criarEstilos(P: PaletaChat) {
     /* Lista */
     lista: { flex: 1 },
     listaConteudo: { paddingHorizontal: 22, paddingVertical: 18, gap: 14 },
-    linhaBot: { alignItems: 'flex-start', gap: 10 },
-    linhaUsuario: { alignItems: 'flex-end' },
+    linhaBot: { alignItems: 'flex-start', gap: 6 },
+    linhaUsuario: { alignItems: 'flex-end', gap: 6 },
 
     /* Balões */
+    toqueBalao: { maxWidth: '88%', alignItems: 'flex-end' },
     balao: { maxWidth: '88%', paddingHorizontal: 16, paddingVertical: 12 },
     balaoBot: {
       backgroundColor: P.cartaoFundo,
@@ -649,11 +1351,13 @@ function criarEstilos(P: PaletaChat) {
       borderTopLeftRadius: 6,
     },
     balaoUsuario: {
+      maxWidth: '100%',
       backgroundColor: corBalaoUsuario,
       borderRadius: 22,
       borderBottomRightRadius: 6,
     },
     balaoErro: { borderColor: P.vermelho },
+    balaoEditando: { opacity: 0.55 },
     balaoDigitando: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     textoBalao: { fontFamily: 'PlusJakartaMedium', fontSize: 14, lineHeight: 21, color: P.texto },
     // No colorido, os destaques em **negrito** do consultor ganham cor.
@@ -663,6 +1367,48 @@ function criarEstilos(P: PaletaChat) {
     },
     negritoUsuario: { fontFamily: 'PlusJakartaBold' },
     textoDigitando: { fontFamily: 'PlusJakartaMedium', fontSize: 13, color: P.textoSuave },
+    hora: { fontFamily: 'PlusJakartaMedium', fontSize: 11, color: P.textoFraco, marginTop: -2, paddingHorizontal: 4 },
+    horaUsuario: { textAlign: 'right' },
+
+    /* Quem respondeu */
+    etiqueta: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 10,
+      borderWidth: 1,
+    },
+    etiquetaTexto: { fontFamily: 'PlusJakartaBold', fontSize: 11 },
+
+    /* Editar / Reenviar */
+    acoes: { flexDirection: 'row', gap: 8 },
+    acao: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      minHeight: 34,
+      paddingHorizontal: 12,
+      borderRadius: 17,
+      backgroundColor: P.cartaoFundo,
+      borderWidth: 1,
+      borderColor: P.cartaoBorda,
+    },
+    acaoTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 12 },
+    faixaEdicao: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginHorizontal: 22,
+      marginTop: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: P.primariaFundo,
+    },
+    faixaEdicaoTexto: { flex: 1, fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave },
+    linkAcao: { fontFamily: 'PlusJakartaBold', fontSize: 13 },
 
     /* Aviso da IA, acima do campo de mensagem */
     avisoIa: {
@@ -675,9 +1421,17 @@ function criarEstilos(P: PaletaChat) {
       color: P.textoFraco,
     },
     avisoIaLink: { fontFamily: 'PlusJakartaBold', color: P.colorido ? P.cores.violet : P.primaria, textDecorationLine: 'underline' },
+    avisoAudio: {
+      marginHorizontal: 22,
+      marginTop: 8,
+      textAlign: 'center',
+      fontFamily: 'PlusJakartaSemiBold',
+      fontSize: 12,
+      color: P.vermelho,
+    },
 
     /* Sugestões */
-    sugestoes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, maxWidth: '100%' },
+    sugestoes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, maxWidth: '100%', marginTop: 4 },
     sugestao: {
       minHeight: 40,
       flexDirection: 'row',
@@ -691,6 +1445,51 @@ function criarEstilos(P: PaletaChat) {
     },
     sugestaoPressionada: { opacity: 0.75, transform: [{ scale: 0.97 }] },
     sugestaoTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 13, color: P.primaria },
+
+    /* Lista de conversas */
+    itemNova: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      minHeight: 48,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: P.cartaoBorda,
+    },
+    itemNovaTexto: { fontFamily: 'PlusJakartaBold', fontSize: 14 },
+    itemConversa: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 64,
+      borderRadius: 16,
+      backgroundColor: P.cartaoFundo,
+      borderWidth: 1,
+      borderColor: P.cartaoBorda,
+      overflow: 'hidden',
+    },
+    itemConversaToque: { flex: 1, minWidth: 0, paddingVertical: 12, paddingLeft: 16, paddingRight: 8 },
+    itemTitulo: { fontFamily: 'PlusJakartaSemiBold', fontSize: 14, color: P.texto },
+    itemData: { fontFamily: 'PlusJakartaMedium', fontSize: 12, color: P.textoSuave, marginTop: 3 },
+    botaoLixeira: { width: 48, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
+    confirmacao: { flex: 1, padding: 14, gap: 10 },
+    confirmacaoTexto: { fontFamily: 'PlusJakartaMedium', fontSize: 13, color: P.texto },
+    confirmacaoBotoes: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+    botaoPequeno: {
+      minHeight: 34,
+      paddingHorizontal: 14,
+      borderRadius: 17,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: P.cartaoBorda,
+      backgroundColor: P.fundoBase,
+    },
+    botaoPequenoTexto: { fontFamily: 'PlusJakartaSemiBold', fontSize: 13, color: P.texto },
+    vazio: { fontFamily: 'PlusJakartaMedium', fontSize: 13, color: P.textoSuave, textAlign: 'center', marginTop: 24 },
+    avisoLista: { alignItems: 'center', gap: 6 },
+    avisoListaTexto: { fontFamily: 'PlusJakartaMedium', fontSize: 13, color: P.vermelho, textAlign: 'center' },
 
     /* Rodapé */
     rodape: {
@@ -713,7 +1512,21 @@ function criarEstilos(P: PaletaChat) {
       borderWidth: 1,
       borderColor: P.cartaoBorda,
     },
+    campoGravando: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 10 },
+    campoTranscrevendo: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    pontoGravando: { width: 10, height: 10, borderRadius: 5 },
+    textoGravando: { fontFamily: 'PlusJakartaSemiBold', fontSize: 13, color: P.texto },
     input: { fontFamily: 'PlusJakartaMedium', fontSize: 14, color: P.texto, paddingVertical: 10 },
+    botaoSecundario: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: P.cartaoFundo,
+      borderWidth: 1,
+      borderColor: P.cartaoBorda,
+    },
     botaoEnviar: {
       width: 52,
       height: 52,
