@@ -9,6 +9,7 @@ import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import com.bruno.saldin.dto.usuario.DadosPessoaisResponseStatus;
 import com.bruno.saldin.repository.autenticacao.CodigoTemporarioRepository;
 import com.bruno.saldin.repository.autenticacao.TokenLoginRepository;
+import com.bruno.saldin.repository.chat.ConversaIaRepository;
 import com.bruno.saldin.repository.usuario.UsuarioRepository;
 import com.bruno.saldin.service.autenticacao.Codigo;
 import com.bruno.saldin.service.autenticacao.Token;
@@ -39,6 +40,7 @@ public class ExclusaoContaService {
     private final Codigo cod;
     private final EnviarEmail enviarEmail;
     private final CacheUsuarioService cacheUsuario;
+    private final ConversaIaRepository conversaIaRepository;
 
     public ExclusaoContaService(
             UsuarioRepository usuarioRepository,
@@ -47,9 +49,11 @@ public class ExclusaoContaService {
             Token tokenService,
             Codigo cod,
             EnviarEmail enviarEmail,
-            CacheUsuarioService cacheUsuario
+            CacheUsuarioService cacheUsuario,
+            ConversaIaRepository conversaIaRepository
     ) {
         this.cacheUsuario = cacheUsuario;
+        this.conversaIaRepository = conversaIaRepository;
         this.usuarioRepository = usuarioRepository;
         this.codigoTemporarioRepository = codigoTemporarioRepository;
         this.tokenLoginRepository = tokenLoginRepository;
@@ -144,6 +148,7 @@ public class ExclusaoContaService {
             usuarioRepository.excluirEntradasDoUsuario(idUser);
             usuarioRepository.excluirSaidasDoUsuario(idUser);
             usuarioRepository.excluirInvestimentosDoUsuario(idUser);
+            conversaIaRepository.excluirTodasDoUsuario(idUser); // conversas do assistente (mensagens vão junto)
 
             // ...e por último o usuário (id + e-mail)
             int excluido = usuarioRepository.excluirUsuario(idUser, email);

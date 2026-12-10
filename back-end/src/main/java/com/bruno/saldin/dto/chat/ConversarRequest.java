@@ -61,4 +61,39 @@ public class ConversarRequest {
     public void setHistorico(List<MensagemHistorico> historico) {
         this.historico = historico;
     }
+
+    // ---- Histórico de conversas (app novo). Sem idCliente, nada é salvo (app antigo). ----
+
+    /** Conversa em andamento; vazio = conversa nova (criada na primeira mensagem). */
+    private Long idConversa;
+
+    /** Código único que o app gera para esta mensagem (UUID): um reenvio não duplica. */
+    private String idCliente;
+
+    /** O que aparece no balão da pessoa (num botão, o nome dele; a mensagem vai vazia). */
+    private String textoExibido;
+
+    public Long getIdConversa() {
+        return idConversa;
+    }
+
+    public void setIdConversa(Long idConversa) {
+        this.idConversa = idConversa;
+    }
+
+    public String getIdCliente() {
+        return idCliente;
+    }
+
+    public void setIdCliente(String idCliente) {
+        this.idCliente = idCliente;
+    }
+
+    public String getTextoExibido() {
+        return textoExibido;
+    }
+
+    public void setTextoExibido(String textoExibido) {
+        this.textoExibido = textoExibido;
+    }
 }

@@ -3,6 +3,7 @@ package com.bruno.saldin.service.chat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -31,7 +32,8 @@ class ConversarServiceTest {
     private final UsuarioRepository usuarios = mock(UsuarioRepository.class);
     private final AssistenteIaService ia = mock(AssistenteIaService.class);
     private final ConversarService chat =
-            new ConversarService(tokens, usuarios, mock(MovimentacoesService.class), ia);
+            new ConversarService(tokens, usuarios, mock(MovimentacoesService.class), ia,
+                    mock(HistoricoConversasService.class));
 
     @BeforeEach
     void preparar() {
@@ -51,7 +53,7 @@ class ConversarServiceTest {
     }
 
     private void iaDevolve(Situacao situacao, String texto) {
-        when(ia.responder(any(), any(), any(), any(), any(), any(), any())).thenReturn(new Resultado(situacao, texto));
+        when(ia.responder(any(), any(), any(), any(), any(), any(), any(), anyBoolean())).thenReturn(new Resultado(situacao, texto));
     }
 
     @Test
@@ -70,7 +72,7 @@ class ConversarServiceTest {
     void botaoDeSugestaoFicaNasRegras() {
         chat.conversar(pedido("EDU_JUROS", ""));
 
-        verify(ia, never()).responder(any(), any(), any(), any(), any(), any(), any());
+        verify(ia, never()).responder(any(), any(), any(), any(), any(), any(), any(), anyBoolean());
     }
 
     @Test
@@ -78,14 +80,14 @@ class ConversarServiceTest {
         // O bot perguntou a meta ("5000 em 10 meses"): o app manda a intenção META junto
         chat.conversar(pedido("META", "5000 em 10 meses"));
 
-        verify(ia, never()).responder(any(), any(), any(), any(), any(), any(), any());
+        verify(ia, never()).responder(any(), any(), any(), any(), any(), any(), any(), anyBoolean());
     }
 
     @Test
     void oiCurtoNaoGastaACota() {
         chat.conversar(pedido(null, "oi"));
 
-        verify(ia, never()).responder(any(), any(), any(), any(), any(), any(), any());
+        verify(ia, never()).responder(any(), any(), any(), any(), any(), any(), any(), anyBoolean());
     }
 
     @Test

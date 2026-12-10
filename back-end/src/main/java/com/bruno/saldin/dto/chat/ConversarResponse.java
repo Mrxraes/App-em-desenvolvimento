@@ -21,6 +21,33 @@ public class ConversarResponse {
         this.sugestoes = sugestoes == null ? List.of() : sugestoes;
     }
 
+    // ---- Histórico de conversas: preenchidos só quando a conversa foi salva ----
+    private Long idConversa;
+    private String titulo;
+    /** Quem respondeu: GEMINI ou CHATBOT. */
+    private String remetente;
+
+    /** Esta resposta com os dados da conversa salva. */
+    public ConversarResponse comConversa(Long idConversa, String titulo, String remetente) {
+        ConversarResponse r = new ConversarResponse(sucesso, resposta, proximaIntencao, sugestoes);
+        r.idConversa = idConversa;
+        r.titulo = titulo;
+        r.remetente = remetente;
+        return r;
+    }
+
+    public Long getIdConversa() {
+        return idConversa;
+    }
+
+    public String getTitulo() {
+        return titulo;
+    }
+
+    public String getRemetente() {
+        return remetente;
+    }
+
     public boolean isSucesso() {
         return sucesso;
     }

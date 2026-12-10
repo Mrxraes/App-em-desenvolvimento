@@ -1,6 +1,8 @@
 package com.bruno.saldin.service.chat.ia;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -112,5 +114,59 @@ class AssistenteIaServiceTest {
 
         assertEquals(AssistenteIaService.Situacao.RESPONDIDO, r.situacao());
         assertEquals("• Você gastou **R$ 100,00**.", r.texto());
+    }
+
+    // ---------------------------------------------------------
+    // Título da conversa (primeira mensagem)
+    // ---------------------------------------------------------
+
+    @Test
+    void separaALinhaDeTituloEmVariasFormas() {
+        for (String primeira : List.of("TITULO: Gastos com mercado", "**Título:** Gastos com mercado",
+                "# Título: \"Gastos com mercado\".", "  titulo : Gastos com mercado")) {
+            String[] r = AssistenteIaService.separarTitulo(primeira + "\n\nVocê gastou R$ 100,00.");
+            assertEquals("Gastos com mercado", r[0], primeira);
+            assertEquals("Você gastou R$ 100,00.", r[1].trim(), primeira);
+        }
+    }
+
+    @Test
+    void semLinhaDeTituloARespostaFicaInteira() {
+        String[] r = AssistenteIaService.separarTitulo("Você gastou R$ 100,00.\nTítulo: isto fica no texto");
+        assertNull(r[0]);
+        assertEquals("Você gastou R$ 100,00.\nTítulo: isto fica no texto", r[1]);
+    }
+
+    @Test
+    void pedeOTituloSoNaPrimeiraMensagemENaoMostraALinha() {
+        when(gemini.ativo()).thenReturn(true);
+        when(limite.consumir(1L)).thenReturn(true);
+        when(contexto.montar(any(), any(), any(), any(), any())).thenReturn("dados");
+        when(gemini.gerar(anyString(), any())).thenAnswer(chamada -> {
+            assertTrue(((String) chamada.getArgument(0)).contains("TÍTULO DA CONVERSA"));
+            return Optional.of("TITULO: Gastos do mês\n\nVocê gastou **R$ 100,00**.");
+        });
+
+        AssistenteIaService.Resultado r = assistente.responder(
+                1L, "token", null, "inicio", BigDecimal.ZERO, "Quanto gastei?", List.of(), true);
+
+        assertEquals("Gastos do mês", r.titulo());
+        assertEquals("Você gastou **R$ 100,00**.", r.texto());
+    }
+
+    @Test
+    void semPedidoAsInstrucoesNaoFalamDeTitulo() {
+        when(gemini.ativo()).thenReturn(true);
+        when(limite.consumir(1L)).thenReturn(true);
+        when(contexto.montar(any(), any(), any(), any(), any())).thenReturn("dados");
+        when(gemini.gerar(anyString(), any())).thenAnswer(chamada -> {
+            assertFalse(((String) chamada.getArgument(0)).contains("TÍTULO DA CONVERSA"));
+            return Optional.of("Resposta.");
+        });
+
+        AssistenteIaService.Resultado r = perguntar();
+
+        assertNull(r.titulo());
+        assertEquals("Resposta.", r.texto());
     }
 }

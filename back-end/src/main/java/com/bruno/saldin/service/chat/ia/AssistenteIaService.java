@@ -26,9 +26,14 @@ public class AssistenteIaService {
     /** Por que a IA respondeu ou não. */
     public enum Situacao { RESPONDIDO, DESATIVADO, LIMITE_DO_DIA, FALHOU }
 
-    public record Resultado(Situacao situacao, String texto) {
+    /** titulo: só quando foi pedido (primeira mensagem da conversa) e o Gemini mandou. */
+    public record Resultado(Situacao situacao, String texto, String titulo) {
+        public Resultado(Situacao situacao, String texto) {
+            this(situacao, texto, null);
+        }
+
         static Resultado sem(Situacao situacao) {
-            return new Resultado(situacao, null);
+            return new Resultado(situacao, null, null);
         }
     }
 
@@ -59,6 +64,23 @@ public class AssistenteIaService {
             String pergunta,
             List<MensagemHistorico> historico
     ) {
+        return responder(idUsuario, token, data, tela, salario, pergunta, historico, false);
+    }
+
+    /**
+     * pedirTitulo: primeira mensagem de uma conversa salva. O Gemini devolve, na MESMA
+     * resposta, uma linha "TITULO: ..." que vira o título da conversa (sem chamada extra).
+     */
+    public Resultado responder(
+            Long idUsuario,
+            String token,
+            LocalDateTime data,
+            String tela,
+            BigDecimal salario,
+            String pergunta,
+            List<MensagemHistorico> historico,
+            boolean pedirTitulo
+    ) {
         if (!gemini.ativo()) {
             return Resultado.sem(Situacao.DESATIVADO);
         }
@@ -74,11 +96,41 @@ public class AssistenteIaService {
             return Resultado.sem(Situacao.FALHOU);
         }
 
-        Optional<String> texto = gemini.gerar(instrucoes(dados), conversa(historico, pergunta));
-        return texto.map(this::formatar)
-                .filter(t -> !t.isBlank())
-                .map(t -> new Resultado(Situacao.RESPONDIDO, t))
-                .orElseGet(() -> Resultado.sem(Situacao.FALHOU));
+        Optional<String> texto = gemini.gerar(instrucoes(dados, pedirTitulo), conversa(historico, pergunta));
+        if (texto.isEmpty()) {
+            return Resultado.sem(Situacao.FALHOU);
+        }
+        String[] tituloECorpo = separarTitulo(texto.get());
+        String corpo = formatar(tituloECorpo[1]);
+        if (corpo.isBlank()) {
+            return Resultado.sem(Situacao.FALHOU);
+        }
+        return new Resultado(Situacao.RESPONDIDO, corpo, pedirTitulo ? tituloECorpo[0] : null);
+    }
+
+    // ---------------------------------------------------------
+    // Título da conversa (vem na primeira linha quando pedido)
+    // ---------------------------------------------------------
+
+    // Aceita variações: "TITULO:", "Título:", "**Título:** ...", "# Título: ..."
+    private static final Pattern LINHA_TITULO =
+            Pattern.compile("(?iu)^[\\s*_#>]*t[ií]tulo[\\s*_]*:[\\s*_]*(.*?)[\\s*_.]*$");
+
+    /**
+     * Separa a linha de título do resto da resposta: [titulo ou null, corpo].
+     * Só olha a primeira linha com texto: um "Título:" no meio da resposta fica como está.
+     */
+    static String[] separarTitulo(String texto) {
+        String t = texto.replace("\r\n", "\n").stripLeading();
+        int quebra = t.indexOf('\n');
+        String primeira = quebra < 0 ? t : t.substring(0, quebra);
+        Matcher m = LINHA_TITULO.matcher(primeira.trim());
+        if (!m.matches()) {
+            return new String[] { null, t };
+        }
+        String titulo = m.group(1).replace("\"", "").replace("**", "").trim();
+        String corpo = quebra < 0 ? "" : t.substring(quebra + 1);
+        return new String[] { titulo.isEmpty() ? null : titulo, corpo };
     }
 
     // ---------------------------------------------------------
@@ -144,6 +196,18 @@ public class AssistenteIaService {
     // ---------------------------------------------------------
 
     static String instrucoes(String dados) {
+        return instrucoes(dados, false);
+    }
+
+    static final String INSTRUCAO_TITULO = """
+
+            TÍTULO DA CONVERSA
+            • Esta é a primeira mensagem da conversa. Na PRIMEIRA linha da resposta escreva só "TITULO: " seguido
+              de um título curto (de 2 a 6 palavras, sem aspas e sem ponto final) que resuma o assunto.
+              Depois pule uma linha e responda normalmente.
+            """;
+
+    static String instrucoes(String dados, boolean pedirTitulo) {
         return """
                 Você é o assistente financeiro do Saldin, um aplicativo brasileiro de controle de finanças pessoais.
                 Converse em português do Brasil, de forma próxima, clara e objetiva, como um bom educador financeiro.
@@ -194,6 +258,7 @@ public class AssistenteIaService {
                   senha da conta, sair e excluir a conta.
                 • Chat: os botões de sugestão (orçamento, análise de gastos, reserva, metas…) dão respostas prontas;
                   perguntas escritas são respondidas por você.
+                """ + (pedirTitulo ? INSTRUCAO_TITULO : "") + """
 
                 DADOS DA PESSOA (privados; use só para responder a ela)
                 """ + dados;

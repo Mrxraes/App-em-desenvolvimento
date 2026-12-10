@@ -8,13 +8,19 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 import com.bruno.saldin.dto.chat.ConversarRequest;
 import com.bruno.saldin.dto.chat.ConversarResponse;
+import com.bruno.saldin.dto.chat.MensagemHistorico;
 import com.bruno.saldin.dto.chat.SugestaoChat;
+import com.bruno.saldin.models.chat.ConversaIa;
+import com.bruno.saldin.models.chat.MensagemIa;
+import com.bruno.saldin.models.chat.RemetenteMensagemIa;
 import com.bruno.saldin.dto.movimentacoes.TodasMovimentacoesResponse;
 import com.bruno.saldin.repository.autenticacao.TokenLoginRepository;
 import com.bruno.saldin.repository.usuario.UsuarioRepository;
@@ -102,17 +108,27 @@ public class ConversarService {
     private final UsuarioRepository usuarioRepositorio;
     private final MovimentacoesService movimentacoesService;
     private final AssistenteIaService assistenteIa;
+    private final HistoricoConversasService historico;
 
     public ConversarService(
             TokenLoginRepository tokenLoginRepositorio,
             UsuarioRepository usuarioRepositorio,
             MovimentacoesService movimentacoesService,
-            AssistenteIaService assistenteIa
+            AssistenteIaService assistenteIa,
+            HistoricoConversasService historico
     ) {
         this.tokenLoginRepositorio = tokenLoginRepositorio;
         this.usuarioRepositorio = usuarioRepositorio;
         this.movimentacoesService = movimentacoesService;
         this.assistenteIa = assistenteIa;
+        this.historico = historico;
+    }
+
+    /** A resposta montada + quem respondeu + o título sugerido pelo Gemini (se pedido). */
+    private record Gerada(ConversarResponse resposta, boolean daIa, String tituloIa) {
+        static Gerada regras(ConversarResponse resposta) {
+            return new Gerada(resposta, false, null);
+        }
     }
 
     // =========================================================
@@ -137,6 +153,128 @@ public class ConversarService {
             return falha("Não foi possível identificar a sua sessão. Entre novamente no app.");
         }
 
+        // App antigo (sem o código da mensagem): responde como antes, sem salvar nada
+        UUID idCliente;
+        try {
+            idCliente = HistoricoConversasService.lerIdCliente(request.getIdCliente());
+        } catch (IllegalArgumentException e) {
+            return falha("Não foi possível enviar a mensagem. Atualize o app e tente novamente.");
+        }
+        if (idCliente == null) {
+            return gerar(request, idUsuario, request.getHistorico(), false).resposta();
+        }
+        return conversarComHistorico(request, idUsuario, idCliente);
+    }
+
+    // =========================================================
+    // CONVERSA SALVA (histórico)
+    // =========================================================
+    /**
+     * 1. Reenvio (mesmo código já salvo)? Devolve a resposta salva, sem gerar outra.
+     * 2. Senão, cria a conversa (se nova) e SALVA a mensagem da pessoa antes de chamar a IA:
+     *    se o Gemini falhar, a mensagem não some.
+     * 3. Gera a resposta com o histórico DESTA conversa (vindo do banco, nunca do app).
+     * 4. Salva a resposta (GEMINI ou CHATBOT) e atualiza a data e o título da conversa.
+     */
+    private ConversarResponse conversarComHistorico(ConversarRequest request, Long idUsuario, UUID idCliente) {
+        String exibido = limparMensagem(
+                request.getTextoExibido() != null && !request.getTextoExibido().isBlank()
+                        ? request.getTextoExibido()
+                        : request.getMensagem());
+        if (exibido.isBlank()) {
+            return falha("Escreva uma mensagem para o assistente.");
+        }
+
+        ConversaIa conversa;
+        MensagemIa mensagemUsuario;
+        try {
+            Optional<MensagemIa> reenviada = historico.buscarReenvio(idCliente, idUsuario);
+            if (reenviada.isPresent()) {
+                mensagemUsuario = reenviada.get();
+                conversa = historico.buscarDoUsuario(mensagemUsuario.getIdConversa(), idUsuario).orElse(null);
+                if (conversa == null) {
+                    return falha(HistoricoConversasService.NAO_ENCONTRADA);
+                }
+                Optional<MensagemIa> respostaSalva = historico.respostaDe(mensagemUsuario);
+                if (respostaSalva.isPresent()) {
+                    MensagemIa r = respostaSalva.get();
+                    return new ConversarResponse(true, r.getConteudo(), null, sugestoesPrincipais())
+                            .comConversa(conversa.getId(), conversa.getTitulo(), r.getRemetente().name());
+                }
+                // A mensagem foi salva mas a resposta não: gera agora, sem salvar a pergunta de novo
+            } else {
+                boolean nova = request.getIdConversa() == null;
+                if (nova) {
+                    conversa = historico.criar(idUsuario, exibido);
+                } else {
+                    conversa = historico.buscarDoUsuario(request.getIdConversa(), idUsuario).orElse(null);
+                    if (conversa == null) {
+                        return falha(HistoricoConversasService.NAO_ENCONTRADA);
+                    }
+                }
+                try {
+                    mensagemUsuario = historico.salvarMensagem(conversa, RemetenteMensagemIa.USER, exibido, idCliente);
+                } catch (RuntimeException erro) {
+                    if (nova) {
+                        historico.descartar(conversa); // não deixa uma conversa vazia na lista
+                    }
+                    throw erro;
+                }
+            }
+        } catch (RuntimeException erro) {
+            System.out.println("Histórico do chat: falha ao salvar a mensagem (" + erro.getClass().getSimpleName() + ")");
+            return falha("Não foi possível salvar a sua mensagem. Tente novamente.");
+        }
+
+        // Contexto: só as mensagens anteriores desta conversa
+        List<MensagemIa> anteriores;
+        try {
+            anteriores = historico.contextoAntes(mensagemUsuario);
+        } catch (RuntimeException erro) {
+            System.out.println("Histórico do chat: falha ao recuperar o histórico (" + erro.getClass().getSimpleName() + ")");
+            return falha("Não foi possível recuperar o histórico desta conversa. Tente novamente.")
+                    .comConversa(conversa.getId(), conversa.getTitulo(), null);
+        }
+        boolean primeiraMensagem = anteriores.isEmpty();
+
+        Gerada gerada = gerar(request, idUsuario, paraContexto(anteriores), primeiraMensagem);
+        ConversarResponse resposta = gerada.resposta();
+
+        // Falha (sessão, erro inesperado): não salva; a pergunta fica salva e pode ser reenviada
+        if (!resposta.isSucesso()) {
+            return resposta.comConversa(conversa.getId(), conversa.getTitulo(), null);
+        }
+
+        RemetenteMensagemIa remetente = gerada.daIa() ? RemetenteMensagemIa.GEMINI : RemetenteMensagemIa.CHATBOT;
+        try {
+            historico.salvarMensagem(conversa, remetente, resposta.getResposta(), null);
+            String titulo = primeiraMensagem && gerada.tituloIa() != null ? gerada.tituloIa() : null;
+            conversa = historico.atualizar(conversa, titulo);
+        } catch (RuntimeException erro) {
+            // A pessoa recebe a resposta mesmo assim; no próximo reenvio ela é gerada de novo
+            System.out.println("Histórico do chat: falha ao salvar a resposta (" + erro.getClass().getSimpleName() + ")");
+        }
+        return resposta.comConversa(conversa.getId(), conversa.getTitulo(), remetente.name());
+    }
+
+    /** Mensagens salvas → formato que o AssistenteIaService já entende (sem o aviso fixo). */
+    private static List<MensagemHistorico> paraContexto(List<MensagemIa> anteriores) {
+        List<MensagemHistorico> lista = new ArrayList<>();
+        for (MensagemIa m : anteriores) {
+            MensagemHistorico h = new MensagemHistorico();
+            h.setAutor(m.getRemetente() == RemetenteMensagemIa.USER ? "usuario" : "bot");
+            String texto = m.getConteudo();
+            h.setTexto(texto.endsWith(AVISO) ? texto.substring(0, texto.length() - AVISO.length()) : texto);
+            lista.add(h);
+        }
+        return lista;
+    }
+
+    // =========================================================
+    // RESPOSTA (IA ou regras) — igual para app antigo e novo
+    // =========================================================
+    private Gerada gerar(ConversarRequest request, Long idUsuario,
+            List<MensagemHistorico> contexto, boolean pedirTitulo) {
         String mensagem = limparMensagem(request.getMensagem());
         Intencao intencao = definirIntencao(request.getIntencao(), mensagem);
 
@@ -146,13 +284,13 @@ public class ConversarService {
             try {
                 AssistenteIaService.Resultado ia = assistenteIa.responder(
                         idUsuario, request.getToken(), request.getData(), request.getPagina(),
-                        buscarSalario(idUsuario), mensagem, request.getHistorico());
+                        buscarSalario(idUsuario), mensagem, contexto, pedirTitulo);
                 if (ia.situacao() == AssistenteIaService.Situacao.RESPONDIDO) {
                     // Poucos atalhos, para os botões não sumirem depois de uma pergunta escrita
-                    return new ConversarResponse(true, ia.texto() + AVISO, null, List.of(
+                    return new Gerada(new ConversarResponse(true, ia.texto() + AVISO, null, List.of(
                             new SugestaoChat("Analisar meus gastos", "ANALISE_GASTOS"),
                             new SugestaoChat("Reserva de emergência", "RESERVA"),
-                            new SugestaoChat("Me ensine a investir", "EDUCACAO")));
+                            new SugestaoChat("Me ensine a investir", "EDUCACAO"))), true, ia.titulo());
                 }
                 situacaoIa = ia.situacao();
             } catch (RuntimeException e) {
@@ -163,20 +301,20 @@ public class ConversarService {
         try {
             // Regras não entenderam e a IA não pôde responder: explica o motivo em vez de "não entendi"
             if (intencao == Intencao.AJUDA && situacaoIa == AssistenteIaService.Situacao.LIMITE_DO_DIA) {
-                return new ConversarResponse(true,
+                return Gerada.regras(new ConversarResponse(true,
                         "Você já fez as " + assistenteIa.limiteDiario() + " perguntas escritas de hoje. "
                                 + "Amanhã eu volto a responder perguntas livres. Até lá, escolha um dos assuntos abaixo.",
-                        null, sugestoesPrincipais());
+                        null, sugestoesPrincipais()));
             }
             if (intencao == Intencao.AJUDA && situacaoIa == AssistenteIaService.Situacao.FALHOU) {
-                return new ConversarResponse(true,
+                return Gerada.regras(new ConversarResponse(true,
                         "Não consegui responder essa pergunta agora. Tente de novo em instantes "
                                 + "ou escolha um dos assuntos abaixo.",
-                        null, sugestoesPrincipais());
+                        null, sugestoesPrincipais()));
             }
-            return responder(intencao, mensagem, request, idUsuario);
+            return Gerada.regras(responder(intencao, mensagem, request, idUsuario));
         } catch (RuntimeException e) {
-            return falha("Não consegui montar essa resposta agora. Tente novamente em instantes.");
+            return Gerada.regras(falha("Não consegui montar essa resposta agora. Tente novamente em instantes."));
         }
     }
 
