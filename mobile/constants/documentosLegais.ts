@@ -30,7 +30,7 @@ const lista = (...itens: string[]): BlocoLegal => ({ tipo: 'lista', itens });
 
 export const POLITICA_PRIVACIDADE: DocumentoLegal = {
   titulo: 'Política de privacidade',
-  atualizacao: '9 de dezembro de 2026',
+  atualizacao: '10 de dezembro de 2026',
   introducao: [
     p(
       'Esta política explica quais dados o **Saldin** (aplicativo para Android e versão para navegador) coleta, para que eles são usados, com quem são compartilhados e quais são os seus direitos, de acordo com a Lei Geral de Proteção de Dados (Lei nº 13.709/2018, LGPD).',
@@ -58,7 +58,7 @@ export const POLITICA_PRIVACIDADE: DocumentoLegal = {
           '**Login com Google:** se você entrar com a sua conta Google, recebemos do Google o seu nome, e-mail e um identificador da conta. Não temos acesso à sua senha do Google.',
           '**Dados opcionais do perfil:** data de nascimento e salário, se você decidir informar.',
           '**Dados financeiros que você registra:** entradas, gastos, investimentos, categorias, valores, datas e descrições. Esses dados são digitados por você. O Saldin **não** se conecta à sua conta bancária.',
-          '**Perguntas ao assistente financeiro:** o que você escreve no chat do assistente. As conversas não ficam gravadas no servidor do Saldin.',
+          '**Conversas com o assistente financeiro:** o que você escreve ou grava no chat do assistente e as respostas dele. As conversas ficam salvas na sua conta para você poder voltar a elas. Os áudios não são guardados: servem só para virar texto.',
           '**Dados de acesso e segurança:** sessões de login (data de criação e de último acesso), códigos temporários enviados por e-mail e, em caso de tentativa de login, o e-mail usado, o endereço IP e a data e hora. Esse registro de tentativas serve para bloquear ataques e é apagado automaticamente em até 1 dia.',
         ),
       ],
@@ -69,7 +69,7 @@ export const POLITICA_PRIVACIDADE: DocumentoLegal = {
         lista(
           'Criar e manter a sua conta e permitir o seu login.',
           'Mostrar os seus lançamentos, saldos, relatórios e projeções.',
-          'Responder as perguntas que você escreve no assistente financeiro, com base em um resumo das suas finanças.',
+          'Responder as perguntas que você escreve ou grava no assistente financeiro, com base em um resumo das suas finanças, e guardar as suas conversas para você continuar depois.',
           'Enviar e-mails necessários ao serviço: confirmação de cadastro, códigos de acesso, redefinição de senha e confirmação de exclusão de conta.',
           'Proteger a sua conta e o serviço contra acessos indevidos e abusos.',
         ),
@@ -88,7 +88,7 @@ export const POLITICA_PRIVACIDADE: DocumentoLegal = {
           '**Vercel:** hospedagem da versão para navegador e do site do Saldin.',
           '**Brevo:** envio dos e-mails do serviço.',
           '**Google (login):** apenas se você usar o login com Google.',
-          '**Google (Gemini):** quando você escreve uma pergunta no assistente do app, enviamos ao Google a pergunta, as últimas mensagens da conversa e um resumo das suas finanças (valores, categorias, datas e nomes dos lançamentos), sem o seu nome, e-mail ou CPF, apenas para gerar a resposta. O Google pode usar esse conteúdo para melhorar os serviços dele. Os botões de sugestão do assistente não enviam nenhum dado.',
+          '**Google (Gemini):** quando você escreve uma pergunta no assistente do app, enviamos ao Google a pergunta, as últimas mensagens daquela conversa e um resumo das suas finanças (valores, categorias, datas e nomes dos lançamentos), sem o seu nome, e-mail ou CPF, apenas para gerar a resposta. Quando você grava uma pergunta por áudio, o áudio é enviado ao Google só para ser transcrito em texto. O Google pode usar esse conteúdo para melhorar os serviços dele. Os botões de sugestão do assistente não enviam nenhum dado.',
         ),
         p(
           'Esses fornecedores podem guardar dados em servidores fora do Brasil, como nos Estados Unidos ou na Europa. A transferência acontece só para prestar o serviço e segue o que a LGPD permite (art. 33). Também poderemos compartilhar dados se uma lei ou uma ordem judicial obrigar.',
@@ -99,7 +99,7 @@ export const POLITICA_PRIVACIDADE: DocumentoLegal = {
       titulo: '5. Por quanto tempo guardamos',
       blocos: [
         p(
-          'Os dados da sua conta e os seus lançamentos ficam guardados enquanto a conta existir. Ao excluir a conta, todos eles são apagados de forma permanente. Registros de tentativas de login são apagados em até 1 dia, e códigos temporários expiram em poucos minutos. As conversas com o assistente não são gravadas pelo Saldin; o que é enviado ao Google segue as regras de retenção do Google.',
+          'Os dados da sua conta e os seus lançamentos ficam guardados enquanto a conta existir. Ao excluir a conta, todos eles são apagados de forma permanente. Registros de tentativas de login são apagados em até 1 dia, e códigos temporários expiram em poucos minutos. As conversas com o assistente ficam guardadas até você excluir a conversa (em Conversas, no chat) ou a conta. Os áudios não são guardados pelo Saldin. O que é enviado ao Google segue as regras de retenção do Google.',
         ),
       ],
     },
@@ -148,7 +148,7 @@ export const POLITICA_PRIVACIDADE: DocumentoLegal = {
 
 export const TERMOS_DE_USO: DocumentoLegal = {
   titulo: 'Termos de uso',
-  atualizacao: '9 de dezembro de 2026',
+  atualizacao: '10 de dezembro de 2026',
   introducao: [
     p(
       'Estes termos valem para o uso do **Saldin**, no aplicativo para Android e na versão para navegador. Ao criar uma conta ou usar o Saldin, você concorda com eles e com a **Política de privacidade**.',
@@ -170,7 +170,7 @@ export const TERMOS_DE_USO: DocumentoLegal = {
           'O Saldin não é banco, corretora nem consultoria de investimentos. Ele não movimenta dinheiro, não se conecta à sua conta bancária e não faz recomendações de investimento. Saldos, rendimentos estimados e projeções são cálculos informativos, baseados nos dados que você digitou e em taxas de referência, e podem ser diferentes dos valores reais. As decisões sobre o seu dinheiro são suas.',
         ),
         p(
-          'O assistente financeiro do chat usa inteligência artificial (Google Gemini) para responder as perguntas escritas e pode cometer erros. O conteúdo dele é educativo: confira as informações importantes antes de tomar uma decisão.',
+          'O assistente financeiro do chat usa inteligência artificial (Google Gemini) para responder as perguntas escritas, transcrever as perguntas gravadas por áudio e pode cometer erros. O conteúdo dele é educativo: confira as informações importantes antes de tomar uma decisão.',
         ),
       ],
     },
