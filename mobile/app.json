@@ -3,6 +3,12 @@
     "name": "Saldin",
     "slug": "mobile",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/ce314357-74f6-4254-b2c2-78ee388c0305"
+    },
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "saldin-personal",
@@ -52,7 +58,8 @@
           "recordAudioAndroid": true,
           "enableBackgroundRecording": false
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,

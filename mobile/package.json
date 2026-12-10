@@ -8,7 +8,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web --port 8081",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "atualizar": "node ./scripts/publicar-atualizacao.js"
   },
   "dependencies": {
     "@expo-google-fonts/poppins": "^0.4.1",
@@ -21,6 +22,7 @@
     "@react-navigation/elements": "^2.6.3",
     "@react-navigation/native": "^7.1.8",
     "expo": "^58.0.0",
+    "expo-asset": "~58.0.21",
     "expo-audio": "~58.0.12",
     "expo-auth-session": "~58.0.14",
     "expo-constants": "~58.0.13",
@@ -36,6 +38,7 @@
     "expo-status-bar": "~58.0.4",
     "expo-symbols": "~58.0.4",
     "expo-system-ui": "~58.0.6",
+    "expo-updates": "~58.0.23",
     "expo-web-browser": "~58.0.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
