@@ -32,7 +32,7 @@ public class CanalEmailBrevo implements CanalEmail {
     public CanalEmailBrevo(
             @Value("${app.email.brevo.api-key}") String apiKey,
             @Value("${app.email.remetente-email}") String remetenteEmail,
-            @Value("${app.email.remetente-nome:My Finances}") String remetenteNome) {
+            @Value("${app.email.remetente-nome:Saldin}") String remetenteNome) {
 
         if (apiKey == null || apiKey.isBlank() || remetenteEmail == null || remetenteEmail.isBlank()) {
             throw new IllegalStateException(

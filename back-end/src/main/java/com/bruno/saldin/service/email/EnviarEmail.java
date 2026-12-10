@@ -24,8 +24,8 @@ import jakarta.mail.MessagingException;
 @Service
 public class EnviarEmail {
 
-    private static final String ASSINATURA_HTML = "Atenciosamente,<br>Equipe My Finances 💰";
-    private static final String ASSINATURA_TEXTO = "Atenciosamente,\nEquipe My Finances 💰";
+    private static final String ASSINATURA_HTML = "Atenciosamente,<br>Equipe Saldin 💰";
+    private static final String ASSINATURA_TEXTO = "Atenciosamente,\nEquipe Saldin 💰";
 
     private final CanalEmail canal;
 
@@ -67,24 +67,24 @@ public class EnviarEmail {
     public void enviarEntradaSucedida(String email, String cadasOuLogin, String nome, String dispositivo, String ip) {
         String data = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss"));
 
-        String html = "<p>Olá, " + esc(nome) + "! Informamos que o acesso à sua conta no My Finances foi realizado com sucesso.</p>"
+        String html = "<p>Olá, " + esc(nome) + "! Informamos que o acesso à sua conta no Saldin foi realizado com sucesso.</p>"
                 + "<p>Caso tenha sido você, nenhuma ação adicional é necessária. Agora você pode acessar sua plataforma e gerenciar suas finanças com segurança.</p>"
                 + "<p><strong>Data e horário:</strong> " + esc(data) + "<br>"
                 + "<strong>Dispositivo:</strong> " + esc(dispositivo) + "<br>"
                 + "<strong>Endereço IP:</strong> " + esc(ip) + "</p>"
                 + "<p>Se você não reconhece esse acesso, recomendamos que altere sua senha imediatamente e entre em contato com nossa equipe de suporte.</p>"
-                + "<p>Agradecemos por utilizar o My Finances.</p>"
+                + "<p>Agradecemos por utilizar o Saldin.</p>"
                 + "<p>" + ASSINATURA_HTML + "</p>";
-        String texto = "Olá, " + nome + "! Informamos que o acesso à sua conta no My Finances foi realizado com sucesso.\n\n"
+        String texto = "Olá, " + nome + "! Informamos que o acesso à sua conta no Saldin foi realizado com sucesso.\n\n"
                 + "Caso tenha sido você, nenhuma ação adicional é necessária. Agora você pode acessar sua plataforma e gerenciar suas finanças com segurança.\n\n"
                 + "Data e horário: " + data + "\n"
                 + "Dispositivo: " + dispositivo + "\n"
                 + "Endereço IP: " + ip + "\n\n"
                 + "Se você não reconhece esse acesso, recomendamos que altere sua senha imediatamente e entre em contato com nossa equipe de suporte.\n\n"
-                + "Agradecemos por utilizar o My Finances.\n\n"
+                + "Agradecemos por utilizar o Saldin.\n\n"
                 + ASSINATURA_TEXTO;
         try {
-            canal.enviar(email, "Login realizado com sucesso no My Finances", html, texto);
+            canal.enviar(email, "Login realizado com sucesso no Saldin", html, texto);
         } catch (Exception e) {
             // Em segundo plano não há quem receba a exceção: registra e segue.
             System.err.println("Falha ao enviar o aviso de login: " + e.getClass().getSimpleName());

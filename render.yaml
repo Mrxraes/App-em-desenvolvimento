@@ -56,7 +56,7 @@ services:
         sync: false
 
       # --- Front-end (Vercel). Preencha depois de saber a URL do site ---
-      - key: FRONTEND_URL_WEB  # ex.: https://saldin-personal.vercel.app
+      - key: FRONTEND_URL_WEB  # só o endereço do site, SEM "/login" no fim: https://saldin-personal.vercel.app
         sync: false
       - key: CORS_ORIGENS      # a mesma URL do site (várias: separadas por vírgula)
         sync: false

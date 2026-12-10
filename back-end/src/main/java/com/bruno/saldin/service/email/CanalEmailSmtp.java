@@ -20,7 +20,7 @@ public class CanalEmailSmtp implements CanalEmail {
 
     public CanalEmailSmtp(JavaMailSender emailSender,
             @Value("${app.email.remetente-email:${spring.mail.username:}}") String remetenteEmail,
-            @Value("${app.email.remetente-nome:My Finances}") String remetenteNome) {
+            @Value("${app.email.remetente-nome:Saldin}") String remetenteNome) {
         this.emailSender = emailSender;
         this.remetenteEmail = remetenteEmail;
         this.remetenteNome = remetenteNome;
