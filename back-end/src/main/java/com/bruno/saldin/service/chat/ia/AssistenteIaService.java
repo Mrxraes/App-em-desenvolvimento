@@ -11,6 +11,9 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 import com.bruno.saldin.dto.chat.MensagemHistorico;
+import com.bruno.saldin.service.consultor.PerfilConsultor;
+import com.bruno.saldin.service.consultor.PersonalizacaoConsultorService;
+import com.bruno.saldin.service.consultor.TomConsultor;
 
 /**
  * Responde as perguntas ESCRITAS no chat com o Gemini.
@@ -44,11 +47,14 @@ public class AssistenteIaService {
     private final GeminiCliente gemini;
     private final LimiteChatIaService limite;
     private final ContextoFinanceiroChat contexto;
+    private final PersonalizacaoConsultorService personalizacao;
 
-    public AssistenteIaService(GeminiCliente gemini, LimiteChatIaService limite, ContextoFinanceiroChat contexto) {
+    public AssistenteIaService(GeminiCliente gemini, LimiteChatIaService limite, ContextoFinanceiroChat contexto,
+            PersonalizacaoConsultorService personalizacao) {
         this.gemini = gemini;
         this.limite = limite;
         this.contexto = contexto;
+        this.personalizacao = personalizacao;
     }
 
     public int limiteDiario() {
@@ -96,7 +102,8 @@ public class AssistenteIaService {
             return Resultado.sem(Situacao.FALHOU);
         }
 
-        Optional<String> texto = gemini.gerar(instrucoes(dados, pedirTitulo), conversa(historico, pergunta));
+        Optional<String> texto = gemini.gerar(
+                instrucoes(dados, pedirTitulo, personalizacao.perfilDo(idUsuario)), conversa(historico, pergunta));
         if (texto.isEmpty()) {
             return Resultado.sem(Situacao.FALHOU);
         }
@@ -208,9 +215,15 @@ public class AssistenteIaService {
             """;
 
     static String instrucoes(String dados, boolean pedirTitulo) {
+        return instrucoes(dados, pedirTitulo, PerfilConsultor.PADRAO);
+    }
+
+    /** perfil: personalidade, nome e emojis escolhidos pela pessoa (tela Personalizar seu consultor). */
+    static String instrucoes(String dados, boolean pedirTitulo, PerfilConsultor perfil) {
+        PerfilConsultor tom = perfil == null ? PerfilConsultor.PADRAO : perfil;
         return """
                 Você é o assistente financeiro do Saldin, um aplicativo brasileiro de controle de finanças pessoais.
-                Converse em português do Brasil, de forma próxima, clara e objetiva, como um bom educador financeiro.
+                Converse em português do Brasil, com clareza, como um bom educador financeiro, no tom da PERSONALIDADE abaixo.
 
                 O QUE VOCÊ RESPONDE
                 • Perguntas sobre o dinheiro da pessoa: use os DADOS DA PESSOA abaixo.
@@ -238,7 +251,7 @@ public class AssistenteIaService {
                 FORMATO
                 • Respostas curtas: até cerca de 120 palavras, a não ser que a pessoa peça mais detalhes.
                 • Use **negrito** para destacar valores e ideias principais e "• " no começo de cada item de lista.
-                • Não use títulos (#), tabelas, links nem emojis.
+                • Não use títulos (#), tabelas nem links. Emojis: siga a PERSONALIDADE.
 
                 GUIA DO APP (Saldin)
                 • Início: "Saldo atual" = o que sobrou do mês anterior + entradas − gastos − investimentos do mês.
@@ -258,7 +271,7 @@ public class AssistenteIaService {
                   senha da conta, sair e excluir a conta.
                 • Chat: os botões de sugestão (orçamento, análise de gastos, reserva, metas…) dão respostas prontas;
                   perguntas escritas são respondidas por você.
-                """ + (pedirTitulo ? INSTRUCAO_TITULO : "") + """
+                """ + TomConsultor.instrucoesGemini(tom) + (pedirTitulo ? INSTRUCAO_TITULO : "") + """
 
                 DADOS DA PESSOA (privados; use só para responder a ela)
                 """ + dados;

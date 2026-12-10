@@ -785,9 +785,15 @@ export default function Configuracoes() {
         router.push('../(dadosSecurity)/DadosPessoais');
     }
 
+    // Mesma tela da engrenagem do chat (personalidade e emojis do consultor)
+    function irParaConsultor() {
+        router.push('../(dadosSecurity)/PersonalizarConsultor');
+    }
+
     // Cada item ganha uma cor do espectro no tema colorido; nos demais usa a primária.
     const corConta = P.colorido ? P.cores.violet : P.primaria;
     const corAparencia = P.colorido ? P.cores.pink : P.primaria;
+    const corConsultor = P.colorido ? P.cores.amber : P.primaria;
     const corSobre = P.colorido ? P.cores.cyan : P.primaria;
     const corVersao = P.colorido ? P.cores.emerald : P.primaria;
     const corPrivacidade = P.colorido ? P.cores.violet : P.primaria;
@@ -911,6 +917,16 @@ export default function Configuracoes() {
             <Text style={styles.tituloSecao}>Preferências</Text>
 
             <Cartao estilos={styles} style={styles.listaCartao}>
+                <ItemConfiguracao
+                    id="consultor"
+                    icone="sparkles-outline"
+                    cor={corConsultor}
+                    titulo="Personalizar seu consultor"
+                    descricao="Personalidade e emojis do consultor financeiro."
+                    onPress={irParaConsultor}
+                    P={P}
+                    estilos={styles}
+                />
                 <ItemConfiguracao
                     id="aparencia"
                     icone="color-palette-outline"

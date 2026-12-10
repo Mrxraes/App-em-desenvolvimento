@@ -24,6 +24,8 @@ import com.bruno.saldin.service.chat.ia.AssistenteIaService;
 import com.bruno.saldin.service.chat.ia.AssistenteIaService.Resultado;
 import com.bruno.saldin.service.chat.ia.AssistenteIaService.Situacao;
 import com.bruno.saldin.service.movimentacoes.MovimentacoesService;
+import com.bruno.saldin.service.consultor.PerfilConsultor;
+import com.bruno.saldin.service.consultor.PersonalizacaoConsultorService;
 
 /** O que vai para a IA e o que fica nas respostas por regras. */
 class ConversarServiceTest {
@@ -33,7 +35,14 @@ class ConversarServiceTest {
     private final AssistenteIaService ia = mock(AssistenteIaService.class);
     private final ConversarService chat =
             new ConversarService(tokens, usuarios, mock(MovimentacoesService.class), ia,
-                    mock(HistoricoConversasService.class));
+                    mock(HistoricoConversasService.class), personalizacaoPadrao());
+
+    private static PersonalizacaoConsultorService personalizacaoPadrao() {
+        PersonalizacaoConsultorService p = mock(PersonalizacaoConsultorService.class);
+        when(p.perfilDo(any())).thenReturn(PerfilConsultor.PADRAO);
+        return p;
+    }
+
 
     @BeforeEach
     void preparar() {

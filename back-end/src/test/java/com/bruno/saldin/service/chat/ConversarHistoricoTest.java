@@ -35,6 +35,8 @@ import com.bruno.saldin.service.chat.ia.AssistenteIaService;
 import com.bruno.saldin.service.chat.ia.AssistenteIaService.Resultado;
 import com.bruno.saldin.service.chat.ia.AssistenteIaService.Situacao;
 import com.bruno.saldin.service.movimentacoes.MovimentacoesService;
+import com.bruno.saldin.service.consultor.PerfilConsultor;
+import com.bruno.saldin.service.consultor.PersonalizacaoConsultorService;
 
 /** Conversas salvas: o que é gravado, de quem, e o que acontece em reenvio e falhas. */
 class ConversarHistoricoTest {
@@ -46,7 +48,15 @@ class ConversarHistoricoTest {
     private final AssistenteIaService ia = mock(AssistenteIaService.class);
     private final HistoricoConversasService historico = mock(HistoricoConversasService.class);
     private final ConversarService chat =
-            new ConversarService(tokens, usuarios, mock(MovimentacoesService.class), ia, historico);
+            new ConversarService(tokens, usuarios, mock(MovimentacoesService.class), ia, historico,
+                    personalizacaoPadrao());
+
+    private static PersonalizacaoConsultorService personalizacaoPadrao() {
+        PersonalizacaoConsultorService p = mock(PersonalizacaoConsultorService.class);
+        when(p.perfilDo(any())).thenReturn(PerfilConsultor.PADRAO);
+        return p;
+    }
+
 
     private final ConversaIa conversa = comId(new ConversaIa(1L, "Quanto gastei?", OffsetDateTime.now()), 50L);
 

@@ -25,6 +25,9 @@ import com.bruno.saldin.dto.movimentacoes.TodasMovimentacoesResponse;
 import com.bruno.saldin.repository.autenticacao.TokenLoginRepository;
 import com.bruno.saldin.repository.usuario.UsuarioRepository;
 import com.bruno.saldin.service.chat.ia.AssistenteIaService;
+import com.bruno.saldin.service.consultor.PerfilConsultor;
+import com.bruno.saldin.service.consultor.PersonalizacaoConsultorService;
+import com.bruno.saldin.service.consultor.TomConsultor;
 import com.bruno.saldin.service.movimentacoes.MovimentacoesService;
 
 
@@ -109,19 +112,22 @@ public class ConversarService {
     private final MovimentacoesService movimentacoesService;
     private final AssistenteIaService assistenteIa;
     private final HistoricoConversasService historico;
+    private final PersonalizacaoConsultorService personalizacao;
 
     public ConversarService(
             TokenLoginRepository tokenLoginRepositorio,
             UsuarioRepository usuarioRepositorio,
             MovimentacoesService movimentacoesService,
             AssistenteIaService assistenteIa,
-            HistoricoConversasService historico
+            HistoricoConversasService historico,
+            PersonalizacaoConsultorService personalizacao
     ) {
         this.tokenLoginRepositorio = tokenLoginRepositorio;
         this.usuarioRepositorio = usuarioRepositorio;
         this.movimentacoesService = movimentacoesService;
         this.assistenteIa = assistenteIa;
         this.historico = historico;
+        this.personalizacao = personalizacao;
     }
 
     /** A resposta montada + quem respondeu + o título sugerido pelo Gemini (se pedido). */
@@ -333,10 +339,47 @@ public class ConversarService {
                                 + "ou escolha um dos assuntos abaixo.",
                         null, sugestoesPrincipais()));
             }
-            return Gerada.regras(responder(intencao, mensagem, request, idUsuario));
+            ConversarResponse pronta = responder(intencao, mensagem, request, idUsuario);
+            return Gerada.regras(comTom(pronta, intencao, personalizacao.perfilDo(idUsuario)));
         } catch (RuntimeException e) {
             return Gerada.regras(falha("Não consegui montar essa resposta agora. Tente novamente em instantes."));
         }
+    }
+
+    /**
+     * Resposta pronta no tom escolhido pela pessoa (personalidade, nome e emojis).
+     * Os números e listas não mudam: só a abertura, o fechamento e os emojis.
+     */
+    private ConversarResponse comTom(ConversarResponse pronta, Intencao intencao, PerfilConsultor perfil) {
+        if (!pronta.isSucesso() || pronta.getResposta() == null) {
+            return pronta;
+        }
+        String texto;
+        if (intencao == Intencao.SAUDACAO) {
+            texto = TomConsultor.saudacao(perfil);
+        } else if (intencao == Intencao.AJUDA) {
+            texto = TomConsultor.naoEntendi(perfil);
+        } else {
+            String corpo = pronta.getResposta();
+            boolean comAviso = corpo.endsWith(AVISO);
+            if (comAviso) {
+                corpo = corpo.substring(0, corpo.length() - AVISO.length());
+            }
+            texto = TomConsultor.aplicarNoChatbot(corpo, tema(intencao), perfil) + (comAviso ? AVISO : "");
+        }
+        return new ConversarResponse(true, texto, pronta.getProximaIntencao(), pronta.getSugestoes());
+    }
+
+    private static TomConsultor.Tema tema(Intencao intencao) {
+        return switch (intencao) {
+            case ORCAMENTO -> TomConsultor.Tema.ORCAMENTO;
+            case ANALISE_GASTOS -> TomConsultor.Tema.ANALISE;
+            case RENDA_NECESSARIA -> TomConsultor.Tema.RENDA;
+            case RESERVA -> TomConsultor.Tema.RESERVA;
+            case META -> TomConsultor.Tema.META;
+            case PAGINA -> TomConsultor.Tema.PAGINA;
+            default -> TomConsultor.Tema.EDUCACAO;
+        };
     }
 
     /**

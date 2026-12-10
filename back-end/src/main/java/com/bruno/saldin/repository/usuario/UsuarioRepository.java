@@ -327,4 +327,9 @@ List<Object[]> carregarDadosPessoais(@Param("id") Long id);
         @Param("email") String email
     );
 
+    // PRIMEIRO NOME PELO ID (consultor do chat chama a pessoa pelo nome)
+    @Query(value = """
+            SELECT nome_primeiro FROM usuario WHERE id = :id
+            """, nativeQuery = true)
+    String consultarNomePorId(@Param("id") Long id);
 }

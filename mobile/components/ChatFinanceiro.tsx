@@ -13,6 +13,13 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 
 import DocumentosLegais from '@/components/DocumentosLegais';
+import PersonalizarConsultor from '@/components/PersonalizarConsultor';
+import {
+  buscarPreferencias,
+  PREFERENCIAS_PADRAO,
+  saudacaoChat,
+  type PreferenciasConsultor,
+} from '@/constants/consultor';
 import { useDesktop } from '@/hooks/use-desktop';
 import { ComponentProps, ComponentRef, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -349,7 +356,11 @@ export default function ChatFinanceiro({
   const [titulo, setTitulo] = useState<string | null>(null);
 
   // Lista de conversas
-  const [painel, setPainel] = useState<'chat' | 'lista'>('chat');
+  // chat | lista de conversas | personalizar o consultor (engrenagem)
+  const [painel, setPainel] = useState<'chat' | 'lista' | 'personalizar'>('chat');
+
+  // Personalidade/emojis/nome: usados na saudação (o servidor usa nas respostas)
+  const [preferencias, setPreferencias] = useState<PreferenciasConsultor>(PREFERENCIAS_PADRAO);
   const [conversas, setConversas] = useState<ConversaResumo[]>([]);
   const [carregandoLista, setCarregandoLista] = useState(false);
   const [erroLista, setErroLista] = useState<string | null>(null);
@@ -774,6 +785,20 @@ export default function ChatFinanceiro({
     concluirRef.current = concluirGravacao;
   }, [concluirGravacao]);
 
+  // Ao abrir o chat: carrega a personalização para a saudação (falhou = saudação padrão)
+  useEffect(() => {
+    if (!visivel || !token) return;
+    let vale = true;
+    buscarPreferencias(apiUrl, token)
+      .then((p) => {
+        if (vale) setPreferencias(p);
+      })
+      .catch((erro) => console.error('Erro ao carregar a personalização do consultor:', erro));
+    return () => {
+      vale = false;
+    };
+  }, [visivel, apiUrl, token]);
+
   // Fechou o chat gravando: descarta a gravação
   useEffect(() => {
     if (!visivel && gravandoRef.current) {
@@ -908,7 +933,9 @@ export default function ChatFinanceiro({
       showsVerticalScrollIndicator={false}
       onContentSizeChange={() => rolagem.current?.scrollToEnd({ animated: true })}
     >
-      {mensagens.map((mensagem) => {
+      {mensagens.map((original) => {
+        // A mensagem de boas-vindas segue a personalidade e o nome da pessoa
+        const mensagem = original.id === MENSAGEM_INICIAL.id ? { ...original, texto: saudacaoChat(preferencias) } : original;
         const doUsuario = mensagem.autor === 'usuario';
         const emEdicao = editando?.id === mensagem.id;
 
@@ -1163,7 +1190,7 @@ export default function ChatFinanceiro({
       // Celular: tela cheia deslizando de baixo.
       transparent={desktop}
       animationType={desktop ? 'fade' : 'slide'}
-      onRequestClose={painel === 'lista' ? () => setPainel('chat') : aoFechar}
+      onRequestClose={painel !== 'chat' ? () => setPainel('chat') : aoFechar}
       statusBarTranslucent
     >
       <View style={desktop ? estilos.fundoDesktop : estilos.teclado}>
@@ -1194,7 +1221,7 @@ export default function ChatFinanceiro({
         >
           {/* ───── CABEÇALHO ───── */}
           <View style={[estilos.cabecalho, desktop && estilos.cabecalhoDesktop]}>
-            {painel === 'lista' ? (
+            {painel !== 'chat' ? (
               <Pressable
                 onPress={() => setPainel('chat')}
                 style={estilos.botaoFechar}
@@ -1218,10 +1245,14 @@ export default function ChatFinanceiro({
 
             <View style={estilos.cabecalhoTextos}>
               <Text style={estilos.titulo} numberOfLines={1}>
-                {painel === 'lista' ? 'Conversas' : 'Consultor financeiro'}
+                {painel === 'lista' ? 'Conversas' : painel === 'personalizar' ? 'Personalizar seu consultor' : 'Consultor financeiro'}
               </Text>
               <Text style={estilos.subtitulo} numberOfLines={1}>
-                {painel === 'lista' ? 'Suas conversas salvas' : (titulo ?? 'Nova conversa')}
+                {painel === 'lista'
+                  ? 'Suas conversas salvas'
+                  : painel === 'personalizar'
+                    ? 'Personalidade e emojis'
+                    : (titulo ?? 'Nova conversa')}
               </Text>
             </View>
 
@@ -1247,6 +1278,19 @@ export default function ChatFinanceiro({
                 >
                   <Ionicons name="create-outline" size={20} color={P.texto} />
                 </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setAcoesDe(null);
+                    setPainel('personalizar');
+                  }}
+                  disabled={ocupado}
+                  style={({ pressed }) => [estilos.botaoCabecalho, ocupado && estilos.desativado, pressed && estilos.pressionado]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Personalizar seu consultor"
+                >
+                  <Ionicons name="settings-outline" size={20} color={P.texto} />
+                </Pressable>
               </>
             )}
 
@@ -1264,6 +1308,16 @@ export default function ChatFinanceiro({
 
           {painel === 'lista' ? (
             listaDeConversas
+          ) : painel === 'personalizar' ? (
+            <PersonalizarConsultor
+              P={P}
+              apiUrl={apiUrl}
+              token={token}
+              aoSalvar={(novas) => {
+                setPreferencias(novas);
+                setPainel('chat');
+              }}
+            />
           ) : (
             <>
               {listaDeMensagens}

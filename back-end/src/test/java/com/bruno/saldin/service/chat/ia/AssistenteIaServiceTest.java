@@ -19,6 +19,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import com.bruno.saldin.dto.chat.MensagemHistorico;
+import com.bruno.saldin.service.consultor.PerfilConsultor;
+import com.bruno.saldin.service.consultor.PersonalizacaoConsultorService;
 
 /** Conversa enviada ao Gemini, formatação e situações em que a IA não responde. */
 class AssistenteIaServiceTest {
@@ -26,7 +28,8 @@ class AssistenteIaServiceTest {
     private final GeminiCliente gemini = mock(GeminiCliente.class);
     private final LimiteChatIaService limite = mock(LimiteChatIaService.class);
     private final ContextoFinanceiroChat contexto = mock(ContextoFinanceiroChat.class);
-    private final AssistenteIaService assistente = new AssistenteIaService(gemini, limite, contexto);
+    private final PersonalizacaoConsultorService personalizacao = mock(PersonalizacaoConsultorService.class);
+    private final AssistenteIaService assistente = new AssistenteIaService(gemini, limite, contexto, personalizacao);
 
     private static MensagemHistorico msg(String autor, String texto) {
         MensagemHistorico m = new MensagemHistorico();

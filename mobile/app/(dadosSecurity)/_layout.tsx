@@ -27,6 +27,7 @@ export default function TabLayout() {
           <Stack.Screen
             name="DadosPessoais">
           </Stack.Screen>
+          <Stack.Screen name="PersonalizarConsultor" />
           </Stack>
       </DataProvider>
 </ThemeProvider>
