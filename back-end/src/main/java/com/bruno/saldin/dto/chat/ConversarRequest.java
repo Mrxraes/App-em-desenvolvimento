@@ -89,6 +89,17 @@ public class ConversarRequest {
         this.idCliente = idCliente;
     }
 
+    /** Editar/reenviar: a mensagem da pessoa que será trocada (ela e as seguintes são apagadas). */
+    private Long idMensagemEditada;
+
+    public Long getIdMensagemEditada() {
+        return idMensagemEditada;
+    }
+
+    public void setIdMensagemEditada(Long idMensagemEditada) {
+        this.idMensagemEditada = idMensagemEditada;
+    }
+
     public String getTextoExibido() {
         return textoExibido;
     }

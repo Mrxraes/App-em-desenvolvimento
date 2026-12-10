@@ -36,6 +36,24 @@ public class ConversarResponse {
         return r;
     }
 
+    /** Ids da pergunta e da resposta salvas: o app usa para editar/reenviar depois. */
+    private Long idMensagemUsuario;
+    private Long idMensagemResposta;
+
+    public ConversarResponse comMensagens(Long idMensagemUsuario, Long idMensagemResposta) {
+        this.idMensagemUsuario = idMensagemUsuario;
+        this.idMensagemResposta = idMensagemResposta;
+        return this;
+    }
+
+    public Long getIdMensagemUsuario() {
+        return idMensagemUsuario;
+    }
+
+    public Long getIdMensagemResposta() {
+        return idMensagemResposta;
+    }
+
     public Long getIdConversa() {
         return idConversa;
     }

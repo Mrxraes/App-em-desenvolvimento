@@ -181,6 +181,56 @@ class ConversarHistoricoTest {
     }
 
     @Test
+    void editarTrocaAMensagemApagaAsSeguintesEGeraOutraResposta() {
+        MensagemIa antiga = comId(new MensagemIa(50L, RemetenteMensagemIa.USER, "Quanto gastei?",
+                OffsetDateTime.now(), UUID.randomUUID()), 700L);
+        when(historico.buscarMensagemDoUsuario(700L, 1L)).thenReturn(Optional.of(antiga));
+        when(historico.buscarDoUsuario(50L, 1L)).thenReturn(Optional.of(conversa));
+        when(historico.substituir(eq(antiga), eq(conversa), any(), any())).thenAnswer(c -> comId(new MensagemIa(
+                50L, RemetenteMensagemIa.USER, c.getArgument(2), OffsetDateTime.now(), c.getArgument(3)), 950L));
+        when(ia.responder(any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(new Resultado(Situacao.RESPONDIDO, "Com lazer você gastou R$ 80,00."));
+        ConversarRequest r = pedido(null, "Quanto gastei com lazer?", null);
+        r.setIdConversa(50L);
+        r.setIdMensagemEditada(700L);
+
+        ConversarResponse resposta = chat.conversar(r);
+
+        assertTrue(resposta.isSucesso());
+        assertEquals(950L, resposta.getIdMensagemUsuario());
+        verify(historico).substituir(antiga, conversa, "Quanto gastei com lazer?", UUID.fromString(UUID_APP));
+        verify(historico, never()).criar(anyLong(), any());
+        verify(historico).salvarMensagem(eq(conversa), eq(RemetenteMensagemIa.GEMINI), any(), isNull());
+    }
+
+    @Test
+    void naoEditaMensagemDeOutroUsuario() {
+        when(historico.buscarMensagemDoUsuario(700L, 1L)).thenReturn(Optional.empty());
+        ConversarRequest r = pedido(null, "Texto novo", null);
+        r.setIdMensagemEditada(700L);
+
+        ConversarResponse resposta = chat.conversar(r);
+
+        assertFalse(resposta.isSucesso());
+        verify(historico, never()).substituir(any(), any(), any(), any());
+        verify(ia, never()).responder(any(), any(), any(), any(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    void naoEditaMensagemDeOutraConversa() {
+        MensagemIa antiga = comId(new MensagemIa(50L, RemetenteMensagemIa.USER, "Quanto gastei?",
+                OffsetDateTime.now(), null), 700L);
+        when(historico.buscarMensagemDoUsuario(700L, 1L)).thenReturn(Optional.of(antiga));
+        when(historico.buscarDoUsuario(50L, 1L)).thenReturn(Optional.of(conversa));
+        ConversarRequest r = pedido(null, "Texto novo", null);
+        r.setIdMensagemEditada(700L);
+        r.setIdConversa(51L);
+
+        assertFalse(chat.conversar(r).isSucesso());
+        verify(historico, never()).substituir(any(), any(), any(), any());
+    }
+
+    @Test
     void falhaAoSalvarAConversaNovaNaoDeixaConversaVazia() {
         when(historico.salvarMensagem(any(), eq(RemetenteMensagemIa.USER), any(), any()))
                 .thenThrow(new RuntimeException("banco fora"));

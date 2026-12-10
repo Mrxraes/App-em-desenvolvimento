@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.bruno.saldin.config.HorarioBrasiliaConfig;
 import com.bruno.saldin.dto.chat.ConversaRequest;
@@ -155,6 +156,22 @@ public class HistoricoConversasService {
         } catch (RuntimeException erro) {
             registrar("descartar a conversa vazia", erro);
         }
+    }
+
+    /** Uma mensagem DA PESSOA numa conversa do usuário (para editar/reenviar). */
+    Optional<MensagemIa> buscarMensagemDoUsuario(Long idMensagem, Long idUsuario) {
+        return mensagens.buscarDoUsuario(idMensagem, idUsuario)
+                .filter(m -> m.getRemetente() == RemetenteMensagemIa.USER);
+    }
+
+    /**
+     * Editar/reenviar: apaga a mensagem antiga e todas as que vieram depois dela, e salva
+     * o texto novo no lugar. Tudo numa transação: se salvar falhar, nada é apagado.
+     */
+    @Transactional
+    public MensagemIa substituir(MensagemIa antiga, ConversaIa conversa, String novoTexto, UUID idCliente) {
+        mensagens.apagarAPartirDe(conversa.getId(), antiga.getDataEnvio(), antiga.getId());
+        return salvarMensagem(conversa, RemetenteMensagemIa.USER, novoTexto, idCliente);
     }
 
     MensagemIa salvarMensagem(ConversaIa conversa, RemetenteMensagemIa remetente, String conteudo, UUID idCliente) {

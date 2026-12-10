@@ -4,9 +4,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import java.time.OffsetDateTime;
+
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.bruno.saldin.models.chat.MensagemIa;
 
@@ -42,6 +46,30 @@ public interface MensagemIaRepository extends JpaRepository<MensagemIa, Long> {
         LIMIT 1
         """, nativeQuery = true)
     Optional<MensagemIa> buscarReenvio(@Param("idCliente") UUID idCliente, @Param("idUsuario") Long idUsuario);
+
+    // Uma mensagem, só se a conversa dela for do usuário (edição)
+    @Query(value = """
+        SELECT m.* FROM mensagens_ia m
+        JOIN conversas_ia c ON c.id_conversa = m.fk_conversa
+        WHERE m.id_mensagem = :idMensagem AND c.fk_usuario = :idUsuario
+        """, nativeQuery = true)
+    Optional<MensagemIa> buscarDoUsuario(@Param("idMensagem") Long idMensagem, @Param("idUsuario") Long idUsuario);
+
+    // Edição: apaga a mensagem editada e tudo o que veio depois dela na conversa.
+    // "Depois" = horário de envio maior OU gravada depois (id maior): cobre empate de horário
+    // e relógios diferentes entre os servidores.
+    @Modifying
+    @Transactional
+    @Query(value = """
+        DELETE FROM mensagens_ia
+        WHERE fk_conversa = :idConversa
+          AND (data_envio > :dataEnvio OR id_mensagem >= :idMensagem)
+        """, nativeQuery = true)
+    int apagarAPartirDe(
+        @Param("idConversa") Long idConversa,
+        @Param("dataEnvio") OffsetDateTime dataEnvio,
+        @Param("idMensagem") Long idMensagem
+    );
 
     // A mensagem salva logo depois de outra (a resposta a uma mensagem USER reenviada)
     @Query(value = """

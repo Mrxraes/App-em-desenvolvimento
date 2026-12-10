@@ -93,8 +93,33 @@ public class GeminiCliente {
             return Optional.empty();
         }
 
-        Map<String, Object> corpo = montarCorpo(instrucoes, conversa);
+        return comReserva(montarCorpo(instrucoes, conversa));
+    }
 
+    /**
+     * Transcreve um áudio curto (pergunta falada no chat). O áudio vai só nesta
+     * chamada, em base64, e não é guardado. Vazio quando todos os modelos falharam.
+     */
+    public Optional<String> transcrever(String instrucoes, String audioBase64, String tipoAudio) {
+        if (!ativo() || audioBase64 == null || audioBase64.isBlank()) {
+            return Optional.empty();
+        }
+        Map<String, Object> corpo = Map.of(
+                "systemInstruction", Map.of("parts", List.of(Map.of("text", instrucoes))),
+                "contents", List.of(Map.of(
+                        "role", "user",
+                        "parts", List.of(
+                                Map.of("inlineData", Map.of("mimeType", tipoAudio, "data", audioBase64)),
+                                Map.of("text", "Transcreva este áudio.")))),
+                "generationConfig", Map.of(
+                        "temperature", 0.0,
+                        "maxOutputTokens", 1024,
+                        "thinkingConfig", Map.of("thinkingLevel", raciocinio)));
+        return comReserva(corpo);
+    }
+
+    /** Principal → principal de novo (se recusou na hora) → reserva. */
+    private Optional<String> comReserva(Map<String, Object> corpo) {
         // 1. Principal
         try {
             return Optional.of(tentar(modelo, corpo));

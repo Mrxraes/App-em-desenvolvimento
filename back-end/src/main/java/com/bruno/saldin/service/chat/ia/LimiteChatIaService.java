@@ -27,6 +27,7 @@ public class LimiteChatIaService {
 
     private final LimiteRequisicoesRepository contador;
     private final int limiteDiario;
+    private final int limiteTranscricoes;
     private final Clock relogio;
 
     /** Contagem na memória quando o Redis não responde (chave → total do dia). */
@@ -35,14 +36,20 @@ public class LimiteChatIaService {
     @Autowired
     public LimiteChatIaService(
             LimiteRequisicoesRepository contador,
-            @Value("${app.gemini.limite-diario:30}") int limiteDiario
+            @Value("${app.gemini.limite-diario:30}") int limiteDiario,
+            @Value("${app.gemini.limite-transcricoes:30}") int limiteTranscricoes
     ) {
-        this(contador, limiteDiario, Clock.systemUTC());
+        this(contador, limiteDiario, limiteTranscricoes, Clock.systemUTC());
     }
 
     LimiteChatIaService(LimiteRequisicoesRepository contador, int limiteDiario, Clock relogio) {
+        this(contador, limiteDiario, limiteDiario, relogio);
+    }
+
+    LimiteChatIaService(LimiteRequisicoesRepository contador, int limiteDiario, int limiteTranscricoes, Clock relogio) {
         this.contador = contador;
         this.limiteDiario = limiteDiario;
+        this.limiteTranscricoes = limiteTranscricoes;
         this.relogio = relogio;
     }
 
@@ -50,14 +57,27 @@ public class LimiteChatIaService {
         return limiteDiario;
     }
 
+    public int limiteTranscricoes() {
+        return limiteTranscricoes;
+    }
+
     /** Conta esta pergunta e diz se ela ainda cabe no limite de hoje. */
     public boolean consumir(Long idUsuario) {
-        if (idUsuario == null || limiteDiario <= 0) {
+        return consumir("limite:chat-ia:", idUsuario, limiteDiario);
+    }
+
+    /** Conta este áudio (transcrição) e diz se ainda cabe no limite de hoje. Contagem separada das perguntas. */
+    public boolean consumirTranscricao(Long idUsuario) {
+        return consumir("limite:chat-audio:", idUsuario, limiteTranscricoes);
+    }
+
+    private boolean consumir(String prefixo, Long idUsuario, int limite) {
+        if (idUsuario == null || limite <= 0) {
             return false;
         }
 
         String dia = LocalDate.now(relogio.withZone(HorarioBrasiliaConfig.FUSO_BRASILIA)).toString();
-        String chave = "limite:chat-ia:" + idUsuario + ":" + dia;
+        String chave = prefixo + idUsuario + ":" + dia;
 
         long total;
         try {
@@ -68,6 +88,6 @@ public class LimiteChatIaService {
             total = naMemoria.computeIfAbsent(chave, k -> new AtomicLong()).incrementAndGet();
         }
 
-        return total <= limiteDiario;
+        return total <= limite;
     }
 }

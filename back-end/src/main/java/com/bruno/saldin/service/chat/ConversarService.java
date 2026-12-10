@@ -199,9 +199,24 @@ public class ConversarService {
                 if (respostaSalva.isPresent()) {
                     MensagemIa r = respostaSalva.get();
                     return new ConversarResponse(true, r.getConteudo(), null, sugestoesPrincipais())
-                            .comConversa(conversa.getId(), conversa.getTitulo(), r.getRemetente().name());
+                            .comConversa(conversa.getId(), conversa.getTitulo(), r.getRemetente().name())
+                            .comMensagens(mensagemUsuario.getId(), r.getId());
                 }
                 // A mensagem foi salva mas a resposta não: gera agora, sem salvar a pergunta de novo
+            } else if (request.getIdMensagemEditada() != null) {
+                // Editar/reenviar: a mensagem precisa ser da pessoa e estar numa conversa dela
+                MensagemIa antiga = historico.buscarMensagemDoUsuario(request.getIdMensagemEditada(), idUsuario)
+                        .orElse(null);
+                if (antiga == null) {
+                    return falha(MENSAGEM_NAO_ENCONTRADA);
+                }
+                conversa = historico.buscarDoUsuario(antiga.getIdConversa(), idUsuario).orElse(null);
+                if (conversa == null
+                        || (request.getIdConversa() != null && !request.getIdConversa().equals(conversa.getId()))) {
+                    return falha(MENSAGEM_NAO_ENCONTRADA);
+                }
+                // Apaga ela e as seguintes e salva o texto novo (tudo ou nada)
+                mensagemUsuario = historico.substituir(antiga, conversa, exibido, idCliente);
             } else {
                 boolean nova = request.getIdConversa() == null;
                 if (nova) {
@@ -242,20 +257,26 @@ public class ConversarService {
 
         // Falha (sessão, erro inesperado): não salva; a pergunta fica salva e pode ser reenviada
         if (!resposta.isSucesso()) {
-            return resposta.comConversa(conversa.getId(), conversa.getTitulo(), null);
+            return resposta.comConversa(conversa.getId(), conversa.getTitulo(), null)
+                    .comMensagens(mensagemUsuario.getId(), null);
         }
 
         RemetenteMensagemIa remetente = gerada.daIa() ? RemetenteMensagemIa.GEMINI : RemetenteMensagemIa.CHATBOT;
+        Long idResposta = null;
         try {
-            historico.salvarMensagem(conversa, remetente, resposta.getResposta(), null);
+            idResposta = historico.salvarMensagem(conversa, remetente, resposta.getResposta(), null).getId();
             String titulo = primeiraMensagem && gerada.tituloIa() != null ? gerada.tituloIa() : null;
             conversa = historico.atualizar(conversa, titulo);
         } catch (RuntimeException erro) {
             // A pessoa recebe a resposta mesmo assim; no próximo reenvio ela é gerada de novo
             System.out.println("Histórico do chat: falha ao salvar a resposta (" + erro.getClass().getSimpleName() + ")");
         }
-        return resposta.comConversa(conversa.getId(), conversa.getTitulo(), remetente.name());
+        return resposta.comConversa(conversa.getId(), conversa.getTitulo(), remetente.name())
+                .comMensagens(mensagemUsuario.getId(), idResposta);
     }
+
+    private static final String MENSAGEM_NAO_ENCONTRADA =
+            "Mensagem não encontrada. Ela pode ter sido apagada.";
 
     /** Mensagens salvas → formato que o AssistenteIaService já entende (sem o aviso fixo). */
     private static List<MensagemHistorico> paraContexto(List<MensagemIa> anteriores) {
