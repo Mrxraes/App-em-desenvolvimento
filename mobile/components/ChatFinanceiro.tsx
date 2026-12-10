@@ -112,6 +112,12 @@ type Props = {
 
 // Igual ao limite do back-end (ConversarService)
 const TAMANHO_MAXIMO_MENSAGEM = 500;
+
+/** Altura da linha da caixa de mensagem e quantas linhas ela mostra antes de rolar por dentro. */
+const ALTURA_LINHA_ENTRADA = 20;
+const LINHAS_MAXIMAS_ENTRADA = 5;
+/** Altura máxima da caixa: 5 linhas + o espaço de cima e de baixo (10 + 10). */
+const ALTURA_MAXIMA_ENTRADA = ALTURA_LINHA_ENTRADA * LINHAS_MAXIMAS_ENTRADA + 20;
 // Áudio: o servidor aceita até 1 minuto; aqui a gravação para sozinha nesse ponto
 const DURACAO_MAXIMA_AUDIO_MS = 60_000;
 const DURACAO_MINIMA_AUDIO_MS = 1_000;
@@ -367,6 +373,7 @@ export default function ChatFinanceiro({
   const gravandoRef = useRef(false);
   const inicioGravacao = useRef(0);
   const limiteGravacao = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const entrada = useRef<ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
     ativo.current = true;
@@ -634,6 +641,19 @@ export default function ChatFinanceiro({
   const aoTocarSugestao = (sugestao: Sugestao) => {
     enviar({ intencao: sugestao.intencao, mensagem: '', exibir: sugestao.rotulo });
   };
+
+  // No navegador a caixa de várias linhas não cresce sozinha: ajusta a altura
+  // ao texto (até 5 linhas; depois rola por dentro). No celular o próprio
+  // TextInput cresce até o maxHeight do estilo.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const el = entrada.current as unknown as HTMLTextAreaElement | null;
+    if (!el?.style) return;
+    el.style.height = 'auto';
+    const altura = el.scrollHeight;
+    el.style.height = `${Math.min(altura, ALTURA_MAXIMA_ENTRADA)}px`;
+    el.style.overflowY = altura > ALTURA_MAXIMA_ENTRADA ? 'auto' : 'hidden';
+  }, [texto, transcrevendo, desktop]);
 
   const aoEnviarTexto = () => {
     const limpo = texto.trim();
@@ -1069,7 +1089,13 @@ export default function ChatFinanceiro({
                 </View>
               ) : (
                 <TextInput
+                  ref={entrada}
                   style={estilos.input}
+                  multiline
+                  scrollEnabled
+                  // Navegador: começa com 1 linha (o textarea padrão tem 2). No celular não se usa:
+                  // no Android numberOfLines fixaria a altura.
+                  numberOfLines={Platform.OS === 'web' ? 1 : undefined}
                   value={texto}
                   onChangeText={setTexto}
                   placeholder={
@@ -1080,8 +1106,21 @@ export default function ChatFinanceiro({
                   keyboardAppearance={P.escuro ? 'dark' : 'light'}
                   maxLength={TAMANHO_MAXIMO_MENSAGEM}
                   returnKeyType="send"
-                  onSubmitEditing={aoEnviarTexto}
-                  blurOnSubmit={false}
+                  // Celular: o botão "enviar" do teclado envia sem fechar o teclado.
+                  submitBehavior="submit"
+                  onSubmitEditing={Platform.OS === 'web' ? undefined : aoEnviarTexto}
+                  // Computador: Enter envia e Shift+Enter pula linha.
+                  onKeyPress={
+                    Platform.OS === 'web'
+                      ? (e) => {
+                          const tecla = e.nativeEvent as unknown as { key: string; shiftKey?: boolean; isComposing?: boolean };
+                          if (tecla.key === 'Enter' && !tecla.shiftKey && !tecla.isComposing) {
+                            e.preventDefault();
+                            aoEnviarTexto();
+                          }
+                        }
+                      : undefined
+                  }
                   editable={!enviando}
                   autoFocus={!!editando}
                 />
@@ -1494,7 +1533,8 @@ function criarEstilos(P: PaletaChat) {
     /* Rodapé */
     rodape: {
       flexDirection: 'row',
-      alignItems: 'center',
+      // Embaixo: quando a caixa cresce, os botões ficam alinhados à última linha
+      alignItems: 'flex-end',
       gap: 10,
       paddingHorizontal: 22,
       paddingTop: 10,
@@ -1516,7 +1556,16 @@ function criarEstilos(P: PaletaChat) {
     campoTranscrevendo: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     pontoGravando: { width: 10, height: 10, borderRadius: 5 },
     textoGravando: { fontFamily: 'PlusJakartaSemiBold', fontSize: 13, color: P.texto },
-    input: { fontFamily: 'PlusJakartaMedium', fontSize: 14, color: P.texto, paddingVertical: 10 },
+    input: {
+      fontFamily: 'PlusJakartaMedium',
+      fontSize: 14,
+      lineHeight: ALTURA_LINHA_ENTRADA,
+      color: P.texto,
+      paddingTop: 10,
+      paddingBottom: 10,
+      maxHeight: ALTURA_MAXIMA_ENTRADA,
+      textAlignVertical: 'center',
+    },
     botaoSecundario: {
       width: 44,
       height: 44,
@@ -1526,6 +1575,7 @@ function criarEstilos(P: PaletaChat) {
       backgroundColor: P.cartaoFundo,
       borderWidth: 1,
       borderColor: P.cartaoBorda,
+      marginBottom: 4,
     },
     botaoEnviar: {
       width: 52,
